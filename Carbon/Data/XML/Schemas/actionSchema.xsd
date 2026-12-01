@@ -133,6 +133,7 @@
           <xs:enumeration value="Text.Redo" />
           <xs:enumeration value="Text.Cancel" />
           <xs:enumeration value="Text.Save" />
+          <xs:enumeration value="Text.PageSizeMenu" />
           <xs:enumeration value="Notes.EncryptBlocks" />
           <xs:enumeration value="Tex.ExportPdf" />
           <xs:enumeration value="Text.CaretLeft" />
@@ -216,6 +217,7 @@
           <xs:enumeration value="FileTypes.ClaimOne" />
           <xs:enumeration value="FileTypes.ClaimAll" />
           <xs:enumeration value="FileTypes.LinuxFiles" />
+          <xs:enumeration value="FileTypes.IsDefault" />
           <xs:enumeration value="Fonts.CatalogGroups" />
           <xs:enumeration value="Fonts.CatalogVariants" />
           <xs:enumeration value="Fonts.ImportVariants" />
@@ -224,6 +226,7 @@
           <xs:enumeration value="Fonts.Previews" />
           <xs:enumeration value="Fonts.ImportFamily" />
           <xs:enumeration value="Fonts.MathFontBaked" />
+          <xs:enumeration value="Fonts.MissingGlyphIsNotdef" />
           <xs:enumeration value="Fonts.CffCharstring" />
           <xs:enumeration value="Perf.ImageDecode.Atlases.Arctis" />
           <xs:enumeration value="Perf.ImageDecode.Atlases.Adf" />

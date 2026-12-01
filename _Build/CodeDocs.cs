@@ -999,7 +999,7 @@ namespace _Build
             for (int i = 0; i < count; i++)
             {
                 SpecRow row = rows[i];
-                bool template = row.hasTargets && row.nowEnd;
+                bool template = row.hasTargets;
                 string status = !template ? "Old shape" : row.soft ? "Soft" : row.open + row.openEnds > 0 ? "Open" : row.revisit > 0 ? "Revisit" : "Complete";
                 string budget = !budgets.TryGetValue(row.name, out BudgetCount b) ? "-" : b.set == b.rows ? "set" : b.set == 0 ? "unset" : "partly";
                 sb.Append("| [[").Append(row.name).Append("]] | ").Append(row.folder).Append(" | ").Append(status).Append(" | ")
@@ -1025,7 +1025,7 @@ namespace _Build
             return sb.ToString();
         }
 
-        // Counts one spec's soft marker, forks by state, open End cells and unset targets.
+        // Counts one spec's soft marker, forks by state, open Design cells and unset targets.
         static SpecRow ReadSpec(string text)
         {
             SpecRow row = default;
@@ -1054,7 +1054,6 @@ namespace _Build
                 if (!inTable)
                 {
                     inTable = true;
-                    if (section == "Sub-systems" && bare.Contains("| Now |") && bare.Contains("| End |")) row.nowEnd = true;
                     continue;
                 }
                 if (IsSeparatorRow(bare)) continue;
@@ -1084,8 +1083,8 @@ namespace _Build
                 string bare = Bare(lines[i]);
                 if (!bare.StartsWith('|')) continue;
                 string[] cells = bare.Split('|');
-                if (cells.Length < 9) continue;
-                Match link = WikiLink.Match(cells[7]);
+                if (cells.Length < 8) continue;
+                Match link = WikiLink.Match(cells[6]);
                 if (!link.Success || link.Groups[1].Length == 0) continue;
                 string spec = link.Groups[1].Value.Trim();
                 budgets.TryGetValue(spec, out BudgetCount count);
@@ -1259,7 +1258,6 @@ namespace _Build
             public bool approved;
             public bool soft;
             public bool hasTargets;
-            public bool nowEnd;
             public int decided;
             public int revisit;
             public int open;
