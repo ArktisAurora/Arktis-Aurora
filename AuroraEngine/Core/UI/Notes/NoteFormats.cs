@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
@@ -24,10 +25,9 @@ namespace ArctisAurora.Core.UI.Notes
 
         private const string escapable = "\\`*_~#>-+[]=<.)$|";
 
-        // pipe tables: a separator cell, a line break inside a cell, and the width the columns share, an A4 text width
+        // pipe tables: a separator cell and a line break inside a cell
         private static readonly Regex tableSeparator = new Regex(@"^:?-+:?$");
         private static readonly Regex cellBreak = new Regex(@"<br\s*/?>", RegexOptions.IgnoreCase);
-        private static readonly float tableWidth = TextWidth(new PageLayout { size = PageSize.A4 });
 
         // inline HTML Obsidian renders, read and written for what Markdown has no syntax for
         private static readonly Regex htmlTag = new Regex(@"\G<(/?)(u|mark|span)((?:\s+style=""[^""]*"")?)\s*>", RegexOptions.IgnoreCase);
@@ -87,6 +87,9 @@ namespace ArctisAurora.Core.UI.Notes
                 ReadProperties(root, front);
                 text = body;
             }
+            PageLayout page = new PageLayout();
+            if (PropertyHolder(root, "Page", false) is XElement held) XmlReflection.ApplyAttributes(held, page, tolerant: true);
+            float tableWidth = TextWidth(page);
             string? openFence = null;
             string? language = null;
             List<string>? openMath = null;
@@ -144,7 +147,7 @@ namespace ArctisAurora.Core.UI.Notes
                     listWidths.Clear();
                     int end = n + 2;
                     while (end < lines.Length && lines[end].StartsWith('|')) end++;
-                    root.Add(ReadTable(lines, n, end, alignments));
+                    root.Add(ReadTable(lines, n, end, alignments, tableWidth));
                     n = end - 1;
                     continue;
                 }
@@ -237,7 +240,7 @@ namespace ArctisAurora.Core.UI.Notes
         }
 
         // Header row, separator, body rows; every row gets the header's column count.
-        private static XElement ReadTable(string[] lines, int header, int end, TextAlignment[] alignments)
+        private static XElement ReadTable(string[] lines, int header, int end, TextAlignment[] alignments, float tableWidth)
         {
             int columns = alignments.Length;
             XElement table = new XElement("Table");

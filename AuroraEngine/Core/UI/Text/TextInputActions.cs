@@ -494,6 +494,14 @@ namespace ArctisAurora.Core.UI.Text
                 }
         }
 
+        [A_XSDActionDependency("Notes.ExportPdf", "Input", "Writes the focused note as a PDF beside it")]
+        public static void ExportNotePdf()
+        {
+            DocumentEditorControl editor = Editor();
+            if (editor?.path == null) return;
+            PdfExport.Export(DocumentXml.ToXml(editor.activeDocument), Path.ChangeExtension(editor.path, ".pdf"), Path.GetFileNameWithoutExtension(editor.path));
+        }
+
         [A_XSDActionDependency("Text.CaretLeft", "Input")]
         public static void CaretLeft() => Move(CaretMove.Left);
 
