@@ -999,14 +999,14 @@ namespace _Build
             for (int i = 0; i < count; i++)
             {
                 SpecRow row = rows[i];
-                bool template = row.hasTargets;
+                bool template = row.hasTargets || row.guideline;
                 string status = !template ? "Old shape" : row.soft ? "Soft" : row.open + row.openEnds > 0 ? "Open" : row.revisit > 0 ? "Revisit" : "Complete";
                 string budget = !budgets.TryGetValue(row.name, out BudgetCount b) ? "-" : b.set == b.rows ? "set" : b.set == 0 ? "unset" : "partly";
                 sb.Append("| [[").Append(row.name).Append("]] | ").Append(row.folder).Append(" | ").Append(status).Append(" | ")
                     .Append(row.approved ? "yes" : "no").Append(" | ")
                     .Append(row.decided).Append(" / ").Append(row.revisit).Append(" / ").Append(row.open).Append(" | ")
-                    .Append(template ? row.openEnds.ToString() : "-").Append(" | ")
-                    .Append(template ? row.unsetTargets.ToString() : "-").Append(" | ")
+                    .Append(row.hasTargets ? row.openEnds.ToString() : "-").Append(" | ")
+                    .Append(row.hasTargets ? row.unsetTargets.ToString() : "-").Append(" | ")
                     .Append(budget).Append(" |").Append(Crlf);
             }
 
@@ -1025,7 +1025,7 @@ namespace _Build
             return sb.ToString();
         }
 
-        // Counts one spec's soft marker, forks by state, open Design cells and unset targets.
+        // Counts one spec's markers, forks by state, open Design cells and unset targets.
         static SpecRow ReadSpec(string text)
         {
             SpecRow row = default;
@@ -1045,6 +1045,7 @@ namespace _Build
                 if (IsFence(bare)) { fenced = !fenced; inTable = false; continue; }
                 if (fenced) continue;
                 if (bare.StartsWith("**Soft spec.**", StringComparison.Ordinal)) row.soft = true;
+                if (bare.StartsWith("**Guideline.**", StringComparison.Ordinal)) row.guideline = true;
                 if (HeadingLevel(bare) == 2)
                 {
                     section = bare.Substring(3).Trim();
@@ -1257,6 +1258,7 @@ namespace _Build
             public string folder;
             public bool approved;
             public bool soft;
+            public bool guideline;
             public bool hasTargets;
             public int decided;
             public int revisit;
