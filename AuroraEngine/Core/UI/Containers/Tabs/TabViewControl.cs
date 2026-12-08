@@ -103,6 +103,9 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         // Raised by the + button with the view and the button, for the host to make a file in.
         public static event Action<TabViewControl, Control>? newPressed;
 
+        // The host's tab for a window's last pane once its last tab goes; null leaves the pane empty.
+        public static Func<TabItemControl>? emptyTab;
+
         // drop hint — the wash and the edge it is showing, null when nothing is being dragged over us
         private HintControl? hint;
         private SplitViewControl.SplitEdge? hintEdge;
@@ -511,7 +514,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             }
 
             RenderWindow window = UIEngine.WindowOf(this);
-            if (window == null || window == Engine.primary || window.anchor) return;
+            if (window == null) return;
+            if (window == Engine.primary || window.anchor)
+            {
+                if (emptyTab != null) AddChild(emptyTab());
+                return;
+            }
 
             Engine.CloseWindow(window);
         }

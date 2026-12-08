@@ -142,7 +142,7 @@ namespace ArctisAurora.EngineWork
             RenderWindow window = new RenderWindow((uint)MathF.Ceiling(settings.window.width * scale),
                                                    (uint)MathF.Ceiling(settings.window.height * scale));
             primary = window;
-            window.hidden = Background.primaryStartsHidden;
+            window.hidden = Background.startsHidden;
             Publish(mainWindow, window);
 
             window.os.CreateWindow();

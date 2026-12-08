@@ -5,7 +5,12 @@ using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.Filing
 {
-    // The OS open dialog behind FolderPicker and FilePicker, run on its own thread so the engine keeps ticking
+    internal enum DialogKind
+    {
+        OpenFile, OpenFolder, Save
+    }
+
+    // The OS open and save dialogs behind FolderPicker and FilePicker, run on its own thread so the engine keeps ticking
     // behind it. The answer comes back through Engine.Post, because controls, settings and windows are the main tick's.
     internal static class FileDialog
     {
@@ -13,8 +18,8 @@ namespace ArctisAurora.Core.Filing
 
         public static bool isOpen { get; private set; }
 
-        // One dialog at a time — a second ask would strand the first one's callback.
-        public static void Pick(RenderWindow owner, string startFolder, bool folders, (string name, string spec)[]? filters, Action<string> onPicked)
+        // One dialog at a time — a second ask would strand the first one's callback. fileName is the Save dialog's first name.
+        public static void Pick(RenderWindow owner, string startFolder, DialogKind kind, (string name, string spec)[]? filters, string? fileName, Action<string> onPicked)
         {
             if (isOpen || onPicked == null || !OperatingSystem.IsWindows()) return;
             isOpen = true;
@@ -24,8 +29,8 @@ namespace ArctisAurora.Core.Filing
             Thread thread = new Thread(() =>
             {
                 string picked = null;
-                try { picked = Show(hwnd, startFolder, folders, filters); }
-                catch (Exception e) { Log.Warn($"{(folders ? "folder" : "file")} picker failed: {e.Message}"); }
+                try { picked = Show(hwnd, startFolder, kind, filters, fileName); }
+                catch (Exception e) { Log.Warn($"{kind} dialog failed: {e.Message}"); }
 
                 Engine.Post(() =>
                 {
@@ -39,12 +44,12 @@ namespace ArctisAurora.Core.Filing
             thread.Start();
         }
 
-        private static string Show(IntPtr owner, string startFolder, bool folders, (string name, string spec)[]? filters)
+        private static string Show(IntPtr owner, string startFolder, DialogKind kind, (string name, string spec)[]? filters, string? fileName)
         {
             CoInitializeEx(IntPtr.Zero, apartmentThreaded);
             try
             {
-                Guid clsid = fileOpenDialog;
+                Guid clsid = kind == DialogKind.Save ? fileSaveDialog : fileOpenDialog;
                 Guid iid = typeof(IFileDialog).GUID;
                 if (CoCreateInstance(ref clsid, IntPtr.Zero, inprocServer, ref iid, out IFileDialog dialog) != 0)
                     return null;
@@ -52,9 +57,20 @@ namespace ArctisAurora.Core.Filing
                 try
                 {
                     if (dialog.GetOptions(out uint options) != 0) return null;
-                    dialog.SetOptions(options | (folders ? pickFolders : fileMustExist) | forceFileSystem | pathMustExist);
+                    uint mode = kind switch
+                    {
+                        DialogKind.OpenFolder => pickFolders,
+                        DialogKind.Save => overwritePrompt,
+                        _ => fileMustExist
+                    };
+                    dialog.SetOptions(options | mode | forceFileSystem | pathMustExist);
                     if (filters != null && filters.Length > 0)
                         dialog.SetFileTypes((uint)filters.Length, filters.Select(f => new FilterSpec { name = f.name, spec = f.spec }).ToArray());
+                    if (kind == DialogKind.Save)
+                    {
+                        if (filters != null && filters.Length > 0) dialog.SetDefaultExtension(filters[0].spec.TrimStart('*', '.'));
+                        if (!string.IsNullOrEmpty(fileName)) dialog.SetFileName(fileName);
+                    }
                     SetStartFolder(dialog, startFolder);
 
                     // Cancelling is an HRESULT, not a failure.
@@ -90,12 +106,14 @@ namespace ArctisAurora.Core.Filing
 
         #region ---- win32 ----
         private static readonly Guid fileOpenDialog = new Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7");
+        private static readonly Guid fileSaveDialog = new Guid("C0B4E2F3-BA21-4773-8DBA-335EC946EB8B");
 
         // COINIT_APARTMENTTHREADED, CLSCTX_INPROC_SERVER
         private const uint apartmentThreaded = 0x2;
         private const uint inprocServer = 0x1;
 
-        // FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_FILEMUSTEXIST
+        // FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_FILEMUSTEXIST
+        private const uint overwritePrompt = 0x2;
         private const uint pickFolders = 0x20;
         private const uint forceFileSystem = 0x40;
         private const uint pathMustExist = 0x800;
@@ -144,14 +162,14 @@ namespace ArctisAurora.Core.Filing
             [PreserveSig] int SetFolder([MarshalAs(UnmanagedType.Interface)] IShellItem folder);
             void GetFolder();
             void GetCurrentSelection();
-            void SetFileName();
+            [PreserveSig] int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
             void GetFileName();
             void SetTitle();
             void SetOkButtonLabel();
             void SetFileNameLabel();
             [PreserveSig] int GetResult([MarshalAs(UnmanagedType.Interface)] out IShellItem item);
             void AddPlace();
-            void SetDefaultExtension();
+            [PreserveSig] int SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string extension);
             void Close();
             void SetClientGuid();
             void ClearClientData();

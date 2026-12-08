@@ -8,6 +8,6 @@ namespace ArctisAurora.Core.Filing
         public static bool isOpen => FileDialog.isOpen;
 
         public static void Pick(RenderWindow owner, string startFolder, Action<string> onPicked) =>
-            FileDialog.Pick(owner, startFolder, true, null, onPicked);
+            FileDialog.Pick(owner, startFolder, DialogKind.OpenFolder, null, null, onPicked);
     }
 }

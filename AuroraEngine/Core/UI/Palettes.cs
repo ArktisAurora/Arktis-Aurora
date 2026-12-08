@@ -25,7 +25,9 @@ namespace ArctisAurora.Core.UI
         None, Clear,
         Ground, Surface, Chrome, Field, SubField, Line, Accent, Danger,
         Ink, MutedInk,
-        Doc, Sheet, Planner
+        Doc, Sheet, Planner, Tex, Graph, Folder,
+        DocShade, SheetShade, PlannerShade, TexShade, GraphShade, FolderShade,
+        DocInk, SheetInk, PlannerInk, TexInk, GraphInk, FolderInk
     }
 
     // Which palette radius a code-built control takes. TabEnd rounds only the top right.
@@ -46,8 +48,85 @@ namespace ArctisAurora.Core.UI
         Round, Small, Square
     }
 
-    [A_XSDType("Palette", "UI")]
-    public class PaletteDefinition
+    // A fill, a shade and an ink for each file kind, in PaletteRole order from Doc; empty where left out.
+    public class KindColours
+    {
+        internal const int kindCount = 6;
+
+        internal static readonly string[] attributes =
+        {
+            "Doc", "Sheet", "Planner", "Tex", "Graph", "Folder",
+            "DocShade", "SheetShade", "PlannerShade", "TexShade", "GraphShade", "FolderShade",
+            "DocInk", "SheetInk", "PlannerInk", "TexInk", "GraphInk", "FolderInk"
+        };
+
+        internal readonly string[] hex = new string[kindCount * 3];
+
+        // fills
+        [A_XSDElementProperty("Doc", "UI", "Notes and documents in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string doc { get => hex[0]; set => hex[0] = value; }
+        [A_XSDElementProperty("Sheet", "UI", "Sheets in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string sheet { get => hex[1]; set => hex[1] = value; }
+        [A_XSDElementProperty("Planner", "UI", "Planners in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string planner { get => hex[2]; set => hex[2] = value; }
+        [A_XSDElementProperty("Tex", "UI", "LaTeX papers in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string tex { get => hex[3]; set => hex[3] = value; }
+        [A_XSDElementProperty("Graph", "UI", "Graphs in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string graph { get => hex[4]; set => hex[4] = value; }
+        [A_XSDElementProperty("Folder", "UI", "Folders in tiles, file browsers and graphs, as a hex code. The default set for the ground when left out.")]
+        public string folder { get => hex[5]; set => hex[5] = value; }
+
+        // shades drawn on the fills
+        [A_XSDElementProperty("DocShade", "UI", "Marks drawn on Doc, as a hex code. Doc darkened when left out.")]
+        public string docShade { get => hex[6]; set => hex[6] = value; }
+        [A_XSDElementProperty("SheetShade", "UI", "Marks drawn on Sheet, as a hex code. Sheet darkened when left out.")]
+        public string sheetShade { get => hex[7]; set => hex[7] = value; }
+        [A_XSDElementProperty("PlannerShade", "UI", "Marks drawn on Planner, as a hex code. Planner darkened when left out.")]
+        public string plannerShade { get => hex[8]; set => hex[8] = value; }
+        [A_XSDElementProperty("TexShade", "UI", "Marks drawn on Tex, as a hex code. Tex darkened when left out.")]
+        public string texShade { get => hex[9]; set => hex[9] = value; }
+        [A_XSDElementProperty("GraphShade", "UI", "Marks drawn on Graph, as a hex code. Graph darkened when left out.")]
+        public string graphShade { get => hex[10]; set => hex[10] = value; }
+        [A_XSDElementProperty("FolderShade", "UI", "Marks drawn on Folder, as a hex code. Folder darkened when left out.")]
+        public string folderShade { get => hex[11]; set => hex[11] = value; }
+
+        // text on the fills
+        [A_XSDElementProperty("DocInk", "UI", "Text on Doc, as a hex code. The ink that reads better on it when left out.")]
+        public string docInk { get => hex[12]; set => hex[12] = value; }
+        [A_XSDElementProperty("SheetInk", "UI", "Text on Sheet, as a hex code. The ink that reads better on it when left out.")]
+        public string sheetInk { get => hex[13]; set => hex[13] = value; }
+        [A_XSDElementProperty("PlannerInk", "UI", "Text on Planner, as a hex code. The ink that reads better on it when left out.")]
+        public string plannerInk { get => hex[14]; set => hex[14] = value; }
+        [A_XSDElementProperty("TexInk", "UI", "Text on Tex, as a hex code. The ink that reads better on it when left out.")]
+        public string texInk { get => hex[15]; set => hex[15] = value; }
+        [A_XSDElementProperty("GraphInk", "UI", "Text on Graph, as a hex code. The ink that reads better on it when left out.")]
+        public string graphInk { get => hex[16]; set => hex[16] = value; }
+        [A_XSDElementProperty("FolderInk", "UI", "Text on Folder, as a hex code. The ink that reads better on it when left out.")]
+        public string folderInk { get => hex[17]; set => hex[17] = value; }
+
+        internal void Read(XElement element)
+        {
+            for (int i = 0; i < attributes.Length; i++)
+                hex[i] = element.Attribute(attributes[i])?.Value ?? "";
+        }
+    }
+
+    [A_XSDType("KindBackground", "UI")]
+    public enum KindBackground
+    {
+        Light, Dark
+    }
+
+    // The kind colours a palette that leaves a kind out takes, one set per ground lightness.
+    [A_XSDType("KindSet", "UI")]
+    public sealed class KindSet : KindColours
+    {
+        [A_XSDElementProperty("Background", "UI", "The grounds this set colours: Light or Dark.")]
+        public KindBackground background { get; set; }
+    }
+
+    [A_XSDType("Palette", "UI", AllowedChildren = typeof(KindSet))]
+    public sealed class PaletteDefinition : KindColours
     {
         [A_XSDElementProperty("Name", "UI", "What a control's Palette attribute calls this palette.")]
         public string name = "";
@@ -90,13 +169,9 @@ namespace ArctisAurora.Core.UI
         [A_XSDElementProperty("Comment", "UI", "Comments in code blocks, as a hex code. Muted text when left out.")]
         public string comment = "";
 
-        // file kind colours, optional
-        [A_XSDElementProperty("Doc", "UI", "Icons of notes and documents in file browsers, as a hex code. Muted text when left out.")]
-        public string doc = "";
-        [A_XSDElementProperty("Sheet", "UI", "Icons of sheets in file browsers, as a hex code. Muted text when left out.")]
-        public string sheet = "";
-        [A_XSDElementProperty("Planner", "UI", "Icons of planners in file browsers, as a hex code. Muted text when left out.")]
-        public string planner = "";
+        // the default kind sets, in the engine's own palette
+        [A_XSDElementProperty("KindSet", "UI")]
+        public List<KindSet> kindSets = new List<KindSet>();
 
         // derivation
         [A_XSDElementProperty("Step", "UI", "How far each hover or press step moves a colour toward its text colour, 0 to 1.")]
@@ -143,7 +218,7 @@ namespace ArctisAurora.Core.UI
         public const uint clear = inlineBit | gradientBit;
 
         // block layout: surfaces × states, ink and muted ink per surface, the two raw inks, the edge accent,
-        // the ground's ink stepped once, the four code colours, the idle accent, then the three file kinds
+        // the ground's ink stepped once, the four code colours, the idle accent, then the file kinds' fills, shades and inks
         private const uint surfaceCount = 8;
         private const uint stateCount = 3;
         private const uint inkBase = surfaceCount * stateCount;
@@ -153,7 +228,10 @@ namespace ArctisAurora.Core.UI
         private const uint codeBase = inkStepSlot + 1;
         private const uint idleAccentSlot = codeBase + 4;
         private const uint fileKindBase = idleAccentSlot + 1;
-        internal const uint blockSize = fileKindBase + 3;
+        internal const uint blockSize = fileKindBase + KindColours.kindCount * 3;
+
+        // how far a kind's fill darkens into its shade when the palette names none
+        private const float shadeDepth = 0.35f;
 
         private static readonly Dictionary<string, PaletteDefinition> byName =
             new Dictionary<string, PaletteDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -167,6 +245,10 @@ namespace ArctisAurora.Core.UI
         private static readonly List<Vector4> baking = new List<Vector4>();
 
         public static PaletteDefinition Default { get; internal set; } = null!;
+
+        // the kinds a palette leaves out, by its ground
+        private static KindSet? lightKinds;
+        private static KindSet? darkKinds;
 
         // Loaded palette names, in load order.
         public static IReadOnlyList<string> Names => blocks.Select(palette => palette.name).ToArray();
@@ -211,9 +293,26 @@ namespace ArctisAurora.Core.UI
             baking.Clear();
             Put(Vector4.Zero);
 
-            foreach (string file in VirtualFileSystem.EnumerateAll("XML/Documents/Palettes", "*.palette.axml"))
+            string[] files = VirtualFileSystem.EnumerateAll("XML/Documents/Palettes", "*.palette.axml");
+            PaletteDefinition[] parsed = new PaletteDefinition[files.Length];
+            lightKinds = null;
+            darkKinds = null;
+            for (int i = 0; i < files.Length; i++)
             {
-                PaletteDefinition palette = Parse(DataFiles.LoadXml(file));
+                parsed[i] = Parse(DataFiles.LoadXml(files[i]));
+                foreach (KindSet set in parsed[i].kindSets)
+                    if (set.background == KindBackground.Light) lightKinds = set;
+                    else darkKinds = set;
+            }
+
+            if (lightKinds == null || darkKinds == null)
+            {
+                Log.Error($"no default kind sets — a Palettes/*.palette.axml needs a <KindSet> for Light and one for Dark.");
+                return false;
+            }
+
+            foreach (PaletteDefinition palette in parsed)
+            {
                 palette.firstSlot = (uint)Paints.Count;
                 Bake(palette);
                 byName[palette.name] = palette;
@@ -272,7 +371,7 @@ namespace ArctisAurora.Core.UI
         // A code token's slot; Plain has none.
         public static uint Code(PaletteDefinition palette, SyntaxToken token) => palette.firstSlot + codeBase + (uint)token - 1;
 
-        // A file kind role's slot: Doc, Sheet or Planner.
+        // A file kind role's slot: a fill, a shade or an ink.
         public static uint FileKind(PaletteDefinition palette, PaletteRole role) => palette.firstSlot + fileKindBase + (uint)(role - PaletteRole.Doc);
 
         // A gradient stop's role as offsets inside any palette block: its colour, and that colour stepped once.
@@ -373,12 +472,19 @@ namespace ArctisAurora.Core.UI
                 stringLiteral = element.Attribute("String")?.Value ?? "",
                 number = element.Attribute("Number")?.Value ?? "",
                 comment = element.Attribute("Comment")?.Value ?? "",
-                doc = element.Attribute("Doc")?.Value ?? "",
-                sheet = element.Attribute("Sheet")?.Value ?? "",
-                planner = element.Attribute("Planner")?.Value ?? "",
                 darkInk = Required(element, "DarkInk"),
                 lightInk = Required(element, "LightInk")
             };
+            palette.Read(element);
+
+            foreach (XElement child in element.Elements())
+            {
+                if (child.Name.LocalName != "KindSet") continue;
+
+                KindSet set = new KindSet { background = Enum.Parse<KindBackground>(child.Attribute("Background")?.Value ?? "") };
+                set.Read(child);
+                palette.kindSets.Add(set);
+            }
 
             string step = element.Attribute("Step")?.Value;
             if (!string.IsNullOrEmpty(step)) palette.step = float.Parse(step, CultureInfo.InvariantCulture);
@@ -465,12 +571,29 @@ namespace ArctisAurora.Core.UI
             Vector3 lineInk = Contrast(dark, surfaces[5]) >= Contrast(light, surfaces[5]) ? dark : light;
             Put(new Vector4(HexOr(palette.idleAccent, Vector3.Lerp(surfaces[5], lineInk, palette.step * 2)), 1f));
 
-            Vector3 browserGround = surfaces[1];
-            Vector3 browserInk = Contrast(dark, browserGround) >= Contrast(light, browserGround) ? dark : light;
-            Vector3 browserMuted = Vector3.Lerp(browserInk, browserGround, palette.muted);
-            Put(new Vector4(HexOr(palette.doc, browserMuted), 1f));
-            Put(new Vector4(HexOr(palette.sheet, browserMuted), 1f));
-            Put(new Vector4(HexOr(palette.planner, browserMuted), 1f));
+            // file kinds: a kind left out comes whole from the default set for the ground
+            KindSet defaults = groundInk == light ? darkKinds! : lightKinds!;
+            Vector3[] kinds = new Vector3[KindColours.kindCount * 3];
+            for (int kind = 0; kind < KindColours.kindCount; kind++)
+            {
+                int shade = kind + KindColours.kindCount;
+                int ink = shade + KindColours.kindCount;
+                if (string.IsNullOrEmpty(palette.hex[kind]))
+                {
+                    kinds[kind] = Control.HexToRGB(defaults.hex[kind]);
+                    kinds[shade] = Control.HexToRGB(defaults.hex[shade]);
+                    kinds[ink] = Control.HexToRGB(defaults.hex[ink]);
+                    continue;
+                }
+
+                Vector3 fill = Control.HexToRGB(palette.hex[kind]);
+                kinds[kind] = fill;
+                kinds[shade] = HexOr(palette.hex[shade], Vector3.Lerp(fill, Vector3.Zero, shadeDepth));
+                kinds[ink] = HexOr(palette.hex[ink], Contrast(dark, fill) >= Contrast(light, fill) ? dark : light);
+            }
+
+            foreach (Vector3 color in kinds)
+                Put(new Vector4(color, 1f));
         }
 
         private static Vector3 HexOr(string hex, Vector3 fallback) => string.IsNullOrEmpty(hex) ? fallback : Control.HexToRGB(hex);

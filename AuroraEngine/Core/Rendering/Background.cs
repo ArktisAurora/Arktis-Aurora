@@ -47,9 +47,6 @@ namespace ArctisAurora.EngineWork.Rendering
         // set before Init by a host that may start in the tray; read once settings are loaded
         public static Func<bool>? startHidden;
 
-        // set before Init by a host whose main window starts hidden with no tray involved
-        public static Func<bool>? hidePrimary;
-
         // host entries the tray menu lists between Open and Quit
         public static readonly List<ContextMenuEntry> trayEntries = new List<ContextMenuEntry>();
 
@@ -60,8 +57,6 @@ namespace ArctisAurora.EngineWork.Rendering
         public static bool canTray => OperatingSystem.IsWindows() && Tray();
 
         public static bool startsHidden => startHidden?.Invoke() == true && canTray && !TestRunner.active;
-
-        public static bool primaryStartsHidden => startsHidden || (hidePrimary?.Invoke() == true && !TestRunner.active);
 
         // When Tray is enabled: a tray icon; unless OnClose is Quit, one running copy per host. A second copy shows the first and exits.
         [A_XSDActionDependency("Background.Init", "Bootstrap", "When Tray is enabled, adds the tray icon and, unless OnClose is Quit, claims the single running copy")]
