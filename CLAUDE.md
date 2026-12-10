@@ -29,7 +29,7 @@ Every change to the repo runs four steps, in order:
 **Analyze against a budget.** Start at `ClaudeMemory/Context/where-things-live.md` and
 `ClaudeMemory/Decisions/INDEX.md` - concept, then the types that own it, then the note that settles it.
 A feature, or a change to what a system does, also reads that system's spec (`Spec/INDEX.md` lists them;
-grep it, don't read it), and the plan names the R numbers it serves or departs from. Anything the user
+grep it, don't read it), and the plan names the F and D numbers it serves or departs from. Anything the user
 sees follows `Spec/Design/visual-design-language.md`; read it before designing or proposing to change UI.
 Then `grep -n` the symbol and read the window around the hit. Changing a type's shape or a member other
 files call? First read the `## Dependencies` section of the vault page that claims the file
