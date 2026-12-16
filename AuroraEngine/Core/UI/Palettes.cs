@@ -48,6 +48,31 @@ namespace ArctisAurora.Core.UI
         Round, Small, Square
     }
 
+    // The four slots of a folder swatch, in block order.
+    public enum SwatchPart
+    {
+        Fill, Shade, Ink, Pocket
+    }
+
+    // What a <Palette> holds as child elements.
+    public interface IPaletteChild { }
+
+    // One folder colour: a fill with the shade, ink and pocket tone drawn with it; empty where left out.
+    [A_XSDType("FolderSwatch", "UI")]
+    public sealed class FolderSwatch : IPaletteChild
+    {
+        [A_XSDElementProperty("Name", "UI", "What a folder stores to take this swatch. A palette's swatch recolours the default swatch of the same name.")]
+        public string name = "";
+        [A_XSDElementProperty("Fill", "UI", "The folder, as a hex code. The default swatch of the same name when left out.")]
+        public string fill = "";
+        [A_XSDElementProperty("Shade", "UI", "The folder's tab, as a hex code. Fill darkened when left out.")]
+        public string shade = "";
+        [A_XSDElementProperty("Ink", "UI", "Edges of the squares in the folder's pocket, as a hex code. The ink that reads on Fill when left out.")]
+        public string ink = "";
+        [A_XSDElementProperty("Pocket", "UI", "The pocket inside the folder, as a hex code. Fill darkened a little when left out.")]
+        public string pocket = "";
+    }
+
     // A fill, a shade and an ink for each file kind, in PaletteRole order from Doc; empty where left out.
     public class KindColours
     {
@@ -104,10 +129,27 @@ namespace ArctisAurora.Core.UI
         [A_XSDElementProperty("FolderInk", "UI", "Text on Folder, as a hex code. The ink that reads better on it when left out.")]
         public string folderInk { get => hex[17]; set => hex[17] = value; }
 
+        [A_XSDElementProperty("FolderSwatch", "UI")]
+        public List<FolderSwatch> swatches = new List<FolderSwatch>();
+
         internal void Read(XElement element)
         {
             for (int i = 0; i < attributes.Length; i++)
                 hex[i] = element.Attribute(attributes[i])?.Value ?? "";
+
+            foreach (XElement child in element.Elements())
+            {
+                if (child.Name.LocalName != "FolderSwatch") continue;
+
+                swatches.Add(new FolderSwatch
+                {
+                    name = child.Attribute("Name")?.Value ?? "",
+                    fill = child.Attribute("Fill")?.Value ?? "",
+                    shade = child.Attribute("Shade")?.Value ?? "",
+                    ink = child.Attribute("Ink")?.Value ?? "",
+                    pocket = child.Attribute("Pocket")?.Value ?? ""
+                });
+            }
         }
     }
 
@@ -117,15 +159,15 @@ namespace ArctisAurora.Core.UI
         Light, Dark
     }
 
-    // The kind colours a palette that leaves a kind out takes, one set per ground lightness.
-    [A_XSDType("KindSet", "UI")]
-    public sealed class KindSet : KindColours
+    // The kind colours and folder swatches a palette that leaves one out takes, one set per ground lightness.
+    [A_XSDType("KindSet", "UI", AllowedChildren = typeof(FolderSwatch))]
+    public sealed class KindSet : KindColours, IPaletteChild
     {
         [A_XSDElementProperty("Background", "UI", "The grounds this set colours: Light or Dark.")]
         public KindBackground background { get; set; }
     }
 
-    [A_XSDType("Palette", "UI", AllowedChildren = typeof(KindSet))]
+    [A_XSDType("Palette", "UI", AllowedChildren = typeof(IPaletteChild))]
     public sealed class PaletteDefinition : KindColours
     {
         [A_XSDElementProperty("Name", "UI", "What a control's Palette attribute calls this palette.")]
@@ -200,6 +242,12 @@ namespace ArctisAurora.Core.UI
         public float stateDamping = 1f;
         [A_XSDElementProperty("ThemeFade", "UI", "Seconds the app takes to fade into this palette when it is picked.")]
         public float themeFade = 0.3f;
+        [A_XSDElementProperty("FolderSquareMin", "UI", "Smallest side of the squares a folder tile shows its files as, in design-space pixels.")]
+        public float folderSquareMin = 6f;
+        [A_XSDElementProperty("FolderOpenMin", "UI", "Least height of a folder's body when hovering opens it, in design-space pixels.")]
+        public float folderOpenMin = 96f;
+        [A_XSDElementProperty("FolderOpenMax", "UI", "Greatest height of a folder's body when hovering opens it, in design-space pixels; past it the squares scroll.")]
+        public float folderOpenMax = 200f;
 
         // first slot of this palette's block in the paint table
         internal uint firstSlot;
@@ -217,8 +265,11 @@ namespace ArctisAurora.Core.UI
         // no fill at all; the edge still draws
         public const uint clear = inlineBit | gradientBit;
 
-        // block layout: surfaces × states, ink and muted ink per surface, the two raw inks, the edge accent,
-        // the ground's ink stepped once, the four code colours, the idle accent, then the file kinds' fills, shades and inks
+        // block layout: surfaces × states, ink and muted ink per surface, the two raw inks,
+        // the edge accent, the ground's ink stepped once, the four code colours, the idle accent,
+        // the file kinds' fills, shades and inks, then each folder swatch's four parts
+        public const int swatchCount = 8;
+        private const uint swatchParts = 4;
         private const uint surfaceCount = 8;
         private const uint stateCount = 3;
         private const uint inkBase = surfaceCount * stateCount;
@@ -228,10 +279,15 @@ namespace ArctisAurora.Core.UI
         private const uint codeBase = inkStepSlot + 1;
         private const uint idleAccentSlot = codeBase + 4;
         private const uint fileKindBase = idleAccentSlot + 1;
-        internal const uint blockSize = fileKindBase + KindColours.kindCount * 3;
+        private const uint swatchBase = fileKindBase + KindColours.kindCount * 3;
+        internal const uint blockSize = swatchBase + swatchCount * swatchParts;
 
-        // how far a kind's fill darkens into its shade when the palette names none
+        // how far a fill darkens into its shade, and a swatch's into its pocket, when the palette names none
         private const float shadeDepth = 0.35f;
+        private const float pocketDepth = 0.15f;
+
+        // the contrast a worked-out ink clears against its fill
+        private const float inkContrast = 4.5f;
 
         private static readonly Dictionary<string, PaletteDefinition> byName =
             new Dictionary<string, PaletteDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -246,12 +302,17 @@ namespace ArctisAurora.Core.UI
 
         public static PaletteDefinition Default { get; internal set; } = null!;
 
-        // the kinds a palette leaves out, by its ground
+        // the kinds and swatches a palette leaves out, by its ground
         private static KindSet? lightKinds;
         private static KindSet? darkKinds;
 
+        // the swatch names every palette bakes, in block order
+        private static string[] swatchNames = Array.Empty<string>();
+
         // Loaded palette names, in load order.
         public static IReadOnlyList<string> Names => blocks.Select(palette => palette.name).ToArray();
+
+        public static ReadOnlySpan<string> SwatchNames => swatchNames;
 
         // An empty name is no palette. An unknown name is an authoring error, not a fallback.
         public static PaletteDefinition? Get(string name)
@@ -310,6 +371,17 @@ namespace ArctisAurora.Core.UI
                 Log.Error($"no default kind sets — a Palettes/*.palette.axml needs a <KindSet> for Light and one for Dark.");
                 return false;
             }
+
+            if (!AreSameSwatches(lightKinds, darkKinds))
+            {
+                Log.Error($"the default kind sets need {swatchCount} <FolderSwatch> each, with the same names in the same order.");
+                return false;
+            }
+
+            string[] names = new string[swatchCount];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = lightKinds.swatches[i].name;
+            swatchNames = names;
 
             foreach (PaletteDefinition palette in parsed)
             {
@@ -373,6 +445,38 @@ namespace ArctisAurora.Core.UI
 
         // A file kind role's slot: a fill, a shade or an ink.
         public static uint FileKind(PaletteDefinition palette, PaletteRole role) => palette.firstSlot + fileKindBase + (uint)(role - PaletteRole.Doc);
+
+        // A folder swatch's slot: its fill, shade, ink or pocket tone.
+        public static uint Swatch(PaletteDefinition palette, int swatch, SwatchPart part)
+            => palette.firstSlot + swatchBase + (uint)swatch * swatchParts + (uint)part;
+
+        // A swatch's index by name; -1 when no swatch has it.
+        public static int SwatchIndex(string name)
+        {
+            string[] names = swatchNames;
+            for (int i = 0; i < names.Length; i++)
+                if (string.Equals(names[i], name, StringComparison.OrdinalIgnoreCase)) return i;
+
+            return -1;
+        }
+
+        // A folder colour's shade, ink and pocket tone, worked out from its fill. The ink is the palette's ink
+        // that reads better on it, or black or white when neither clears 4.5:1.
+        public static void WorkOut(PaletteDefinition palette, in Vector3 fill, out Vector3 shade, out Vector3 ink, out Vector3 pocket)
+        {
+            Vector4 dark = baked[palette.firstSlot + rawInkBase];
+            Vector4 light = baked[palette.firstSlot + rawInkBase + 1];
+            WorkOut(fill, new Vector3(dark.X, dark.Y, dark.Z), new Vector3(light.X, light.Y, light.Z), out shade, out ink, out pocket);
+        }
+
+        private static void WorkOut(in Vector3 fill, in Vector3 dark, in Vector3 light, out Vector3 shade, out Vector3 ink, out Vector3 pocket)
+        {
+            shade = Vector3.Lerp(fill, Vector3.Zero, shadeDepth);
+            pocket = Vector3.Lerp(fill, Vector3.Zero, pocketDepth);
+            ink = Contrast(dark, fill) >= Contrast(light, fill) ? dark : light;
+            if (Contrast(ink, fill) < inkContrast)
+                ink = Contrast(Vector3.Zero, fill) >= Contrast(Vector3.One, fill) ? Vector3.Zero : Vector3.One;
+        }
 
         // A gradient stop's role as offsets inside any palette block: its colour, and that colour stepped once.
         public static (uint rest, uint stepped) RoleOffsets(PaletteRole role)
@@ -500,6 +604,9 @@ namespace ArctisAurora.Core.UI
             palette.stateFrequency = Optional(element, "StateFrequency", palette.stateFrequency);
             palette.stateDamping = Optional(element, "StateDamping", palette.stateDamping);
             palette.themeFade = Optional(element, "ThemeFade", palette.themeFade);
+            palette.folderSquareMin = Optional(element, "FolderSquareMin", palette.folderSquareMin);
+            palette.folderOpenMin = Optional(element, "FolderOpenMin", palette.folderOpenMin);
+            palette.folderOpenMax = Optional(element, "FolderOpenMax", palette.folderOpenMax);
             string corners = element.Attribute("WindowCorners")?.Value;
             if (!string.IsNullOrEmpty(corners)) palette.windowCorners = Enum.Parse<WindowCorners>(corners);
 
@@ -594,6 +701,39 @@ namespace ArctisAurora.Core.UI
 
             foreach (Vector3 color in kinds)
                 Put(new Vector4(color, 1f));
+
+            // folder swatches: one the palette names recolours the default of that name, parts left out worked out from its fill
+            string[] names = swatchNames;
+            for (int i = 0; i < names.Length; i++)
+            {
+                FolderSwatch swatch = OwnSwatch(palette, names[i]) ?? defaults.swatches[i];
+                Vector3 fill = Control.HexToRGB(swatch.fill);
+                WorkOut(fill, dark, light, out Vector3 shade, out Vector3 ink, out Vector3 pocket);
+                Put(new Vector4(fill, 1f));
+                Put(new Vector4(HexOr(swatch.shade, shade), 1f));
+                Put(new Vector4(HexOr(swatch.ink, ink), 1f));
+                Put(new Vector4(HexOr(swatch.pocket, pocket), 1f));
+            }
+        }
+
+        // The palette's own swatch of a name that names a fill; null when it leaves the swatch out.
+        private static FolderSwatch? OwnSwatch(PaletteDefinition palette, string name)
+        {
+            List<FolderSwatch> own = palette.swatches;
+            for (int i = 0; i < own.Count; i++)
+                if (own[i].fill.Length > 0 && string.Equals(own[i].name, name, StringComparison.OrdinalIgnoreCase)) return own[i];
+
+            return null;
+        }
+
+        private static bool AreSameSwatches(KindSet a, KindSet b)
+        {
+            if (a.swatches.Count != swatchCount || b.swatches.Count != swatchCount) return false;
+
+            for (int i = 0; i < swatchCount; i++)
+                if (!string.Equals(a.swatches[i].name, b.swatches[i].name, StringComparison.OrdinalIgnoreCase)) return false;
+
+            return true;
         }
 
         private static Vector3 HexOr(string hex, Vector3 fallback) => string.IsNullOrEmpty(hex) ? fallback : Control.HexToRGB(hex);

@@ -14,6 +14,7 @@ using ArctisAurora.EngineWork.Registry;
 using ArctisAurora.EngineWork.Rendering;
 using ArctisAurora.EngineWork.Rendering.Modules;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using System.Diagnostics;
     
@@ -37,6 +38,9 @@ namespace ArctisAurora.Core.UI
 
         // window pixels per design unit for the window being emitted
         internal static float pixelScale = 1f;
+
+        // raised controls, in the order they were raised
+        private static readonly List<Control> raised = new List<Control>(4);
 
         #region ---- layout ----
         private static readonly HashSet<Control> _dirtyRoots = new HashSet<Control>();
@@ -559,25 +563,58 @@ namespace ArctisAurora.Core.UI
             if (ReferenceEquals(dragging, control)) dragging = null;
             if (ReferenceEquals(_dragTarget, control)) _dragTarget = null;
             if (ReferenceEquals(scrollOwner, control)) scrollOwner = null;
+            if (control.Raised) raised.Remove(control);
             Context.Forget(control);
         }
+
+        internal static void Raise(Control control) => raised.Add(control);
+
+        internal static void Lower(Control control) => raised.Remove(control);
 
         // Deepest control whose clip and box hold the point. Children last to first, because depth
         // testing is off and the later sibling is the one drawn on top. skip takes a whole subtree
         // out of the answer, rejected at its root so nothing beneath it is reached either.
         public static Control HitTest(Control control, Vector2 point, Control skip = null)
         {
+            if (control is WindowRoot)
+            {
+                ReadOnlySpan<Control> over = CollectionsMarshal.AsSpan(raised);
+                for (int i = over.Length - 1; i >= 0; i--)
+                {
+                    Control top = over[i];
+                    if (!top.hitTestable || !IsShownUnder(top, control, skip)) continue;
+
+                    Control onTop = HitSubtree(top, point, skip);
+                    if (onTop != null) return onTop;
+                }
+            }
+            return HitSubtree(control, point, skip);
+        }
+
+        private static Control HitSubtree(Control control, Vector2 point, Control skip)
+        {
             if (control.hidden || ReferenceEquals(control, skip)) return null;
             if (!control.arrange.subtreeBounds.Contains(point)) return null;
 
             for (int i = control.children.Count - 1; i >= 0; i--)
             {
-                if (control.children[i] is not Control child || !child.hitTestable) continue;
+                if (control.children[i] is not Control child || !child.hitTestable || child.Raised) continue;
 
-                Control deeper = HitTest(child, point, skip);
+                Control deeper = HitSubtree(child, point, skip);
                 if (deeper != null) return deeper;
             }
             return HitsNode(control, point) ? control : null;
+        }
+
+        // Whether control sits under root with nothing hidden or skipped on the way.
+        private static bool IsShownUnder(Control control, Control root, Control skip)
+        {
+            for (Control c = control; c != null; c = c.parent as Control)
+            {
+                if (c.hidden || ReferenceEquals(c, skip)) return false;
+                if (ReferenceEquals(c, root)) return true;
+            }
+            return false;
         }
 
         // The clip is inherited, so a point outside it rules the control out wherever it was arranged.
@@ -694,6 +731,9 @@ namespace ArctisAurora.Core.UI
                 pixelScale = viewport > 0f ? window.os.windowSize.Width / viewport : 1f;
                 Control root = ui.rangeRoot ?? ui.uiRoot;
                 int walked = root == null ? 0 : Collect(root, Control.rootDepth);
+                ReadOnlySpan<Control> over = CollectionsMarshal.AsSpan(raised);
+                for (int i = 0; i < over.Length; i++)
+                    if (root != null && IsShownUnder(over[i], root, null)) walked += CollectNode(over[i], Control.rootDepth);
                 int count = quads.Count - first;
                 ui.PublishQuadRange(first, count);
 
@@ -707,8 +747,12 @@ namespace ArctisAurora.Core.UI
         // Returns how many controls it reached.
         internal static int Collect(Control control, float z)
         {
-            if (control.hidden) return 0;
+            if (control.hidden || control.Raised) return 0;
+            return CollectNode(control, z);
+        }
 
+        private static int CollectNode(Control control, float z)
+        {
             ref ArrangeData a = ref control.arrange;
             if (!a.subtreeBounds.Overlaps(a.clip)) return 0;
 

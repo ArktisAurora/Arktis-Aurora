@@ -890,6 +890,20 @@ namespace ArctisAurora.Core.UI
         // Skipped by the hit-test so it does not swallow the click it sits over.
         public bool hitTestable = true;
 
+        // Drawn over the rest of its window and hit before it, wherever it sits in the tree; the last raised is on top.
+        public bool Raised
+        {
+            get => raised;
+            set
+            {
+                if (value == raised) return;
+                raised = value;
+                if (value) UIEngine.Raise(this);
+                else UIEngine.Lower(this);
+            }
+        }
+        private bool raised;
+
         // A point inside the unrotated arranged rect that still misses the control's shape.
         protected internal virtual bool HitsShape(Vector2 point) => true;
 

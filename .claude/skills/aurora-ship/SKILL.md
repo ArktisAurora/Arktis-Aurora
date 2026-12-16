@@ -47,10 +47,11 @@ rule — swap it for the app's own.
 ## Run the shipped build's tests
 
 ```bash
-cd "$(git rev-parse --show-toplevel)" && log="${TEMP:-/tmp}/aurora-ship.txt"; Ship/Thorium/win-x64/Thorium.exe --test > "$log" 2>&1; code=$?; grep -aE '\[Test\] (FAIL|NEW) ' "$log" | sed -E 's/^.*\[Test\] //; s/  @[^ ]+$//' | cut -c1-250; comm -13 <(tr -d '\r' < _Build/test-baseline.txt | sort -u) <(grep -aE ' (ERROR|FATAL) ' "$log" | tr -d '\r' | sed -E 's/^[0-9:.]+ +(ERROR|FATAL) +[^ ]+ /\1 /' | sort -u) | grep . | sed 's/^/new error: /'; grep -a '\[Vulkan\]' "$log" | head -5; s=$(grep -aE '\[Test\] [0-9]+ passed' "$log" | sed -E 's/^.*\[Test\] //'); echo "${s:-no results line - the run died, log: $log}"; echo "exit $code"
+app=Thorium; cd "$(git rev-parse --show-toplevel)" && log="${TEMP:-/tmp}/aurora-ship.txt"; Ship/$app/win-x64/$app.exe --test > "$log" 2>&1; code=$?; grep -aE '\[Test\] (FAIL|NEW) ' "$log" | sed -E 's/^.*\[Test\] //; s/  @[^ ]+$//' | cut -c1-250; comm -13 <(tr -d '\r' < $app/test-baseline.txt | sort -u) <(grep -aE ' (ERROR|FATAL) ' "$log" | tr -d '\r' | sed -E 's/^[0-9:.]+ +(ERROR|FATAL) +[^ ]+ /\1 /' | sort -u) | grep . | sed 's/^/new error: /'; grep -a '\[Vulkan\]' "$log" | head -5; s=$(grep -aE '\[Test\] [0-9]+ passed' "$log" | sed -E 's/^.*\[Test\] //'); echo "${s:-no results line - the run died, log: $log}"; echo "exit $code"
 ```
 
-The same filter as `_Build/test.sh`, pointed at the shipped exe. It should match a Debug `test.sh` run: the
+The same filter as `_Build/test.sh`, pointed at the shipped exe. `app` picks the exe and the baseline,
+`<App>/test-baseline.txt`, written by `_Build/test.sh --app=<App> --baseline`. It should match a Debug `test.sh` run: the
 same failures, no `new error:` lines. A `[Vulkan]` line stops the work (CLAUDE.md §10). `Arx.XmlRoundTrip`
 passes trivially here — a shipped app carries no source trees to compare against.
 
@@ -58,7 +59,7 @@ On Linux (the cloud container `aurora-test` provisions), build `_Build` and ship
 run the same filter with the launch line swapped:
 ```bash
 export EnableWindowsTargeting=true; dotnet build _Build/_Build.csproj -v q -nologo && dotnet _Build/bin/Debug/net10.0-windows10.0.22621.0/_Build.dll arx Thorium/Thorium.build.axml linux-x64 2>&1 | grep -av ' warning '
-VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" Ship/Thorium/linux-x64/Thorium --test > "$log" 2>&1
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" Ship/$app/linux-x64/$app --test > "$log" 2>&1
 ```
 It should match a Linux `test.sh` run. A Linux folder copied off Windows loses the launcher's execute bit —
 `chmod +x Thorium` first.

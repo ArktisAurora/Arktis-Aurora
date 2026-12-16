@@ -18,6 +18,9 @@ namespace ArctisAurora.Core.UI.Menus
         // the control the open menu was opened on
         public static Control? target { get; private set; }
 
+        // whether any menu panel is open
+        public static bool IsOpen => _open.Count > 0;
+
         // menus by name — parsed documents and ones registered from code
         private static readonly Dictionary<string, ContextMenu> _menus = new Dictionary<string, ContextMenu>();
 
