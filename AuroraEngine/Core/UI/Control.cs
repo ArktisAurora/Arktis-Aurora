@@ -198,6 +198,26 @@ namespace ArctisAurora.Core.UI
             set { SetFlag(ArrangeFlags.Clip, value); InvalidateArrange(); }
         }
 
+        // Multiplies the sizes it was authored with, and those of everything inside it.
+        internal virtual void ScaleBy(float factor)
+        {
+            preferredWidth *= factor;
+            preferredHeight *= factor;
+            minWidth *= factor;
+            minHeight *= factor;
+            margin = Times(margin, factor);
+            padding = Times(padding, factor);
+            if (cornerRole == CornerRole.None) cornerRadius = Times(cornerRadius, factor);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is Control child) child.ScaleBy(factor);
+        }
+
+        private static Thickness Times(Thickness sides, float factor) =>
+            new Thickness(sides.top * factor, sides.right * factor, sides.bottom * factor, sides.left * factor);
+
+        private static CornerRadii Times(CornerRadii corners, float factor) =>
+            new CornerRadii(corners.topLeft * factor, corners.topRight * factor, corners.bottomLeft * factor, corners.bottomRight * factor);
+
         private static bool Set(ref float field, float value)
         {
             if (field == value) return false;
@@ -290,7 +310,7 @@ namespace ArctisAurora.Core.UI
         } = "#000000";
         private bool edgeColorAuthored;
 
-        // palette-resolved shape for controls built in code
+        [A_XSDElementProperty("CornerRole", "UI", "The palette radius that rounds the control's corners, in place of CornerRadius.")]
         public CornerRole cornerRole
         {
             get => field;
@@ -301,6 +321,7 @@ namespace ArctisAurora.Core.UI
             }
         }
 
+        [A_XSDElementProperty("AccentRole", "UI", "The palette accent bar the control draws, in place of EdgeThickness.")]
         public AccentRole accentRole
         {
             get => field;
@@ -888,6 +909,7 @@ namespace ArctisAurora.Core.UI
 
         // Decoration drawn inside a control that owns the interaction — a caret, a selection box.
         // Skipped by the hit-test so it does not swallow the click it sits over.
+        [A_XSDElementProperty("HitTestable", "UI", "On by default. Off, the pointer passes through the control and everything in it.")]
         public bool hitTestable = true;
 
         // Drawn over the rest of its window and hit before it, wherever it sits in the tree; the last raised is on top.
@@ -996,6 +1018,14 @@ namespace ArctisAurora.Core.UI
 
         // Keeps UIElements in DFS order, which is the order layout walks it in.
         protected void MarkTreeOrderDirty() => Pool.MarkOrderDirty();
+
+        // Read by the <Template> around the control.
+        [A_XSDElementProperty("Bind", "UI", "Inside a Template: the attributes the item fills, as \"Attribute=member, Attribute=member\".")]
+        public string Bind
+        {
+            get => "";
+            set => throw new Exception($"Bind=\"{value}\" on {GetType().Name} is outside a <Template>.");
+        }
         #endregion
 
         public override void OnDestroy()

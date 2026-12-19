@@ -269,6 +269,8 @@ namespace ArctisAurora.Core.UI.Graph
         {
             FileKind.Sheet => PaletteRole.Sheet,
             FileKind.Planner => PaletteRole.Planner,
+            FileKind.Tex => PaletteRole.Tex,
+            FileKind.Graph => PaletteRole.Graph,
             _ => SheetCsv.IsCsv(file) ? PaletteRole.Sheet : PaletteRole.Doc
         };
         #endregion

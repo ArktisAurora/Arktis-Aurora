@@ -7,27 +7,28 @@ namespace ArctisAurora.Core.UI.Controls
     // Shows a bind's combo, and on release hands the next key press to whoever is listening instead
     // of to the keybinds.
     [A_XSDType("KeyCapture", "UI")]
-    public class KeyCaptureControl : ButtonControl
+    public sealed class KeyCaptureControl : ButtonControl
     {
-        // caption
-        private const int captionSize = 13;
-        private const string listeningCaption = "press a key...";
-
-        private readonly LabelControl label = new LabelControl
-        {
-            fontSize = captionSize
-        };
+        // what it shows at rest and while listening
+        private readonly LabelControl combo;
+        private readonly LabelControl prompt;
 
         public Action<Keys, List<Keys>>? onCaptured;
 
         public KeyCaptureControl()
         {
-            clipOutOfBounds = true;
-            AddChild(label);
+            ControlParts.Build(this);
+            combo = (LabelControl)FindByName("KeyCapture.Combo");
+            prompt = (LabelControl)FindByName("KeyCapture.Prompt");
+            prompt.Hide();
         }
 
-        public void SetCombo(Keys trigger, IEnumerable<Keys> modifiers) =>
-            label.text = Describe(trigger, modifiers);
+        public void SetCombo(Keys trigger, IEnumerable<Keys> modifiers)
+        {
+            combo.text = Describe(trigger, modifiers);
+            prompt.Hide();
+            combo.Show();
+        }
 
         public static string Describe(Keys trigger, IEnumerable<Keys> modifiers)
         {
@@ -46,7 +47,8 @@ namespace ArctisAurora.Core.UI.Controls
             base.OnPointerRelease(e);
             if (e.button != PointerEvent.leftButton || InputHandler.isCapturing) return true;
 
-            label.text = listeningCaption;
+            combo.Hide();
+            prompt.Show();
             InputHandler.Capture((trigger, modifiers) =>
             {
                 SetCombo(trigger, modifiers);

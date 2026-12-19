@@ -1,59 +1,36 @@
+using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Text
 {
-    // A label that becomes a one-line field for the length of an edit and goes back to a label after
-    // it. Both parts live here for the whole life of the control; only one of them is ever shown.
-    [A_XSDType("EditableLabel", "UI")]
+    // A <Label> that becomes a one-line field for the length of an edit and goes back to a label after
+    // it. Both live here for the whole life of the control; only one of them is ever shown.
+    [A_XSDType("EditableLabel", "UI", minChildren: 1, maxChildren: 1)]
     public class EditableLabelControl : ContainerControl
     {
         // field sizing
-        private const int minEditWidth = 120;
-        private const int editPadding = 24;
+        [A_XSDElementProperty("EditWidth", "UI", "The least width of the field, in pixels.")]
+        public float editWidth = 120f;
 
-        private readonly LabelControl label = new LabelControl();
+        [A_XSDElementProperty("EditRoom", "UI", "How much wider than the label the field is, in pixels.")]
+        public float editRoom = 24f;
+
         private readonly TextBoxControl box = new TextBoxControl();
 
         private Action<string>? commit;
 
         public bool isEditing { get; private set; }
 
-        [A_XSDElementProperty("Text", "UI", "The caption shown while the control is not being edited.")]
-        public string text
-        {
-            get => label.text;
-            set => label.text = value;
-        }
-
-        [A_XSDElementProperty("FontSize", "UI", "Font size in pixels.")]
-        public int fontSize
-        {
-            get => (int)label.fontSize;
-            set { label.fontSize = value; box.fontSize = value; }
-        }
-
-        [A_XSDElementProperty("TextColorHex", "UI", "Colour of the text, in both halves.")]
-        public string? textColorHex
-        {
-            get => label.colorHex;
-            set => PaintText(value, PaletteRole.Ink);
-        }
-
-        [A_XSDElementProperty("FieldColorHex", "UI", "Ground of the field while an edit is running.")]
-        public string? fieldColorHex
-        {
-            get => box.colorHex;
-            set => box.PaintOr(value, PaletteRole.SubField);
-        }
+        // the authored child
+        public LabelControl label { get; private set; } = null!;
 
         public EditableLabelControl()
         {
             alpha = 0f;
             box.role = PaletteRole.SubField;
 
-            base.AddChild(label);
             base.AddChild(box);
             box.Hide();
 
@@ -62,11 +39,12 @@ namespace ArctisAurora.Core.UI.Text
             box.onBlur = () => { if (isEditing) box.Commit(); };
         }
 
-        // Paints both halves' text an authored hex, or the role when there is none.
-        public void PaintText(string? hex, PaletteRole fallback)
+        public override void AddChild(Entity entity)
         {
-            label.PaintOr(hex, fallback);
-            box.PaintText(hex, fallback);
+            if (label != null || entity is not LabelControl caption) throw new Exception("An <EditableLabel> holds one <Label>.");
+
+            label = caption;
+            base.AddChild(label);
         }
 
         // A decoration: whatever hosts it takes the context, so a press on the caption and a release
@@ -81,8 +59,9 @@ namespace ArctisAurora.Core.UI.Text
             commit = onCommit;
             isEditing = true;
 
+            box.WriteLike(label);
             box.text = label.text;
-            box.preferredWidth = MathF.Max(minEditWidth, label.DesiredSize.X + editPadding);
+            box.preferredWidth = MathF.Max(editWidth, label.DesiredSize.X + editRoom);
             label.Hide();
             box.Show();
             InvalidateLayout();

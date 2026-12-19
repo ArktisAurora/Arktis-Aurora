@@ -17,6 +17,45 @@
 		</Track>
 	</Clip>
 
+	<!-- a folder's rows growing in and shrinking away; 22 is the rows' own Height in VaultBrowser.ui.axml, and
+		 the shrinking stops short of 0, which is an automatic height -->
+	<Clip Name="row-open">
+		<Track Property="Height">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.18" Value="22"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="row-close">
+		<Track Property="Height">
+			<Key Time="0" Value="22" Ease="CubicOut"/>
+			<Key Time="0.14" Value="0.01"/>
+		</Track>
+	</Clip>
+
+	<!-- an expander's content; a click during one runs it back the way it came -->
+	<Clip Name="expander-open">
+		<Track Property="Amount">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.2" Value="1"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="expander-close">
+		<Track Property="Amount">
+			<Key Time="0" Value="1" Ease="CubicOut"/>
+			<Key Time="0.2" Value="0"/>
+		</Track>
+	</Clip>
+
+	<!-- a switch's thumb, from the option it left to the one picked -->
+	<Clip Name="switch-slide">
+		<Track Property="HorizontalPos">
+			<Key Time="0" Value="0" Ease="CubicInOut"/>
+			<Key Time="0.18" Value="1"/>
+		</Track>
+	</Clip>
+
 	<!-- profiling: the animation profile scenario -->
 	<Clip Name="profile-state" Loop="PingPong">
 		<Track Property="state">

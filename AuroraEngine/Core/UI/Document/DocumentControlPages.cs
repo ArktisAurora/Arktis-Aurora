@@ -86,7 +86,8 @@ namespace ArctisAurora.Core.UI.Document
                 BlockControl block = child as BlockControl;
                 TableControl table = block == null ? TableIn(child) : null;
                 SealedControl locked = block == null && table == null ? child as SealedControl : null;
-                if (block == null && table == null && locked == null) continue;
+                TocControl contents = child as TocControl;
+                if (block == null && table == null && locked == null && contents == null) continue;
                 if (((Control)child).hidden) continue;
                 if (IsInsert(child))
                 {
@@ -128,8 +129,8 @@ namespace ArctisAurora.Core.UI.Document
                     continue;
                 }
 
-                float? before = block != null ? block.spaceBefore : table != null ? table.spaceBefore : locked.note.spaceBefore;
-                PageBreak pageBreak = block != null ? block.pageBreak : table != null ? table.pageBreak : locked.note.pageBreak;
+                float? before = block != null ? block.spaceBefore : table != null ? table.spaceBefore : locked != null ? locked.note.spaceBefore : contents.note.spaceBefore;
+                PageBreak pageBreak = block != null ? block.pageBreak : table != null ? table.pageBreak : locked != null ? locked.note.pageBreak : contents.note.pageBreak;
                 if (index == forcedBreak)
                 {
                     y = forcedTop;
@@ -175,6 +176,7 @@ namespace ArctisAurora.Core.UI.Document
                 float blockTop = y;
                 if (table != null) blockTop = space?.Push(bands, y, table.FirstRowHeight) ?? bands.Push(y, table.FirstRowHeight);
                 else if (locked != null) blockTop = space?.Push(bands, y, locked.DesiredSize.Y) ?? bands.Push(y, locked.DesiredSize.Y);
+                else if (contents != null) blockTop = space?.Push(bands, y, contents.FirstRowHeight) ?? bands.Push(y, contents.FirstRowHeight);
                 else if (block.Lines is { Count: > 0 } lines) blockTop = space?.Push(bands, y, lines[0].height, 0f, block.Overhang) ?? bands.Push(y, lines[0].height, block.Overhang);
 
                 if (index > to && blockTops[index] == blockTop && !FloatsBelow(blockTop) && block is not { laidAround: true })
@@ -195,6 +197,7 @@ namespace ArctisAurora.Core.UI.Document
                     }
                 }
                 else if (locked != null) height = locked.DesiredSize.Y;
+                else if (contents != null) height = contents.Paginate(blockTop, bands, space);
                 else
                 {
                     RegisterFloats(block, blockTop);

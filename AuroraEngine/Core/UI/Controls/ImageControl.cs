@@ -27,6 +27,7 @@ namespace ArctisAurora.Core.UI.Controls
         {
             kind = VulkanControlType.ImageControl;
             colorHex = "#FFFFFF";
+            SetUVRect(0f, 1f, 1f, 0f);
         }
 
         // Sizes from Width/Height at the picture's aspect, or its native size capped to the space.

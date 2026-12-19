@@ -4,7 +4,7 @@
   <xs:import schemaLocation="AllTypesSchema.xsd" namespace="http://arctisaurora/AuroraTypes" />
   <xs:import schemaLocation="EntityRegistryTypeSchema.xsd" namespace="http://arctisaurora/AuroraEntityRegistryTypes" />
   <xs:simpleType name="UI">
-    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:WindowCorners types:PictureWrap types:PictureCollision types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:WorkspaceKind types:FileKind types:Orientation" />
+    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:KindBackground types:PictureWrap types:PictureCollision types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:WorkspaceKind types:FileKind types:Orientation" />
   </xs:simpleType>
   <xs:attributeGroup name="FrameStrip.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
@@ -21,22 +21,6 @@
   <xs:complexType name="FrameStrip">
     <xs:sequence />
     <xs:attributeGroup ref="types:FrameStrip.Attributes" />
-  </xs:complexType>
-  <xs:attributeGroup name="SessionList.Attributes">
-    <xs:attributeGroup ref="types:Scrollable.Attributes" />
-    <xs:attribute name="RowHeight" type="xs:int" />
-    <xs:attribute name="RowSpacing" type="xs:float" />
-    <xs:attribute name="RowColorHex" type="xs:string" />
-    <xs:attribute name="RowHoverColorHex" type="xs:string" />
-    <xs:attribute name="RowPressColorHex" type="xs:string" />
-    <xs:attribute name="NameColorHex" type="xs:string" />
-    <xs:attribute name="SelectedColorHex" type="xs:string" />
-    <xs:attribute name="DetailColorHex" type="xs:string" />
-  </xs:attributeGroup>
-  <xs:element name="SessionList" type="types:SessionList" />
-  <xs:complexType name="SessionList">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:SessionList.Attributes" />
   </xs:complexType>
   <xs:simpleType name="SpanChartMode">
     <xs:restriction base="xs:string">
@@ -74,44 +58,6 @@
   <xs:complexType name="SpanChart">
     <xs:sequence />
     <xs:attributeGroup ref="types:SpanChart.Attributes" />
-  </xs:complexType>
-  <xs:attributeGroup name="TestResults.Attributes">
-    <xs:attributeGroup ref="types:Scrollable.Attributes" />
-    <xs:attribute name="TestHeight" type="xs:int" />
-    <xs:attribute name="FailureHeight" type="xs:int" />
-    <xs:attribute name="Indent" type="xs:float" />
-    <xs:attribute name="ButtonHeight" type="xs:int" />
-    <xs:attribute name="ShotWidth" type="xs:float" />
-    <xs:attribute name="HeaderColorHex" type="xs:string" />
-    <xs:attribute name="PassColorHex" type="xs:string" />
-    <xs:attribute name="FailColorHex" type="xs:string" />
-    <xs:attribute name="SkipColorHex" type="xs:string" />
-    <xs:attribute name="DetailColorHex" type="xs:string" />
-    <xs:attribute name="ButtonColorHex" type="xs:string" />
-    <xs:attribute name="ButtonHoverColorHex" type="xs:string" />
-    <xs:attribute name="ButtonPressColorHex" type="xs:string" />
-  </xs:attributeGroup>
-  <xs:element name="TestResults" type="types:TestResults" />
-  <xs:complexType name="TestResults">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:TestResults.Attributes" />
-  </xs:complexType>
-  <xs:attributeGroup name="TestRunList.Attributes">
-    <xs:attributeGroup ref="types:Scrollable.Attributes" />
-    <xs:attribute name="RowHeight" type="xs:int" />
-    <xs:attribute name="RowSpacing" type="xs:float" />
-    <xs:attribute name="RowColorHex" type="xs:string" />
-    <xs:attribute name="RowHoverColorHex" type="xs:string" />
-    <xs:attribute name="RowPressColorHex" type="xs:string" />
-    <xs:attribute name="NameColorHex" type="xs:string" />
-    <xs:attribute name="SelectedColorHex" type="xs:string" />
-    <xs:attribute name="DetailColorHex" type="xs:string" />
-    <xs:attribute name="FailColorHex" type="xs:string" />
-  </xs:attributeGroup>
-  <xs:element name="TestRunList" type="types:TestRunList" />
-  <xs:complexType name="TestRunList">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:TestRunList.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="ZoneTable.Attributes">
     <xs:attributeGroup ref="types:Scrollable.Attributes" />
@@ -228,6 +174,14 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:GradientDefinition.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:attributeGroup name="Template.Attributes">
+    <xs:attribute name="When" type="xs:string" />
+  </xs:attributeGroup>
+  <xs:element name="Template" type="types:Template" />
+  <xs:complexType name="Template">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Template.Attributes" />
+  </xs:complexType>
   <xs:simpleType name="PaletteRole">
     <xs:restriction base="xs:string">
       <xs:enumeration value="None" />
@@ -245,6 +199,39 @@
       <xs:enumeration value="Doc" />
       <xs:enumeration value="Sheet" />
       <xs:enumeration value="Planner" />
+      <xs:enumeration value="Tex" />
+      <xs:enumeration value="Graph" />
+      <xs:enumeration value="Folder" />
+      <xs:enumeration value="DocShade" />
+      <xs:enumeration value="SheetShade" />
+      <xs:enumeration value="PlannerShade" />
+      <xs:enumeration value="TexShade" />
+      <xs:enumeration value="GraphShade" />
+      <xs:enumeration value="FolderShade" />
+      <xs:enumeration value="DocInk" />
+      <xs:enumeration value="SheetInk" />
+      <xs:enumeration value="PlannerInk" />
+      <xs:enumeration value="TexInk" />
+      <xs:enumeration value="GraphInk" />
+      <xs:enumeration value="FolderInk" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="CornerRole">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None" />
+      <xs:enumeration value="Row" />
+      <xs:enumeration value="Tab" />
+      <xs:enumeration value="TabEnd" />
+      <xs:enumeration value="Control" />
+      <xs:enumeration value="Popup" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="AccentRole">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None" />
+      <xs:enumeration value="Row" />
+      <xs:enumeration value="Tab" />
+      <xs:enumeration value="TabIdle" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="WindowCorners">
@@ -254,6 +241,57 @@
       <xs:enumeration value="Square" />
     </xs:restriction>
   </xs:simpleType>
+  <xs:attributeGroup name="FolderSwatch.Attributes">
+    <xs:attribute name="Name" type="xs:string" />
+    <xs:attribute name="Fill" type="xs:string" />
+    <xs:attribute name="Shade" type="xs:string" />
+    <xs:attribute name="Ink" type="xs:string" />
+    <xs:attribute name="Pocket" type="xs:string" />
+  </xs:attributeGroup>
+  <xs:element name="FolderSwatch" type="types:FolderSwatch" />
+  <xs:complexType name="FolderSwatch">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:FolderSwatch.Attributes" />
+  </xs:complexType>
+  <xs:simpleType name="KindBackground">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Light" />
+      <xs:enumeration value="Dark" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:attributeGroup name="KindSet.Attributes">
+    <xs:attribute name="Background" type="types:KindBackground" />
+    <xs:attribute name="Doc" type="xs:string" />
+    <xs:attribute name="Sheet" type="xs:string" />
+    <xs:attribute name="Planner" type="xs:string" />
+    <xs:attribute name="Tex" type="xs:string" />
+    <xs:attribute name="Graph" type="xs:string" />
+    <xs:attribute name="Folder" type="xs:string" />
+    <xs:attribute name="DocShade" type="xs:string" />
+    <xs:attribute name="SheetShade" type="xs:string" />
+    <xs:attribute name="PlannerShade" type="xs:string" />
+    <xs:attribute name="TexShade" type="xs:string" />
+    <xs:attribute name="GraphShade" type="xs:string" />
+    <xs:attribute name="FolderShade" type="xs:string" />
+    <xs:attribute name="DocInk" type="xs:string" />
+    <xs:attribute name="SheetInk" type="xs:string" />
+    <xs:attribute name="PlannerInk" type="xs:string" />
+    <xs:attribute name="TexInk" type="xs:string" />
+    <xs:attribute name="GraphInk" type="xs:string" />
+    <xs:attribute name="FolderInk" type="xs:string" />
+  </xs:attributeGroup>
+  <xs:element name="KindSet" type="types:KindSet" />
+  <xs:group name="FolderSwatch.Children">
+    <xs:choice>
+      <xs:element name="FolderSwatch" type="types:FolderSwatch" />
+    </xs:choice>
+  </xs:group>
+  <xs:complexType name="KindSet">
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:FolderSwatch.Children" />
+    </xs:sequence>
+    <xs:attributeGroup ref="types:KindSet.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="Palette.Attributes">
     <xs:attribute name="Name" type="xs:string" />
     <xs:attribute name="Ground" type="xs:string" />
@@ -272,9 +310,6 @@
     <xs:attribute name="String" type="xs:string" />
     <xs:attribute name="Number" type="xs:string" />
     <xs:attribute name="Comment" type="xs:string" />
-    <xs:attribute name="Doc" type="xs:string" />
-    <xs:attribute name="Sheet" type="xs:string" />
-    <xs:attribute name="Planner" type="xs:string" />
     <xs:attribute name="Step" type="xs:float" />
     <xs:attribute name="Muted" type="xs:float" />
     <xs:attribute name="RowRadius" type="xs:float" />
@@ -287,10 +322,39 @@
     <xs:attribute name="StateFrequency" type="xs:float" />
     <xs:attribute name="StateDamping" type="xs:float" />
     <xs:attribute name="ThemeFade" type="xs:float" />
+    <xs:attribute name="FolderSquareMin" type="xs:float" />
+    <xs:attribute name="FolderOpenMin" type="xs:float" />
+    <xs:attribute name="FolderOpenMax" type="xs:float" />
+    <xs:attribute name="Doc" type="xs:string" />
+    <xs:attribute name="Sheet" type="xs:string" />
+    <xs:attribute name="Planner" type="xs:string" />
+    <xs:attribute name="Tex" type="xs:string" />
+    <xs:attribute name="Graph" type="xs:string" />
+    <xs:attribute name="Folder" type="xs:string" />
+    <xs:attribute name="DocShade" type="xs:string" />
+    <xs:attribute name="SheetShade" type="xs:string" />
+    <xs:attribute name="PlannerShade" type="xs:string" />
+    <xs:attribute name="TexShade" type="xs:string" />
+    <xs:attribute name="GraphShade" type="xs:string" />
+    <xs:attribute name="FolderShade" type="xs:string" />
+    <xs:attribute name="DocInk" type="xs:string" />
+    <xs:attribute name="SheetInk" type="xs:string" />
+    <xs:attribute name="PlannerInk" type="xs:string" />
+    <xs:attribute name="TexInk" type="xs:string" />
+    <xs:attribute name="GraphInk" type="xs:string" />
+    <xs:attribute name="FolderInk" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="Palette" type="types:Palette" />
+  <xs:group name="IPaletteChild.Children">
+    <xs:choice>
+      <xs:element name="FolderSwatch" type="types:FolderSwatch" />
+      <xs:element name="KindSet" type="types:KindSet" />
+    </xs:choice>
+  </xs:group>
   <xs:complexType name="Palette">
-    <xs:sequence />
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:IPaletteChild.Children" />
+    </xs:sequence>
     <xs:attributeGroup ref="types:Palette.Attributes" />
   </xs:complexType>
   <xs:element name="WindowRoot" type="types:WindowRoot" />
@@ -300,25 +364,29 @@
   </xs:complexType>
   <xs:attributeGroup name="EditableLabel.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
-    <xs:attribute name="Text" type="xs:string" />
-    <xs:attribute name="FontSize" type="xs:int" />
-    <xs:attribute name="TextColorHex" type="xs:string" />
-    <xs:attribute name="FieldColorHex" type="xs:string" />
+    <xs:attribute name="EditWidth" type="xs:float" />
+    <xs:attribute name="EditRoom" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="EditableLabel" type="types:EditableLabel" />
   <xs:complexType name="EditableLabel">
     <xs:sequence />
     <xs:attributeGroup ref="types:EditableLabel.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="Label.Attributes">
+    <xs:attributeGroup ref="types:TextRun.Attributes" />
+    <xs:attribute name="MaxLines" type="xs:int" />
+    <xs:attribute name="TextAlign" type="types:TextAlignment" />
+  </xs:attributeGroup>
   <xs:element name="Label" type="types:Label" />
   <xs:complexType name="Label">
     <xs:sequence />
-    <xs:attributeGroup ref="types:TextRun.Attributes" />
+    <xs:attributeGroup ref="types:Label.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="TextBox.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="Text" type="xs:string" />
     <xs:attribute name="Masked" type="xs:boolean" />
+    <xs:attribute name="Hint" type="xs:string" />
     <xs:attribute name="FontSize" type="xs:int" />
     <xs:attribute name="TextColorHex" type="xs:string" />
     <xs:attribute name="SelectionColorHex" type="xs:string" />
@@ -372,6 +440,11 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:PlannerAttachmentKind.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:element name="Toc" type="types:Toc" />
+  <xs:complexType name="Toc">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
   <xs:element name="ContextMenu" type="types:ContextMenu" />
   <xs:group name="ContextMenuEntry.Children">
     <xs:choice>
@@ -417,11 +490,6 @@
   </xs:complexType>
   <xs:element name="MenuButton" type="types:MenuButton" />
   <xs:complexType name="MenuButton">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:Button.Attributes" />
-  </xs:complexType>
-  <xs:element name="FileRow" type="types:FileRow" />
-  <xs:complexType name="FileRow">
     <xs:sequence />
     <xs:attributeGroup ref="types:Button.Attributes" />
   </xs:complexType>
@@ -746,6 +814,15 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:ColorPicker.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="Console.Attributes">
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attribute name="MaxRows" type="xs:int" />
+  </xs:attributeGroup>
+  <xs:element name="Console" type="types:Console" />
+  <xs:complexType name="Console">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Console.Attributes" />
+  </xs:complexType>
   <xs:element name="Dropdown" type="types:Dropdown" />
   <xs:complexType name="Dropdown">
     <xs:sequence />
@@ -778,10 +855,6 @@
   <xs:attributeGroup name="Slider.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="Value" type="xs:float" />
-    <xs:attribute name="TrackColorHex" type="xs:string" />
-    <xs:attribute name="ThumbColorHex" type="xs:string" />
-    <xs:attribute name="TrackHeight" type="xs:float" />
-    <xs:attribute name="ThumbWidth" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="Slider" type="types:Slider" />
   <xs:complexType name="Slider">
@@ -789,9 +862,10 @@
     <xs:attributeGroup ref="types:Slider.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Switch.Attributes">
-    <xs:attributeGroup ref="types:Button.Attributes" />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="Options" type="xs:string" />
     <xs:attribute name="Columns" type="xs:int" />
+    <xs:attribute name="Spacing" type="xs:float" />
     <xs:attribute name="Selected" type="xs:int" />
   </xs:attributeGroup>
   <xs:element name="Switch" type="types:Switch" />
@@ -825,7 +899,7 @@
     <xs:attributeGroup ref="types:Dock.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Expander.Attributes">
-    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
     <xs:attribute name="Expanded" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="Expander" type="types:Expander" />
@@ -887,10 +961,34 @@
     </xs:sequence>
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="Indent.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Step" type="xs:float" />
+    <xs:attribute name="Depth" type="xs:int" />
+  </xs:attributeGroup>
+  <xs:element name="Indent" type="types:Indent" />
+  <xs:complexType name="Indent">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Indent.Attributes" />
+  </xs:complexType>
+  <xs:element name="Overlay" type="types:Overlay" />
+  <xs:complexType name="Overlay">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+  </xs:complexType>
   <xs:element name="Panel" type="types:Panel" />
   <xs:complexType name="Panel">
     <xs:sequence />
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="Reveal.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Amount" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="Reveal" type="types:Reveal" />
+  <xs:complexType name="Reveal">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Reveal.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Ribbon.Attributes">
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
@@ -916,6 +1014,7 @@
     <xs:attribute name="ScrollDirection" type="types:ScrollDirection" />
     <xs:attribute name="ScrollSensitivity" type="xs:float" />
     <xs:attribute name="Overscroll" type="xs:float" />
+    <xs:attribute name="FitContent" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="Scrollable" type="types:Scrollable" />
   <xs:complexType name="Scrollable">
@@ -1069,6 +1168,11 @@
     <xs:sequence>
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:FileType.Children" />
     </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ExpanderGrip" type="types:ExpanderGrip" />
+  <xs:complexType name="ExpanderGrip">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Button.Attributes" />
   </xs:complexType>
   <xs:simpleType name="Orientation">
     <xs:restriction base="xs:string">

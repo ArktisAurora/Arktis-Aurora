@@ -24,16 +24,28 @@ namespace ArctisAurora.Tests
 
             console.input.text = "Help";
             console.input.Commit();
-            yield return 2;
+            yield return 3;
 
-            t.Check(console.rows.Count == 2, "Help adds the echoed line and one reply row");
-            t.Check(console.rows.Count == 2 && ((LabelControl)console.rows[1]).text.Contains("Quit"), "the reply lists Quit");
+            t.Check(((LabelControl)console.rows[0]).text == "> Help", "the console keeps the whole list, from the echoed line on");
+            bool listsQuit = false;
+            for (int i = 0; i < console.rows.Count; i++) listsQuit |= ((LabelControl)console.rows[i]).text == "Quit";
+            t.Check(listsQuit, "Help adds a row per command, Quit among them");
+            t.Check(ShowsAbove((Control)console.rows[^1], console.input), "the newest row shows above the input line");
             t.Check(ReferenceEquals(UIEngine.activeControl, console.input) && console.input.text.Length == 0,
                 "the input is cleared and keeps the focus after Enter");
+
+            console.input.text = "Wait 0";
+            console.input.Commit();
+            yield return 4;
+            t.Check(((LabelControl)console.rows[^1]).text == "> Wait 0", "a line with no reply adds only its echo");
 
             ConsoleControl.Toggle();
             t.Check(console.parent == null, "Toggle again detaches it");
             t.Check(UIEngine.activeControl == null, "closing takes the focus off the hidden input");
         }
+
+        // Whether a row is drawn, and not under the input line.
+        private static bool ShowsAbove(Control row, Control input) =>
+            row.arrangedRect.Overlaps(row.ClipRect) && row.arrangedRect.Bottom <= input.arrangedRect.y;
     }
 }

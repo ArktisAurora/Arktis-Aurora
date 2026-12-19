@@ -25,6 +25,9 @@
 	<Asset Type="IconSetAsset" Name="default"   Source="Icons/default"/>
 
 	<Asset Type="UIDocumentAsset" Name="settings" Source="XML/Documents/UI/Settings.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="toc"      Source="XML/Documents/UI/Toc.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="controls" Source="XML/Documents/UI/Controls.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="console"  Source="XML/Documents/UI/Console.ui.axml"/>
 
 	<!-- context menus on the new stack, named by a control's ContextMenu attribute -->
 	<Asset Type="ContextMenuAsset" Name="view" Source="XML/Documents/Menus/View.menu.axml"/>

@@ -45,5 +45,11 @@ namespace ArctisAurora.Core.UI.Containers
         {
             orientation = Orientation.Vertical;
         }
+
+        internal override void ScaleBy(float factor)
+        {
+            base.ScaleBy(factor);
+            Spacing *= factor;
+        }
     }
 }

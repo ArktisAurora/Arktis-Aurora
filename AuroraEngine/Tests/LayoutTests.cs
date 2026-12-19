@@ -206,6 +206,54 @@ namespace ArctisAurora.Tests
             yield break;
         }
 
+        [A_XSDActionDependency("Layout.LabelShortens", "Test")]
+        private static IEnumerator<int> LabelShortens(TestContext t)
+        {
+            const string whole = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore";
+            LabelControl label = new LabelControl { text = whole, fontSize = 10f, lineHeight = 1.5f, maxLines = 2, preferredWidth = 120f };
+            StackPanelControl panel = new StackPanelControl();
+            panel.AddChild(label);
+            t.Show(panel);
+            yield return 2;
+            t.Check(label.DesiredSize.Y == 30f && label.DesiredSize.X <= 120f, $"a long label stops at its two lines: {label.DesiredSize}");
+            t.Check(label.text == whole, "and keeps its whole text");
+
+            label.text = "Lorem";
+            yield return 2;
+            t.Check(label.DesiredSize.Y == 15f, $"given a short text, it takes one line: {label.DesiredSize}");
+
+            label.text = whole;
+            label.preferredWidth = 1000f;
+            yield return 2;
+            t.Check(label.DesiredSize.Y == 15f, $"given room, the long text stands whole on one line: {label.DesiredSize}");
+        }
+
+        [A_XSDActionDependency("Layout.TextBoxHint", "Test")]
+        private static IEnumerator<int> TextBoxHint(TestContext t)
+        {
+            TextBoxControl box = new TextBoxControl { hint = "Search", preferredWidth = 200f, preferredHeight = 30f };
+            StackPanelControl panel = new StackPanelControl();
+            panel.AddChild(box);
+            t.Show(panel);
+            yield return 2;
+
+            TextRunControl? hint = null;
+            for (int i = 0; i < box.children.Count; i++)
+                if (box.children[i] is TextRunControl { text: "Search" } run) hint = run;
+            t.Check(hint is { alpha: 1f, role: PaletteRole.MutedInk } && box.text == "", "an empty box shows its hint, which is no text of its own");
+            if (hint == null) yield break;
+
+            yield return t.Click(box);
+            yield return 2;
+            t.Check(hint.alpha == 1f, "the caret alone leaves it");
+            box.text = "a";
+            yield return 2;
+            t.Check(hint.alpha == 0f && box.text == "a", "the first character takes it away");
+            box.text = "";
+            yield return 2;
+            t.Check(hint.alpha == 1f && box.text == "", "and an emptied box shows it again");
+        }
+
         // regular, bold 20, italic, a formula, regular
         private static List<TextMeasurer.Run> Runs(string text, AtlasMetaData atlas)
         {

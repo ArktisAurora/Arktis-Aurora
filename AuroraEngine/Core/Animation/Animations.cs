@@ -105,7 +105,7 @@ namespace ArctisAurora.Core.Animation
         }
 
         // Plays a clip on target, one handle per clip track; hold keeps each alive at either end.
-        public static AnimationHandle[] Play(object target, string clip, bool hold)
+        public static AnimationHandle[] Play(object target, string clip, bool hold, Action? onDone = null)
         {
             ClipDefinition definition = AnimationLibrary.Clip(clip);
             AnimationHandle[] handles = new AnimationHandle[definition.tracks.Count];
@@ -113,6 +113,7 @@ namespace ArctisAurora.Core.Animation
             {
                 ClipTrackDefinition track = definition.tracks[i];
                 int id = Bind(target, track.property);
+                if (i == handles.Length - 1) doneActions[id] = onDone;
                 handles[i] = Start(id, new AnimationTrack
                 {
                     driver = AnimationDriver.Keyframes,

@@ -9,4 +9,6 @@
 	<Test Action="Layout.RotatedHitTest"/>
 	<Test Action="Layout.ExpanderOpensToContentHeight"/>
 	<Test Action="Layout.RewrapMatchesFresh"/>
+	<Test Action="Layout.LabelShortens"/>
+	<Test Action="Layout.TextBoxHint"/>
 </TestSuite>

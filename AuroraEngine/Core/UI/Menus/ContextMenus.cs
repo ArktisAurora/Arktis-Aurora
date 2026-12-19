@@ -218,7 +218,10 @@ namespace ArctisAurora.Core.UI.Menus
             Vector2 at = panel.position;
 
             if (at.X >= 0 && at.Y >= 0 && at.X + size.X <= viewport.X && at.Y + size.Y <= viewport.Y)
+            {
                 root.AddChild(panel);
+                panel.Raised = true;
+            }
             else
                 HostInWindow(panel, size, viewport);
 

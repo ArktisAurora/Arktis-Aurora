@@ -30,13 +30,15 @@ namespace ArctisAurora.Core.UI
         DocInk, SheetInk, PlannerInk, TexInk, GraphInk, FolderInk
     }
 
-    // Which palette radius a code-built control takes. TabEnd rounds only the top right.
+    // Which palette radius a control takes. TabEnd rounds only the top right.
+    [A_XSDType("CornerRole", "UI")]
     public enum CornerRole
     {
         None, Row, Tab, TabEnd, Control, Popup
     }
 
-    // Which palette accent bar a code-built control draws: Row on the left, Tab and TabIdle on the top.
+    // Which palette accent bar a control draws: Row on the left, Tab and TabIdle on the top.
+    [A_XSDType("AccentRole", "UI")]
     public enum AccentRole
     {
         None, Row, Tab, TabIdle
@@ -243,7 +245,7 @@ namespace ArctisAurora.Core.UI
         [A_XSDElementProperty("ThemeFade", "UI", "Seconds the app takes to fade into this palette when it is picked.")]
         public float themeFade = 0.3f;
         [A_XSDElementProperty("FolderSquareMin", "UI", "Smallest side of the squares a folder tile shows its files as, in design-space pixels.")]
-        public float folderSquareMin = 6f;
+        public float folderSquareMin = 10f;
         [A_XSDElementProperty("FolderOpenMin", "UI", "Least height of a folder's body when hovering opens it, in design-space pixels.")]
         public float folderOpenMin = 96f;
         [A_XSDElementProperty("FolderOpenMax", "UI", "Greatest height of a folder's body when hovering opens it, in design-space pixels; past it the squares scroll.")]

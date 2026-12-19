@@ -23,7 +23,7 @@ namespace ArctisAurora.Core.UI.Containers
         [A_XSDElementProperty("Overscroll", "UI", "Extra scroll past the end, as a fraction of viewport height.")]
         public float overscroll = 0f;
 
-        // asks for its content's height instead of the offer, so it never scrolls vertically itself
+        [A_XSDElementProperty("FitContent", "UI", "Asks for its content's height instead of the offer, so it never scrolls vertically itself.")]
         public bool fitContent;
 
         // thumb palette

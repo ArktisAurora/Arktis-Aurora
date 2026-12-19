@@ -51,6 +51,7 @@ namespace ArctisAurora.Core.UI.Text
         private readonly PanelControl selection = new PanelControl();
         private readonly FieldLine line = new FieldLine();
         private readonly CaretControl caret = new CaretControl();
+        private FieldLine? hintLine;
 
         // where a selection started; equal to the cursor means nothing is selected
         private int anchor;
@@ -99,6 +100,7 @@ namespace ArctisAurora.Core.UI.Text
             get => _masked ? secret : line.text;
             set
             {
+                if (hintLine != null) hintLine.alpha = value.Length == 0 ? 1f : 0f;
                 if (!_masked)
                 {
                     line.text = value;
@@ -109,11 +111,30 @@ namespace ArctisAurora.Core.UI.Text
             }
         }
 
+        [A_XSDElementProperty("Hint", "UI", "What goes in the box, shown in a toned-down colour while it holds nothing.")]
+        public string hint
+        {
+            get => hintLine?.text ?? string.Empty;
+            set
+            {
+                if (hintLine == null)
+                {
+                    hintLine = new FieldLine { fontSize = line.fontSize, role = PaletteRole.MutedInk, alpha = content.Length == 0 ? 1f : 0f };
+                    base.AddChild(hintLine);
+                }
+                hintLine.text = value;
+            }
+        }
+
         [A_XSDElementProperty("FontSize", "UI", "Font size in pixels.")]
         public int fontSize
         {
             get => (int)line.fontSize;
-            set => line.fontSize = value;
+            set
+            {
+                line.fontSize = value;
+                if (hintLine != null) hintLine.fontSize = value;
+            }
         }
 
         [A_XSDElementProperty("TextColorHex", "UI", "Colour of the text.")]
@@ -154,6 +175,13 @@ namespace ArctisAurora.Core.UI.Text
 
         // Paints the text an authored hex, or the role when there is none.
         public void PaintText(string? hex, PaletteRole fallback) => line.PaintOr(hex, fallback);
+
+        // Takes a label's font size and colour for the text.
+        public void WriteLike(LabelControl label)
+        {
+            fontSize = (int)label.fontSize;
+            line.CopyPaint(label);
+        }
 
         // A box is its three parts; nothing is authored inside it.
         public override void AddChild(Entity entity) =>
@@ -403,6 +431,7 @@ namespace ArctisAurora.Core.UI.Text
             float h = preferredHeight > 0 ? preferredHeight : MathF.Max(minHeight, availableSize.Y);
 
             line.Measure(new Vector2(float.MaxValue, float.MaxValue));
+            hintLine?.Measure(new Vector2(float.MaxValue, float.MaxValue));
 
             arrange.desired = new Vector2(w, h);
             SetFlag(ArrangeFlags.MeasureDirty, false);
@@ -422,6 +451,11 @@ namespace ArctisAurora.Core.UI.Text
             else scrollX = 0f;
             line.Arrange(new LayoutRect(inner.x - scrollX, inner.y + (inner.height - textHeight) * 0.5f,
                 MathF.Max(inner.width, line.DesiredSize.X), textHeight));
+            if (hintLine != null)
+            {
+                float hintHeight = hintLine.DesiredSize.Y;
+                hintLine.Arrange(new LayoutRect(inner.x, inner.y + (inner.height - hintHeight) * 0.5f, hintLine.DesiredSize.X, hintHeight));
+            }
 
             ArrangeCaretAndSelection();
 

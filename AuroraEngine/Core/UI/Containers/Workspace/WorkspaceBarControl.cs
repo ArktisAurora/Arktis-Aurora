@@ -154,14 +154,8 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             tab.PaintOr(null, shown ? PaletteRole.Ground : PaletteRole.Clear);
             if (shown) tab.accentRole = AccentRole.Tab;
 
-            tab.caption = new EditableLabelControl
-            {
-                text = page.title,
-                fontSize = captionSize,
-                horizontalPosition = 0.5f,
-                verticalPosition = 0.5f
-            };
-            tab.caption.PaintText(null, shown ? PaletteRole.Ink : PaletteRole.MutedInk);
+            tab.caption = new EditableLabelControl { horizontalPosition = 0.5f, verticalPosition = 0.5f };
+            tab.caption.AddChild(new LabelControl { text = page.title, fontSize = captionSize, role = shown ? PaletteRole.Ink : PaletteRole.MutedInk });
             tab.AddChild(tab.caption);
 
             tab.RegisterOnRelease(e => { workspace.Show(page); return true; });

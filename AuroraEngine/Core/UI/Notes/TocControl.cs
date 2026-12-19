@@ -1,63 +1,95 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI.Notes
 {
+    // One heading of a table of contents.
+    public readonly struct TocItem : IListItem
+    {
+        public readonly string text;
+
+        // levels below the first
+        public readonly int depth;
+
+        // stands in for the headings of a note that has none
+        public bool isNone { get; init; }
+
+        // its place among the headings, as two can read the same
+        public object Key { get; }
+
+        public TocItem(int place, string text, int depth)
+        {
+            Key = place;
+            this.text = text;
+            this.depth = depth;
+        }
+    }
+
     // A note's live table of contents: a row per heading down to its depth, a press shows the heading.
+    [A_XSDType("Toc", "UI")]
     public sealed class TocControl : StackPanelControl
     {
-        // row sizing
-        private const float rowHeight = 24f;
-        private const float levelIndent = 16f;
-        private const int captionSize = 14;
+        public NoteToc note { get; private set; } = null!;
 
-        public readonly NoteToc note;
+        // the one row of a note without headings
+        private static readonly TocItem[] none = { new TocItem(0, "", 0) { isNone = true } };
 
         // the headings the rows show
-        private string[] texts = Array.Empty<string>();
-        private int[] levels = Array.Empty<int>();
+        private TocItem[] headings = Array.Empty<TocItem>();
 
-        public TocControl(NoteToc note)
+        // what the rows' authored sizes are multiplied by
+        private float zoom = 1f;
+
+        // how far the page gaps above each row move it down
+        private float[] gaps = Array.Empty<float>();
+
+        // The table of contents of a note's node, built from its document.
+        public static TocControl Of(NoteToc note)
         {
-            this.note = note;
-            orientation = Orientation.Vertical;
-            alpha = 0f;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            contextMenu = "toc";
-            stopsContextMenu = true;
+            TocControl toc = (TocControl)ParseXML("toc");
+            toc.note = note;
+            return toc;
         }
 
-        // Rebuilds the rows when the headings differ from those shown; false when nothing changed.
+        // Fills the rows when the headings differ from those shown; false when nothing changed.
         public bool Rebuild(List<NoteBlock> blocks)
         {
             int count = 0;
             for (int i = 0; i < blocks.Count; i++)
                 if (Level(blocks[i]) > 0) count++;
 
-            if (count == texts.Length && Matches(blocks)) return false;
+            if (children.Count > 0 && count == headings.Length && Matches(blocks)) return false;
 
-            texts = new string[count];
-            levels = new int[count];
+            // rows that keep their controls, scaled already
+            int kept = Math.Min(headings.Length, count);
+            headings = new TocItem[count];
             int at = 0;
             for (int i = 0; i < blocks.Count; i++)
             {
                 int level = Level(blocks[i]);
                 if (level == 0) continue;
-                texts[at] = (blocks[i].run.text ?? string.Empty).Trim();
-                levels[at++] = level;
+                headings[at] = new TocItem(at, TextOf(blocks[i]), level - 1);
+                at++;
             }
-
-            for (int i = children.Count - 1; i >= 0; i--)
-                children[i].Destroy();
-            for (int i = 0; i < texts.Length; i++)
-                AddChild(Row(texts[i], levels[i]));
+            Fill<TocItem>(count > 0 ? headings : none);
+            for (int i = kept; i < children.Count; i++)
+                ((Control)children[i]).ScaleBy(zoom);
             return true;
         }
 
         // The heading texts the rows show, in order.
-        public string[] Entries => texts;
+        public string[] Entries
+        {
+            get
+            {
+                string[] texts = new string[headings.Length];
+                for (int i = 0; i < texts.Length; i++)
+                    texts[i] = headings[i].text;
+                return texts;
+            }
+        }
 
         private bool Matches(List<NoteBlock> blocks)
         {
@@ -66,11 +98,13 @@ namespace ArctisAurora.Core.UI.Notes
             {
                 int level = Level(blocks[i]);
                 if (level == 0) continue;
-                if (levels[at] != level || texts[at] != (blocks[i].run.text ?? string.Empty).Trim()) return false;
+                if (headings[at].depth != level - 1 || headings[at].text != TextOf(blocks[i])) return false;
                 at++;
             }
             return true;
         }
+
+        private static string TextOf(NoteBlock block) => (block.run.text ?? string.Empty).Trim();
 
         // A heading's level within the depth; 0 for anything else.
         private int Level(NoteBlock block)
@@ -80,24 +114,72 @@ namespace ArctisAurora.Core.UI.Notes
             return level <= note.depth ? level : 0;
         }
 
-        private ButtonControl Row(string text, int level)
+        #region ---- layout ----
+        internal void SetZoom(float value)
         {
-            ButtonControl row = new ButtonControl
+            if (value == zoom) return;
+
+            for (int i = 0; i < children.Count; i++)
+                ((Control)children[i]).ScaleBy(value / zoom);
+            zoom = value;
+        }
+
+        internal float FirstRowHeight => RowHeight(0);
+
+        private float RowHeight(int row)
+        {
+            Control control = (Control)children[row];
+            return control.DesiredSize.Y + control.margin.totalVertical;
+        }
+
+        // Moves each row that would cross a page break to the next page; returns the table's height.
+        internal float Paginate(float top, PageBands bands, PageSpace? space)
+        {
+            if (gaps.Length < children.Count) gaps = new float[children.Count];
+
+            float y = top + padding.top;
+            float moved = 0f;
+            for (int i = 0; i < children.Count; i++)
             {
-                preferredHeight = rowHeight,
-                horizontalAlignment = HorizontalAlignment.Left,
-                margin = new Thickness((level - 1) * levelIndent, 0f, 0f, 0f),
-                padding = new Thickness(6f, 0f),
-                role = PaletteRole.Surface,
-                cornerRole = CornerRole.Control
-            };
-            row.AddChild(new LabelControl { text = text, fontSize = captionSize, preferredHeight = rowHeight, horizontalPosition = 0f });
-            row.RegisterOnRelease(_ =>
+                float height = RowHeight(i);
+                if (i > 0)
+                {
+                    y += Spacing;
+                    float pushed = space?.Push(bands, y, height) ?? bands.Push(y, height);
+                    moved += pushed - y;
+                    y = pushed;
+                }
+                gaps[i] = moved;
+                y += height;
+            }
+            return y + padding.bottom - top;
+        }
+
+        protected override void ArrangeCore(LayoutRect finalRect)
+        {
+            base.ArrangeCore(finalRect);
+            for (int i = 0; i < children.Count; i++)
             {
-                Show(text);
-                return true;
-            });
-            return row;
+                if (gaps[i] == 0f) continue;
+
+                Control row = (Control)children[i];
+                LayoutRect at = row.arrangedRect;
+                row.Arrange(new LayoutRect(at.x, at.y + gaps[i], at.width, at.height));
+            }
+        }
+        #endregion
+
+        [A_XSDActionDependency("Toc.Show", "UI", "Puts the caret on the heading whose row was clicked")]
+        public static void ShowPressed()
+        {
+            if (!ItemList.TryItem(UIEngine.pressTarget, out TocItem item)) return;
+
+            for (Control? c = UIEngine.pressTarget; c != null; c = c.parent as Control)
+                if (c is TocControl toc)
+                {
+                    toc.Show(item.text);
+                    return;
+                }
         }
 
         // Puts the editor's caret on the heading.

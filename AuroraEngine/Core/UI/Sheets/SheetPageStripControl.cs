@@ -130,7 +130,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 preferredHeight = stripHeight;
                 padding = new Thickness(tabInset, 0f);
 
-                caption = new EditableLabelControl { text = name, fontSize = fontSize, verticalPosition = 0.5f };
+                caption = new EditableLabelControl { verticalPosition = 0.5f };
+                caption.AddChild(new LabelControl { text = name, fontSize = fontSize });
                 AddChild(caption);
                 RegisterOnTap(e =>
                 {
@@ -145,7 +146,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 if (lit == on) return;
                 lit = on;
                 PaintOr(null, on ? PaletteRole.Surface : PaletteRole.Chrome);
-                caption.PaintText(null, on ? PaletteRole.Ink : PaletteRole.MutedInk);
+                caption.label.role = on ? PaletteRole.Ink : PaletteRole.MutedInk;
             }
 
             public void BeginRename() => caption.BeginEdit(name => strip.editor.RenamePage(index, name));

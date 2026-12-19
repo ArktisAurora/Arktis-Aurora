@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The command console over the primary window: the lines, filled with ConsoleLine, over the input. -->
+<Console MaxRows="500" Height="240" HorizontalAlignment="Stretch" VerticalAlignment="Top" Padding="6" Spacing="4" Role="Ground">
+	<Scrollable Name="Console.Output" HeightStar="1">
+		<StackPanel Name="Console.Lines">
+			<Template>
+				<Label FontSize="13" HorizontalAlignment="Left" Bind="Text=text"/>
+			</Template>
+		</StackPanel>
+	</Scrollable>
+	<TextBox Name="Console.Input" Height="24" HorizontalAlignment="Stretch"/>
+</Console>

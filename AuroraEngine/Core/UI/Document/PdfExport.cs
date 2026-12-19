@@ -98,9 +98,10 @@ namespace ArctisAurora.Core.UI.Document
                 }
                 if (entry is NoteToc toc)
                 {
-                    TocControl contents = new TocControl(toc);
+                    TocControl contents = TocControl.Of(toc);
                     contents.Rebuild(document.Blocks());
-                    view.AddChild(contents);
+                    if (contents.Entries.Length > 0) view.AddChild(contents);
+                    else contents.Destroy();
                     continue;
                 }
                 BlockControl block = new BlockControl((NoteBlock)entry);

@@ -70,11 +70,8 @@
   <xs:simpleType name="UI">
     <xs:restriction base="xs:string">
       <xs:enumeration value="FrameStrip" />
-      <xs:enumeration value="SessionList" />
       <xs:enumeration value="SpanChartMode" />
       <xs:enumeration value="SpanChart" />
-      <xs:enumeration value="TestResults" />
-      <xs:enumeration value="TestRunList" />
       <xs:enumeration value="ZoneTable" />
       <xs:enumeration value="EffectLoop" />
       <xs:enumeration value="Effect" />
@@ -83,8 +80,14 @@
       <xs:enumeration value="Stop" />
       <xs:enumeration value="Gradient" />
       <xs:enumeration value="Gradients" />
+      <xs:enumeration value="Template" />
       <xs:enumeration value="PaletteRole" />
+      <xs:enumeration value="CornerRole" />
+      <xs:enumeration value="AccentRole" />
       <xs:enumeration value="WindowCorners" />
+      <xs:enumeration value="FolderSwatch" />
+      <xs:enumeration value="KindBackground" />
+      <xs:enumeration value="KindSet" />
       <xs:enumeration value="Palette" />
       <xs:enumeration value="WindowRoot" />
       <xs:enumeration value="EditableLabel" />
@@ -95,13 +98,13 @@
       <xs:enumeration value="TextRun" />
       <xs:enumeration value="AttachmentKind" />
       <xs:enumeration value="AttachmentKinds" />
+      <xs:enumeration value="Toc" />
       <xs:enumeration value="ContextMenu" />
       <xs:enumeration value="ContextEntry" />
       <xs:enumeration value="ContextButton" />
       <xs:enumeration value="ContextLine" />
       <xs:enumeration value="ContextSubmenu" />
       <xs:enumeration value="MenuButton" />
-      <xs:enumeration value="FileRow" />
       <xs:enumeration value="ListMarker" />
       <xs:enumeration value="Run" />
       <xs:enumeration value="DocumentEditor" />
@@ -122,6 +125,7 @@
       <xs:enumeration value="Button" />
       <xs:enumeration value="CheckBox" />
       <xs:enumeration value="ColorPicker" />
+      <xs:enumeration value="Console" />
       <xs:enumeration value="Dropdown" />
       <xs:enumeration value="Icon" />
       <xs:enumeration value="Image" />
@@ -137,7 +141,10 @@
       <xs:enumeration value="ColumnDefinition" />
       <xs:enumeration value="GridCell" />
       <xs:enumeration value="GridList" />
+      <xs:enumeration value="Indent" />
+      <xs:enumeration value="Overlay" />
       <xs:enumeration value="Panel" />
+      <xs:enumeration value="Reveal" />
       <xs:enumeration value="Ribbon" />
       <xs:enumeration value="ScrollDirection" />
       <xs:enumeration value="Scrollable" />
@@ -157,6 +164,7 @@
       <xs:enumeration value="FileKind" />
       <xs:enumeration value="FileType" />
       <xs:enumeration value="FileTypes" />
+      <xs:enumeration value="ExpanderGrip" />
       <xs:enumeration value="Orientation" />
     </xs:restriction>
   </xs:simpleType>

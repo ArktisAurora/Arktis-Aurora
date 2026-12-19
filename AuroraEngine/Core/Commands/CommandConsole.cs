@@ -197,7 +197,14 @@ namespace ArctisAurora.Core.Commands
         }
 
         [A_XSDActionDependency("Help", "Console")]
-        private static string Help() => string.Join(", ", _commands.Keys.Append(waitCommand).Order(StringComparer.OrdinalIgnoreCase));
+        private static string Help()
+        {
+            string[] names = new string[_commands.Count + 1];
+            _commands.Keys.CopyTo(names, 0);
+            names[^1] = waitCommand;
+            Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+            return string.Join('\n', names);
+        }
 
         [A_XSDActionDependency("Quit", "Console")]
         private static void Quit() => Engine.Post(Shutdown.Request);

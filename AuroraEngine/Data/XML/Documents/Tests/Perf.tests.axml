@@ -19,8 +19,9 @@
 	</Test>
 	<Test Action="Perf.RewrapLargeNote">
 		<Budget Zone="Step.Main.Layout" P95="8" Max="8" AllocKB="17444"/>
-		<Budget Zone="Document.MeasureBlocks" P95="8" Max="8" AllocKB="17397"/>
-		<Budget Zone="Text.MeasureBlock" P95="8" Max="8" AllocKB="17397"/>
+		<Budget Zone="Document.MeasureBlocks" P95="7" Max="8" AllocKB="17397"/>
+		<Budget Zone="Text.MeasureBlock" P95="6" Max="8" AllocKB="17397"/>
+		<Budget Zone="Text.Align" Thread="Main" P95="0.5" Max="8"/>
 	</Test>
 	<Test Action="Perf.ResizeLargeNote">
 		<Budget Zone="Step.Main.Layout" P95="1.5" Max="8" AllocKB="1"/>

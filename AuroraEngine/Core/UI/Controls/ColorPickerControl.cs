@@ -8,39 +8,29 @@ namespace ArctisAurora.Core.UI.Controls
 {
     // A colour chosen from a saturation/brightness field and a hue strip, or typed as hex.
     [A_XSDType("ColorPicker", "UI")]
-    public class ColorPickerControl : ContainerControl
+    public sealed class ColorPickerControl : PanelControl
     {
         // a drag released or a hex committed
         public Action<string>? onPicked;
 
-        // part sizes
-        private const float fieldWidth = 168f;
-        private const float fieldHeight = 120f;
-        private const float stripWidth = 16f;
-        private const float gap = 8f;
-        private const float rowHeight = 24f;
-        private const float handleSize = 10f;
-        private const float stripHandleHeight = 4f;
+        // the two fields a colour is picked in, and what marks the pick in each
+        private readonly Control shades;
+        private readonly Control shadeHandle;
+        private readonly Control hues;
+        private readonly Control hueHandle;
 
-        // parts, in paint order
-        private readonly PanelControl field = new PanelControl();
-        private readonly PanelControl whiteWash = new PanelControl();
-        private readonly PanelControl blackWash = new PanelControl();
-        private readonly PanelControl fieldHandle = new PanelControl();
-        private readonly PanelControl strip = new PanelControl();
-        private readonly PanelControl stripHandle = new PanelControl();
-        private readonly PanelControl swatch = new PanelControl();
-        private readonly TextBoxControl hexBox = new TextBoxControl();
+        // what shows the colour
+        private readonly Control shadesHue;
+        private readonly Control swatch;
+        private readonly TextBoxControl hexBox;
 
         // the colour in HSV, so the handles keep their place through greys
         private float hue;
         private float saturation;
         private float brightness;
 
-        private enum Part { None, Field, Strip }
-        private Part dragging;
-        private LayoutRect fieldRect;
-        private LayoutRect stripRect;
+        // the field being dragged in
+        private Control? dragging;
 
         [A_XSDElementProperty("Hex", "UI", "The colour shown, as #RRGGBB.")]
         public string hex
@@ -60,40 +50,18 @@ namespace ArctisAurora.Core.UI.Controls
 
         public ColorPickerControl()
         {
-            horizontalAlignment = HorizontalAlignment.Left;
-            verticalAlignment = VerticalAlignment.Top;
-
-            foreach (PanelControl part in new[] { field, whiteWash, blackWash, fieldHandle, strip, stripHandle, swatch })
-                part.hitTestable = false;
-
-            foreach (PanelControl ramp in new[] { whiteWash, blackWash, strip })
-                ramp.role = PaletteRole.Ground;
-            whiteWash.gradient = "picker-white";
-            blackWash.gradient = "picker-black";
-            strip.gradient = "picker-hue";
-
-            Handle(fieldHandle, handleSize * 0.5f);
-            Handle(stripHandle, 1f);
-            swatch.cornerRadius = new CornerRadii(3f);
-
-            hexBox.preferredHeight = rowHeight;
-            hexBox.fontSize = 13;
-            hexBox.role = PaletteRole.Field;
+            ControlParts.Build(this);
+            shades = FindByName("ColorPicker.Shades");
+            shadesHue = FindByName("ColorPicker.Hue");
+            shadeHandle = FindByName("ColorPicker.ShadeHandle");
+            hues = FindByName("ColorPicker.Hues");
+            hueHandle = FindByName("ColorPicker.HueHandle");
+            swatch = FindByName("ColorPicker.Swatch");
+            hexBox = (TextBoxControl)FindByName("ColorPicker.Hex");
             hexBox.onCommit = CommitHex;
             hexBox.onCancel = Sync;
 
-            foreach (Control part in new Control[] { field, whiteWash, blackWash, fieldHandle, strip, stripHandle, swatch, hexBox })
-                AddChild(part);
-
             hex = "#FFFFFF";
-        }
-
-        // Filled with the colour it marks, so it needs no transparent centre.
-        private static void Handle(PanelControl handle, float radius)
-        {
-            handle.edgeThickness = new Thickness(2f);
-            handle.edgeColorHex = "#FFFFFF";
-            handle.cornerRadius = new CornerRadii(radius);
         }
 
         #region ---- pointer ----
@@ -101,10 +69,10 @@ namespace ArctisAurora.Core.UI.Controls
         {
             if (e.button != PointerEvent.leftButton) return false;
 
-            dragging = fieldRect.Contains(e.point) ? Part.Field
-                     : stripRect.Contains(e.point) ? Part.Strip
-                     : Part.None;
-            if (dragging == Part.None) return false;
+            dragging = shades.arrangedRect.Contains(e.point) ? shades
+                     : hues.arrangedRect.Contains(e.point) ? hues
+                     : null;
+            if (dragging == null) return false;
 
             PickAt(e.point);
             StartDrag();
@@ -120,21 +88,25 @@ namespace ArctisAurora.Core.UI.Controls
         public override void OnDragStop(bool accepted)
         {
             base.OnDragStop(accepted);
-            if (dragging == Part.None) return;
+            if (dragging == null) return;
 
-            dragging = Part.None;
+            dragging = null;
             onPicked?.Invoke(hex);
         }
 
         private void PickAt(Vector2 point)
         {
-            if (dragging == Part.Field)
+            if (dragging != null)
             {
-                saturation = Math.Clamp((point.X - fieldRect.x) / fieldRect.width, 0f, 1f);
-                brightness = 1f - Math.Clamp((point.Y - fieldRect.y) / fieldRect.height, 0f, 1f);
+                LayoutRect rect = dragging.arrangedRect;
+                float down = Math.Clamp((point.Y - rect.y) / rect.height, 0f, 1f);
+                if (dragging == shades)
+                {
+                    saturation = Math.Clamp((point.X - rect.x) / rect.width, 0f, 1f);
+                    brightness = 1f - down;
+                }
+                else hue = down * 360f % 360f;
             }
-            else if (dragging == Part.Strip)
-                hue = Math.Clamp((point.Y - stripRect.y) / stripRect.height, 0f, 1f) * 360f % 360f;
 
             Sync();
         }
@@ -152,15 +124,18 @@ namespace ArctisAurora.Core.UI.Controls
         }
         #endregion
 
-        // Repaints the parts from the HSV state.
+        // Paints and places the parts from the HSV state.
         private void Sync()
         {
-            field.colorHex = ToHex(HsvToRgb(hue, 1f, 1f));
-            stripHandle.colorHex = field.colorHex;
-            fieldHandle.colorHex = hex;
-            swatch.colorHex = hex;
-            if (!hexBox.isEditing) hexBox.text = hex;
-            InvalidateArrange();
+            string shown = hex;
+            shadesHue.colorHex = ToHex(HsvToRgb(hue, 1f, 1f));
+            shadeHandle.colorHex = shown;
+            shadeHandle.horizontalPosition = saturation;
+            shadeHandle.verticalPosition = 1f - brightness;
+            hueHandle.colorHex = shadesHue.colorHex;
+            hueHandle.verticalPosition = hue / 360f;
+            swatch.colorHex = shown;
+            if (!hexBox.isEditing) hexBox.text = shown;
         }
 
         #region ---- colour ----
@@ -212,44 +187,6 @@ namespace ArctisAurora.Core.UI.Controls
             if (h < 0f) h += 360f;
 
             return (h, max == 0f ? 0f : d / max, max);
-        }
-        #endregion
-
-        #region ---- layout ----
-        protected override Vector2 MeasureCore(Vector2 availableSize)
-        {
-            hexBox.Measure(new Vector2(fieldWidth + gap + stripWidth, rowHeight));
-            arrange.desired = new Vector2(fieldWidth + gap + stripWidth, fieldHeight + gap + rowHeight)
-                            + new Vector2(padding.totalHorizontal, padding.totalVertical);
-            SetFlag(ArrangeFlags.MeasureDirty, false);
-            return arrange.desired;
-        }
-
-        protected override void ArrangeCore(LayoutRect finalRect)
-        {
-            WriteArranged(finalRect);
-            LayoutRect inner = finalRect.Shrink(padding);
-
-            fieldRect = new LayoutRect(inner.x, inner.y, fieldWidth, fieldHeight);
-            stripRect = new LayoutRect(inner.x + fieldWidth + gap, inner.y, stripWidth, fieldHeight);
-
-            field.Arrange(fieldRect);
-            whiteWash.Arrange(fieldRect);
-            blackWash.Arrange(fieldRect);
-            strip.Arrange(stripRect);
-
-            float hx = fieldRect.x + saturation * fieldRect.width - handleSize * 0.5f;
-            float hy = fieldRect.y + (1f - brightness) * fieldRect.height - handleSize * 0.5f;
-            fieldHandle.Arrange(new LayoutRect(hx, hy, handleSize, handleSize));
-
-            float sy = stripRect.y + hue / 360f * stripRect.height - stripHandleHeight * 0.5f;
-            stripHandle.Arrange(new LayoutRect(stripRect.x - 2f, sy, stripWidth + 4f, stripHandleHeight));
-
-            float rowY = inner.y + fieldHeight + gap;
-            swatch.Arrange(new LayoutRect(inner.x, rowY, rowHeight, rowHeight));
-            hexBox.Arrange(new LayoutRect(inner.x + rowHeight + gap, rowY, fieldWidth + stripWidth - rowHeight, rowHeight));
-
-            SetFlag(ArrangeFlags.ArrangeDirty, false);
         }
         #endregion
     }

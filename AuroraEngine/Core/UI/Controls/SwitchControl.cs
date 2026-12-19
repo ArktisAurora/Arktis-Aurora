@@ -1,32 +1,41 @@
 using ArctisAurora.Core.Animation;
-using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Text;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Controls
 {
+    // A part of a switch: a row's pill, the thumb, or an option's caption.
+    public readonly struct SwitchItem : IListItem
+    {
+        public readonly string text;
+        public readonly PaletteRole colour;
+        public readonly bool isPill;
+        public readonly bool isThumb;
+
+        private readonly (bool isPill, bool isThumb, int index) key;
+
+        public object Key => key;
+
+        private SwitchItem(string text, PaletteRole colour, bool isPill, bool isThumb, int index)
+        {
+            this.text = text;
+            this.colour = colour;
+            this.isPill = isPill;
+            this.isThumb = isThumb;
+            key = (isPill, isThumb, index);
+        }
+
+        internal static SwitchItem Pill(int row) => new SwitchItem("", PaletteRole.None, true, false, row);
+        internal static SwitchItem Thumb() => new SwitchItem("", PaletteRole.None, false, true, 0);
+        internal static SwitchItem Caption(int option, string text, bool isChosen) =>
+            new SwitchItem(text, isChosen ? PaletteRole.Ink : PaletteRole.MutedInk, false, false, option);
+    }
+
     // Several options in pills of one or more rows, with a thumb that slides behind the chosen one.
     [A_XSDType("Switch", "UI")]
-    public class SwitchControl : ButtonControl
+    public sealed class SwitchControl : ContainerControl
     {
-        // geometry
-        private const int captionSize = 13;
-        private const float trackHeight = 24f;
-        private const float thumbInset = 3f;
-        private const float segmentPadding = 10f;
-        private const float rowGap = 4f;
-        private const float slideSeconds = 0.18f;
-
-        private readonly PanelControl thumb = new PanelControl
-        {
-            cornerRadius = new CornerRadii((trackHeight - 2f * thumbInset) * 0.5f),
-            hitTestable = false
-        };
-
-        private readonly List<PanelControl> tracks = new List<PanelControl>();
-        private readonly List<LabelControl> captions = new List<LabelControl>();
         private LayoutRect[] segments = Array.Empty<LayoutRect>();
         private string[] _options = Array.Empty<string>();
 
@@ -38,7 +47,8 @@ namespace ArctisAurora.Core.UI.Controls
             set
             {
                 _options = value.ToArray();
-                Rebuild();
+                segments = new LayoutRect[_options.Length];
+                selected = _selected;
             }
         }
 
@@ -56,10 +66,21 @@ namespace ArctisAurora.Core.UI.Controls
             set
             {
                 _columns = Math.Max(0, value);
-                Rebuild();
+                selected = _selected;
             }
         }
         private int _columns;
+
+        [A_XSDElementProperty("Spacing", "UI", "Space between rows in pixels.")]
+        public float Spacing
+        {
+            get => field;
+            set
+            {
+                field = value;
+                InvalidateLayout();
+            }
+        }
 
         [A_XSDElementProperty("Selected", "UI", "Index of the chosen option.")]
         public int selected
@@ -69,8 +90,8 @@ namespace ArctisAurora.Core.UI.Controls
             {
                 _selected = Math.Clamp(value, 0, Math.Max(0, _options.Length - 1));
                 _from = _selected;
-                thumb.horizontalPosition = 1f;
-                Light();
+                ShowParts();
+                Thumb.horizontalPosition = 1f;
                 InvalidateArrange();
             }
         }
@@ -82,75 +103,60 @@ namespace ArctisAurora.Core.UI.Controls
 
         public SwitchControl()
         {
-            alpha = 0f;
-            thumb.PaintOr(null, PaletteRole.Ground);
-            Rebuild();
+            ControlParts.Build(this);
+            selected = 0;
         }
 
-        public override void AddChild(Entity entity)
+        // Pills, then the thumb, then the captions, so the captions draw over the thumb.
+        private void ShowParts()
         {
-            children.Add(entity);
-            entity.parent = this;
-            MarkTreeOrderDirty();
-            InvalidateLayout();
+            int rows = Rows;
+            SwitchItem[] items = new SwitchItem[rows + 1 + _options.Length];
+            for (int r = 0; r < rows; r++) items[r] = SwitchItem.Pill(r);
+            items[rows] = SwitchItem.Thumb();
+            for (int i = 0; i < _options.Length; i++) items[rows + 1 + i] = SwitchItem.Caption(i, _options[i], i == _selected);
+            Fill<SwitchItem>(items);
         }
 
-        // Tracks, then the thumb, then the captions, so the captions draw over the thumb.
-        private void Rebuild()
-        {
-            foreach (Entity child in children.ToArray()) RemoveChild(child);
-            foreach (PanelControl track in tracks) track.Destroy();
-            foreach (LabelControl caption in captions) caption.Destroy();
-            tracks.Clear();
-            captions.Clear();
+        private Control Pill(int row) => (Control)children[row];
+        private Control Thumb => (Control)children[Rows];
+        private Control Caption(int option) => (Control)children[Rows + 1 + option];
 
-            for (int r = 0; r < Rows; r++)
-            {
-                PanelControl track = new PanelControl { cornerRadius = new CornerRadii(trackHeight * 0.5f), hitTestable = false };
-                track.PaintOr(null, PaletteRole.Chrome);
-                tracks.Add(track);
-                AddChild(track);
-            }
-            AddChild(thumb);
-            foreach (string option in _options)
-            {
-                LabelControl caption = new LabelControl { text = option, fontSize = captionSize, hitTestable = false };
-                captions.Add(caption);
-                AddChild(caption);
-            }
-
-            segments = new LayoutRect[_options.Length];
-            selected = _selected;
-        }
-
-        // A row's width at its captions' own sizes, without the inset.
+        #region ---- layout ----
+        // A row's width at its captions' own sizes, without the thumb's inset.
         private float RowWidth(int row)
         {
+            int perRow = PerRow;
+            int last = Math.Min(_options.Length, (row + 1) * perRow);
             float width = 0f;
-            for (int i = row * PerRow; i < Math.Min(captions.Count, (row + 1) * PerRow); i++)
-                width += captions[i].DesiredSize.X + 2f * segmentPadding;
+            for (int i = row * perRow; i < last; i++)
+            {
+                Control caption = Caption(i);
+                width += caption.DesiredSize.X + caption.margin.totalHorizontal;
+            }
             return width;
         }
 
-        private float Widest()
+        private float Widest(int rows)
         {
             float widest = 0f;
-            for (int r = 0; r < Rows; r++) widest = MathF.Max(widest, RowWidth(r));
+            for (int r = 0; r < rows; r++) widest = MathF.Max(widest, RowWidth(r));
             return widest;
         }
 
-        private float BlockHeight => Rows == 0 ? trackHeight : Rows * trackHeight + (Rows - 1) * rowGap;
+        private float BlockHeight(int rows, float pillHeight) => rows == 0 ? 0f : rows * pillHeight + (rows - 1) * Spacing;
 
         protected override Vector2 MeasureCore(Vector2 availableSize)
         {
-            foreach (LabelControl caption in captions) caption.Measure(availableSize);
-            float trackWidth = Widest() + 2f * thumbInset;
-            foreach (PanelControl track in tracks) track.Measure(new Vector2(trackWidth, trackHeight));
+            int rows = Rows;
+            for (int i = 0; i < _options.Length; i++) Caption(i).Measure(availableSize);
+            float pillWidth = Widest(rows) + Thumb.margin.totalHorizontal;
+            float pillHeight = 0f;
+            for (int r = 0; r < rows; r++) pillHeight = Pill(r).Measure(new Vector2(pillWidth, availableSize.Y)).Y;
 
-            float w = preferredWidth > 0 ? preferredWidth : trackWidth + padding.totalHorizontal;
-            float h = preferredHeight > 0 ? preferredHeight : BlockHeight + padding.totalVertical;
-
-            arrange.desired = new Vector2(w, h);
+            arrange.desired = new Vector2(
+                preferredWidth > 0 ? preferredWidth : pillWidth + padding.totalHorizontal,
+                preferredHeight > 0 ? preferredHeight : BlockHeight(rows, pillHeight) + padding.totalVertical);
             SetFlag(ArrangeFlags.MeasureDirty, false);
             return arrange.desired;
         }
@@ -158,51 +164,66 @@ namespace ArctisAurora.Core.UI.Controls
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             WriteArranged(finalRect);
+            SetFlag(ArrangeFlags.ArrangeDirty, false);
+            if (_options.Length == 0) return;
+
+            int rows = Rows;
+            int perRow = PerRow;
+            Control thumb = Thumb;
             LayoutRect inner = finalRect.Shrink(padding);
-            float top = inner.y + (inner.height - BlockHeight) * 0.5f;
-            float widest = Widest();
+            Thickness inset = thumb.margin;
+            float pillHeight = Pill(0).DesiredSize.Y;
+            float top = inner.y + (inner.height - BlockHeight(rows, pillHeight)) * 0.5f;
+            float widest = Widest(rows);
 
-            for (int r = 0; r < Rows; r++)
+            for (int r = 0; r < rows; r++)
             {
-                float y = top + r * (trackHeight + rowGap);
-                tracks[r].Arrange(new LayoutRect(inner.x, y, widest + 2f * thumbInset, trackHeight));
+                float y = top + r * (pillHeight + Spacing);
+                Pill(r).Arrange(new LayoutRect(inner.x, y, widest + inset.totalHorizontal, pillHeight));
 
-                int first = r * PerRow;
-                int last = Math.Min(captions.Count, first + PerRow);
+                int first = r * perRow;
+                int last = Math.Min(_options.Length, first + perRow);
                 float share = (widest - RowWidth(r)) / (last - first);
-                float x = inner.x + thumbInset;
+                float x = inner.x + inset.left;
                 for (int i = first; i < last; i++)
                 {
-                    Vector2 c = captions[i].DesiredSize;
-                    float w = c.X + 2f * segmentPadding + share;
-                    segments[i] = new LayoutRect(x, y + thumbInset, w, trackHeight - 2f * thumbInset);
-                    captions[i].Arrange(new LayoutRect(x + (w - c.X) * 0.5f, y + (trackHeight - c.Y) * 0.5f, c.X, c.Y));
+                    Control caption = Caption(i);
+                    Vector2 c = caption.DesiredSize;
+                    float w = c.X + caption.margin.totalHorizontal + share;
+                    segments[i] = new LayoutRect(x, y + inset.top, w, pillHeight - inset.totalVertical);
+                    caption.Arrange(new LayoutRect(x + (w - c.X) * 0.5f, y + (pillHeight - c.Y) * 0.5f, c.X, c.Y));
                     x += w;
                 }
             }
 
-            if (segments.Length > 0)
-            {
-                LayoutRect a = segments[_from], b = segments[_selected];
-                float t = thumb.horizontalPosition;
-                LayoutRect rect = new LayoutRect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
-                    a.width + (b.width - a.width) * t, a.height + (b.height - a.height) * t);
-                thumb.Measure(rect.size);
-                thumb.Arrange(rect);
-            }
-            SetFlag(ArrangeFlags.ArrangeDirty, false);
+            LayoutRect a = segments[_from], b = segments[_selected];
+            float t = thumb.horizontalPosition;
+            LayoutRect rect = new LayoutRect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                a.width + (b.width - a.width) * t, a.height + (b.height - a.height) * t);
+            thumb.Measure(rect.size);
+            thumb.Arrange(rect);
+        }
+        #endregion
+
+        #region ---- pointer ----
+        public override bool OnPointerPress(PointerEvent e)
+        {
+            base.OnPointerPress(e);
+            return true;
         }
 
         public override bool OnPointerRelease(PointerEvent e)
         {
+            if (e.button != PointerEvent.leftButton) return true;
+
             base.OnPointerRelease(e);
-            if (e.button != PointerEvent.leftButton || !enabled || captions.Count == 0) return true;
+            if (_options.Length == 0) return true;
 
             int picked = 0;
             float nearest = float.MaxValue;
-            for (int i = 0; i < captions.Count; i++)
+            for (int i = 0; i < _options.Length; i++)
             {
-                LayoutRect r = captions[i].arrangedRect;
+                LayoutRect r = Caption(i).arrangedRect;
                 float distance = Vector2.DistanceSquared(e.point, new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f));
                 if (distance < nearest) { nearest = distance; picked = i; }
             }
@@ -210,18 +231,12 @@ namespace ArctisAurora.Core.UI.Controls
 
             _from = _selected;
             _selected = picked;
-            thumb.horizontalPosition = 0f;
-            Animations.Tween(thumb, "horizontalPosition", new Vector4(1f, 0f, 0f, 0f), slideSeconds, Curve.Ease(EaseKind.CubicInOut));
-            Light();
+            ShowParts();
+            Thumb.horizontalPosition = 0f;
+            Animations.Play(Thumb, "switch-slide", false);
             onChanged?.Invoke(picked);
             return true;
         }
-
-        // The chosen caption in Ink, the rest muted.
-        private void Light()
-        {
-            for (int i = 0; i < captions.Count; i++)
-                captions[i].role = i == _selected ? PaletteRole.Ink : PaletteRole.MutedInk;
-        }
+        #endregion
     }
 }

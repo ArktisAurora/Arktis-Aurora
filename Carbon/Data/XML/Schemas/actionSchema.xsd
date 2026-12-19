@@ -11,6 +11,9 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="Carbon.LoadCapture" />
+          <xs:enumeration value="Carbon.LoadSession" />
+          <xs:enumeration value="Carbon.LoadTestRun" />
+          <xs:enumeration value="Carbon.OpenTestCapture" />
           <xs:enumeration value="Carbon.PinBaseline" />
           <xs:enumeration value="Carbon.ClearBaseline" />
           <xs:enumeration value="Carbon.SlideLeft" />
@@ -27,6 +30,8 @@
           <xs:enumeration value="Settings.Open" />
           <xs:enumeration value="Settings.Save" />
           <xs:enumeration value="Settings.Apply" />
+          <xs:enumeration value="Toc.Show" />
+          <xs:enumeration value="Files.OpenRow" />
           <xs:enumeration value="Workspace.NewGeneral" />
           <xs:enumeration value="Workspace.NewDocs" />
           <xs:enumeration value="Workspace.NewSheets" />
@@ -136,6 +141,7 @@
           <xs:enumeration value="Text.PageSizeMenu" />
           <xs:enumeration value="Notes.EncryptBlocks" />
           <xs:enumeration value="Tex.ExportPdf" />
+          <xs:enumeration value="Notes.ExportPdf" />
           <xs:enumeration value="Text.CaretLeft" />
           <xs:enumeration value="Text.CaretRight" />
           <xs:enumeration value="Text.CaretUp" />
@@ -237,6 +243,11 @@
           <xs:enumeration value="Input.DropdownInsidePopup" />
           <xs:enumeration value="Input.SourceSubmenu" />
           <xs:enumeration value="Input.DropToggles" />
+          <xs:enumeration value="ItemList.FillsTheRightChild" />
+          <xs:enumeration value="ItemList.KeepsWhatStays" />
+          <xs:enumeration value="ItemList.WhenPicksTemplate" />
+          <xs:enumeration value="ItemList.ClickFindsItem" />
+          <xs:enumeration value="ItemList.WrongNamesThrow" />
           <xs:enumeration value="Layout.StackPanelArranges" />
           <xs:enumeration value="Layout.WrapPanelWraps" />
           <xs:enumeration value="Layout.StarChildCrossSize" />
@@ -244,6 +255,8 @@
           <xs:enumeration value="Layout.RotatedHitTest" />
           <xs:enumeration value="Layout.ExpanderOpensToContentHeight" />
           <xs:enumeration value="Layout.RewrapMatchesFresh" />
+          <xs:enumeration value="Layout.LabelShortens" />
+          <xs:enumeration value="Layout.TextBoxHint" />
           <xs:enumeration value="Math.SymbolsInCharset" />
           <xs:enumeration value="Math.ParseNeverThrows" />
           <xs:enumeration value="Math.SuperscriptRaises" />

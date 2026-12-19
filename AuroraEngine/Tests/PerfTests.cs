@@ -360,13 +360,25 @@ namespace ArctisAurora.Tests
         private static Control MakePanel() => new PanelControl();
         private static Control MakeButton() => new ButtonControl();
         private static Control MakeCheckBox() => new CheckBoxControl { isChecked = true };
-        private static Control MakeSlider() => new SliderControl { value = 0.5f };
+        private static Control MakeSlider()
+        {
+            SliderControl slider = new SliderControl { value = 0.5f };
+            slider.AddChild(new PanelControl { preferredHeight = 4f, horizontalAlignment = HorizontalAlignment.Stretch, hitTestable = false, role = PaletteRole.Field });
+            slider.AddChild(new PanelControl { preferredWidth = 10f, verticalAlignment = VerticalAlignment.Stretch, hitTestable = false, role = PaletteRole.Ink });
+            return slider;
+        }
         private static Control MakeDropdown() => new DropdownControl { options = new[] { "One", "Two" }, selected = "One" };
         private static Control MakeKeyCapture() => new KeyCaptureControl();
         private static Control MakeIcon() => new IconControl { iconName = "chevron-up" };
         private static Control MakeLabel() => new LabelControl { text = "Label" };
         private static Control MakeTextBox() => new TextBoxControl { text = "Text" };
-        private static Control MakeEditableLabel() => new EditableLabelControl { text = "Label" };
+
+        private static Control MakeEditableLabel()
+        {
+            EditableLabelControl editable = new EditableLabelControl();
+            editable.AddChild(new LabelControl { text = "Label" });
+            return editable;
+        }
 
         private static Control MakeExpander()
         {

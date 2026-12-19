@@ -115,6 +115,9 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         // Raised when any view's active tab changes.
         public static event Action<TabViewControl>? activeChanged;
 
+        // Raised once a tab has closed, whether or not it was the active one.
+        public static event Action? tabClosed;
+
         // The view last worked in; only its active tab carries the accent.
         public static TabViewControl? focused { get; private set; }
 
@@ -498,6 +501,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             InvalidateLayout();
 
             CloseIfEmptied();
+            tabClosed?.Invoke();
         }
 
         // A pane that empties hands its split back to its neighbour. A window that exists to hold tabs

@@ -1026,6 +1026,11 @@ namespace ArctisAurora.Core.UI.Document
                         item = (Control)child;
                     }
                     else if (child is SealedControl locked) item = locked;
+                    else if (child is TocControl contents)
+                    {
+                        contents.SetZoom(zoom);
+                        item = contents;
+                    }
                     else continue;
                     if (item.hidden) continue;
 
@@ -1097,7 +1102,7 @@ namespace ArctisAurora.Core.UI.Document
             int index = 0;
             foreach (Entity child in children)
             {
-                if ((child is not BlockControl && child is not SealedControl && TableIn(child) == null) || IsInsert(child) || ((Control)child).hidden || index >= blockTops.Count) continue;
+                if ((child is not BlockControl && child is not SealedControl && child is not TocControl && TableIn(child) == null) || IsInsert(child) || ((Control)child).hidden || index >= blockTops.Count) continue;
 
                 float width = child is BlockControl { stylingType: TextStyleType.Code, codeWrap: false, pagedWrap: false } code ? CodeWidth(code, textWidth)
                     : child is SealedControl locked ? MathF.Min(textWidth, locked.DesiredSize.X) : textWidth;

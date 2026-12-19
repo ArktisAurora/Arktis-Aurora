@@ -10,13 +10,10 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
     {
         protected override Control BuildCaption(TabItemControl item, TabStripButtonControl tab)
         {
-            EditableLabelControl caption = new EditableLabelControl
-            {
-                text = item.header,
-                fontSize = captionSize,
-                horizontalPosition = 0f
-            };
-            caption.PaintText(tabInkColorHex, PaletteRole.Ink);
+            LabelControl label = new LabelControl { text = item.header, fontSize = captionSize };
+            label.PaintOr(tabInkColorHex, PaletteRole.Ink);
+            EditableLabelControl caption = new EditableLabelControl { horizontalPosition = 0f };
+            caption.AddChild(label);
 
             tab.RegisterOnTap(e =>
             {
@@ -29,7 +26,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
         protected override void SetCaption(Control caption, string header)
         {
-            if (caption is EditableLabelControl label) label.text = header;
+            if (caption is EditableLabelControl editable) editable.label.text = header;
         }
 
         protected internal override TabViewControl NewOfSameKind() => new EditableTabsControl();

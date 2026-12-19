@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A note's table of contents: one row per heading, filled with TocItem; sizes are at 100% zoom. -->
+<Toc ContextMenu="toc" StopsContextMenu="true">
+	<Template When="isNone">
+		<Panel Height="24" Padding="6,0" Role="Clear">
+			<Label Height="24" FontSize="14" MaxLines="1" HorizontalPos="0" Role="MutedInk" Text="No headings yet"/>
+		</Panel>
+	</Template>
+	<Template>
+		<Indent Step="16" Bind="Depth=depth">
+			<Button Height="24" Padding="6,0" Role="Clear" CornerRole="Control" onRelease="Toc.Show">
+				<Label Height="24" FontSize="14" MaxLines="1" HorizontalPos="0" Bind="Text=text"/>
+			</Button>
+		</Indent>
+	</Template>
+</Toc>

@@ -46,10 +46,29 @@
 							<Label Text="Clear baseline" FontSize="13" ColorHex="#5F5D56"/>
 						</Button>
 					</StackPanel>
-					<SessionList Name="Sessions" Height="150" ColorHex="#F2F1ED"
-									 RowColorHex="#E3E1D9" RowHoverColorHex="#DCDAD3" RowPressColorHex="#D0CEC6"
-									 NameColorHex="#23221E" SelectedColorHex="#3A3833" DetailColorHex="#918F87"
-									 ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
+					<Scrollable Name="Sessions" Height="150" ColorHex="#F2F1ED" ScrollDirection="Vertical"
+									ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC">
+						<StackPanel Name="SessionRows" Orientation="Vertical" Alpha="0" Spacing="4">
+							<Template When="isLoaded">
+								<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+											ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadSession">
+									<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+										<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#3A3833" Bind="Text=name"/>
+										<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=threads"/>
+									</StackPanel>
+								</Button>
+							</Template>
+							<Template>
+								<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+											ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadSession">
+									<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+										<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#23221E" Bind="Text=name"/>
+										<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=threads"/>
+									</StackPanel>
+								</Button>
+							</Template>
+						</StackPanel>
+					</Scrollable>
 					<ZoneTable Name="Zones" HeightStar="1" ColorHex="#F2F1ED"
 								   Indent="14" SwatchWidth="3" DeltaWidth="100" SeparatorColorHex="#DCDAD3"
 								   SlowerColorHex="#B0452E" FasterColorHex="#5B7F45"
@@ -57,10 +76,47 @@
 								   HeaderColorHex="#3A3833" ZoneColorHex="#23221E" DetailColorHex="#918F87"
 								   ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
 				</StackPanel>
-				<TestRunList Name="TestSide" HeightStar="1" HorizontalAlignment="Stretch" ColorHex="#F2F1ED"
-								 RowColorHex="#E3E1D9" RowHoverColorHex="#DCDAD3" RowPressColorHex="#D0CEC6"
-								 NameColorHex="#23221E" SelectedColorHex="#3A3833" DetailColorHex="#918F87" FailColorHex="#B0452E"
-								 ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
+				<Scrollable Name="TestSide" HeightStar="1" HorizontalAlignment="Stretch" ColorHex="#F2F1ED" ScrollDirection="Vertical"
+								ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC">
+					<StackPanel Name="TestRunRows" Orientation="Vertical" Alpha="0" Spacing="4">
+						<Template When="isLoadedAndFailed">
+							<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+										ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadTestRun">
+								<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+									<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#3A3833" Bind="Text=name"/>
+									<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#B0452E" Bind="Text=counts"/>
+								</StackPanel>
+							</Button>
+						</Template>
+						<Template When="isLoaded">
+							<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+										ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadTestRun">
+								<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+									<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#3A3833" Bind="Text=name"/>
+									<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=counts"/>
+								</StackPanel>
+							</Button>
+						</Template>
+						<Template When="hasFailed">
+							<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+										ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadTestRun">
+								<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+									<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#23221E" Bind="Text=name"/>
+									<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#B0452E" Bind="Text=counts"/>
+								</StackPanel>
+							</Button>
+						</Template>
+						<Template>
+							<Button Height="44" HorizontalAlignment="Stretch" Padding="0,0,0,8" CornerRadius="4"
+										ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.LoadTestRun">
+								<StackPanel Orientation="Vertical" Alpha="0" HorizontalPos="0">
+									<Label Height="18" FontSize="14" HorizontalPos="0" ColorHex="#23221E" Bind="Text=name"/>
+									<Label Height="14" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=counts"/>
+								</StackPanel>
+							</Button>
+						</Template>
+					</StackPanel>
+				</Scrollable>
 			</StackPanel>
 
 			<Splitter Width="5" ColorHex="#E6E4DE" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6"/>
@@ -81,8 +137,10 @@
 						<Label Text="Swap" FontSize="13" ColorHex="#5F5D56"/>
 					</Button>
 					<Label Text="Scale" FontSize="13" Width="40" Height="28" ColorHex="#5F5D56"/>
-					<Slider Name="Scale" Width="200" Height="28" Value="1" TrackHeight="4" ThumbWidth="10"
-								TrackColorHex="#E3E1D9" ThumbColorHex="#C9C6BC"/>
+					<Slider Name="Scale" Width="200" Height="28" Value="1">
+						<Panel Height="4" HorizontalAlignment="Stretch" ColorHex="#E3E1D9" HitTestable="false"/>
+						<Panel Width="10" VerticalAlignment="Stretch" CornerRadius="2" ColorHex="#C9C6BC" HitTestable="false"/>
+					</Slider>
 					<Label Name="ScaleValue" Text="1.00" FontSize="13" Width="40" Height="28" ColorHex="#918F87"/>
 				</StackPanel>
 				<FrameStrip Name="Strip" Height="140" ColorHex="#F5F4F0" Padding="8"
@@ -102,9 +160,56 @@
 							   TrackColorHex="#EBEAE5" ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
 			</StackPanel>
 
-			<TestResults Name="TestView" WidthStar="1" ColorHex="#FBFAF8" Padding="8"
-							 HeaderColorHex="#3A3833" PassColorHex="#5B7F45" FailColorHex="#B0452E" SkipColorHex="#918F87" DetailColorHex="#5F5D56"
-							 ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
+			<Scrollable Name="TestView" WidthStar="1" ColorHex="#FBFAF8" Padding="8" ScrollDirection="Vertical"
+							ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC">
+				<StackPanel Name="TestLines" Orientation="Vertical" Alpha="0">
+					<Template When="isHeading">
+						<Label Height="28" FontSize="14" HorizontalPos="0" ColorHex="#3A3833" Bind="Text=text"/>
+					</Template>
+					<Template When="isPassed">
+						<Label Height="20" FontSize="13" HorizontalPos="0" ColorHex="#5B7F45" Bind="Text=text"/>
+					</Template>
+					<Template When="isSkipped">
+						<Label Height="20" FontSize="13" HorizontalPos="0" ColorHex="#918F87" Bind="Text=text"/>
+					</Template>
+					<Template When="isFailed">
+						<Label Height="20" FontSize="13" HorizontalPos="0" ColorHex="#B0452E" Bind="Text=text"/>
+					</Template>
+					<Template When="isCapture">
+						<StackPanel Orientation="Vertical" Alpha="0" Padding="2,0,4,16">
+							<Button Width="110" Height="22" HorizontalAlignment="Left" CornerRadius="4"
+										ColorHex="#E3E1D9" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6" onRelease="Carbon.OpenTestCapture">
+								<Label Text="Open capture" FontSize="12" ColorHex="#5F5D56"/>
+							</Button>
+						</StackPanel>
+					</Template>
+					<Template When="isShot">
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="2,0,6,16" Spacing="8">
+							<StackPanel Orientation="Vertical" Alpha="0" Width="240">
+								<Label Height="16" FontSize="12" HorizontalPos="0" ColorHex="#5F5D56" Bind="Text=goldenCaption"/>
+								<Panel>
+									<Image HorizontalPos="0" Bind="Source=golden"/>
+								</Panel>
+							</StackPanel>
+							<StackPanel Orientation="Vertical" Alpha="0" Width="240">
+								<Label Height="16" FontSize="12" HorizontalPos="0" ColorHex="#5F5D56" Bind="Text=actualCaption"/>
+								<Panel>
+									<Image HorizontalPos="0" Bind="Source=actual"/>
+								</Panel>
+							</StackPanel>
+							<StackPanel Orientation="Vertical" Alpha="0" Width="240">
+								<Label Height="16" FontSize="12" HorizontalPos="0" ColorHex="#5F5D56" Bind="Text=diffCaption"/>
+								<Panel>
+									<Image HorizontalPos="0" Bind="Source=diff"/>
+								</Panel>
+							</StackPanel>
+						</StackPanel>
+					</Template>
+					<Template>
+						<Label Height="16" FontSize="12" Padding="0,0,0,16" HorizontalPos="0" ColorHex="#5F5D56" Bind="Text=text"/>
+					</Template>
+				</StackPanel>
+			</Scrollable>
 
 		</StackPanel>
 

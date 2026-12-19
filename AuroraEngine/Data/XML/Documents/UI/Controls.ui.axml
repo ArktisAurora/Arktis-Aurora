@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What each control made of parts looks like when it is new. An attribute written where the control is used
+	 replaces the one here; a part's name is how the control finds it. -->
+<Controls>
+
+	<CheckBox Width="18" Height="18" CornerRadius="3">
+		<Panel Name="CheckBox.Mark" Width="10" Height="10" CornerRadius="2" Role="Ink" HitTestable="false"/>
+	</CheckBox>
+
+	<KeyCapture>
+		<StackPanel Orientation="Horizontal">
+			<Label Name="KeyCapture.Combo" FontSize="13"/>
+			<Label Name="KeyCapture.Prompt" FontSize="13" Text="press a key..."/>
+		</StackPanel>
+	</KeyCapture>
+
+	<!-- the caption's margin is the room of the chevron's whole cell, 17.16 wide, with 6 at either side of it; kept
+		 on both sides so the caption stays centred -->
+	<Dropdown>
+		<Overlay VerticalAlignment="Center">
+			<Label Name="Dropdown.Caption" FontSize="13" Margin="29.1613,0"/>
+			<Icon Width="14" Height="14" HorizontalPos="1" Margin="6,0" Icon="chevron-down" HitTestable="false"/>
+		</Overlay>
+	</Dropdown>
+
+	<!-- the handles' boxes reach past the colours by half a handle, so a handle's middle is on the colour it marks -->
+	<ColorPicker>
+		<StackPanel Width="192" Spacing="8" HorizontalPos="0" VerticalPos="0" ClipToBounds="false">
+			<StackPanel Orientation="Horizontal" Spacing="8" ClipToBounds="false" HitTestable="false">
+				<Overlay Name="ColorPicker.Shades" Width="168" Height="120" ClipToBounds="false">
+					<Panel Name="ColorPicker.Hue" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ground" Gradient="picker-white"/>
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ground" Gradient="picker-black"/>
+					<Overlay Margin="-5" ClipToBounds="false">
+						<Panel Name="ColorPicker.ShadeHandle" Width="10" Height="10" CornerRadius="5" EdgeThickness="2" EdgeColorHex="#FFFFFF"/>
+					</Overlay>
+				</Overlay>
+				<Overlay Name="ColorPicker.Hues" Width="16" Height="120" ClipToBounds="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ground" Gradient="picker-hue"/>
+					<Overlay Margin="-2" ClipToBounds="false">
+						<Panel Name="ColorPicker.HueHandle" Height="4" HorizontalAlignment="Stretch" CornerRadius="1" EdgeThickness="2" EdgeColorHex="#FFFFFF"/>
+					</Overlay>
+				</Overlay>
+			</StackPanel>
+			<StackPanel Orientation="Horizontal" Spacing="8">
+				<Panel Name="ColorPicker.Swatch" Width="24" Height="24" CornerRadius="3" HitTestable="false"/>
+				<TextBox Name="ColorPicker.Hex" WidthStar="1" Height="24" FontSize="13" Role="Field"/>
+			</StackPanel>
+		</StackPanel>
+	</ColorPicker>
+
+	<!-- the content between two rules, each on the row above the edge it marks, and over them the two halves of one
+		 round grip, cut off at the rules -->
+	<Expander>
+		<Overlay VerticalAlignment="Top">
+			<Reveal Name="Expander.Content" Margin="12,0,12,0" HorizontalAlignment="Stretch"/>
+			<Panel Height="1" Margin="11,0,0,0" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line" HitTestable="false"/>
+			<Panel Height="1" Margin="0,0,12,0" HorizontalAlignment="Stretch" VerticalPos="1" Role="Line" HitTestable="false"/>
+			<Panel Width="24" Height="12" Margin="0,0,12,0" VerticalPos="0">
+				<ExpanderGrip Name="Expander.Upper" Width="24" Height="24" VerticalPos="0" Padding="0,0,12,0" CornerRadius="12" Role="Surface" EdgeRole="Line" EdgeThickness="1">
+					<Icon Name="Expander.UpperArrow" Width="8.158" Height="8.158" Icon="chevron-up" Role="MutedInk" HitTestable="false"/>
+				</ExpanderGrip>
+			</Panel>
+			<Panel Width="24" Height="12" VerticalPos="1">
+				<ExpanderGrip Name="Expander.Lower" Width="24" Height="24" VerticalPos="1" Padding="12,0,0,0" CornerRadius="12" Role="Surface" EdgeRole="Line" EdgeThickness="1">
+					<Icon Name="Expander.LowerArrow" Width="8.158" Height="8.158" Icon="chevron-down" Role="MutedInk" HitTestable="false"/>
+				</ExpanderGrip>
+			</Panel>
+		</Overlay>
+	</Expander>
+
+	<!-- filled with SwitchItem: a pill per row, the thumb, then a caption per option -->
+	<Switch Spacing="4">
+		<Template When="isPill">
+			<Panel Height="24" CornerRadius="12" Role="Chrome" HitTestable="false"/>
+		</Template>
+		<Template When="isThumb">
+			<Panel Margin="3" CornerRadius="9" Role="Ground" HitTestable="false"/>
+		</Template>
+		<Template>
+			<Label FontSize="13" Margin="10,0" HitTestable="false" Bind="Text=text, Role=colour"/>
+		</Template>
+	</Switch>
+
+</Controls>

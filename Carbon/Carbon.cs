@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI;
+using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
@@ -34,8 +35,6 @@ namespace Carbon
         // The views only ever hear about a capture through Comparison, so no control looks another up.
         private static void Wire(WindowRoot root)
         {
-            SessionListControl sessions = (SessionListControl)root.FindByName("Sessions");
-
             Comparison.Attach(
                 (FrameStripControl)root.FindByName("Strip"),
                 (FrameStripControl)root.FindByName("CompareStrip"),
@@ -47,15 +46,8 @@ namespace Carbon
                 (LabelControl)root.FindByName("ScaleValue"),
                 (LabelControl)root.FindByName("Pools"));
 
-            sessions.onSessionLoaded = Comparison.Load;
-
-            TestResultsControl results = (TestResultsControl)root.FindByName("TestView");
-            ((TestRunListControl)root.FindByName("TestSide")).onRunLoaded = results.ShowRun;
-            results.onOpenCapture = directory =>
-            {
-                CarbonActions.Switch(true);
-                sessions.Load(directory);
-            };
+            Sessions.Attach((ContainerControl)root.FindByName("SessionRows"));
+            TestRuns.Attach((ContainerControl)root.FindByName("TestRunRows"), (ContainerControl)root.FindByName("TestLines"));
 
             CarbonActions.Switch(true);
         }

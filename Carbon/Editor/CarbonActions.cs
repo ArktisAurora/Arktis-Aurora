@@ -9,7 +9,6 @@ namespace Carbon.Editor
     public static class CarbonActions
     {
         // control names in UI.ui.axml
-        private const string sessionsName = "Sessions";
         private const string captureSideName = "CaptureSide";
         private const string captureViewName = "CaptureView";
         private const string testSideName = "TestSide";
@@ -18,11 +17,33 @@ namespace Carbon.Editor
         [A_XSDActionDependency("Carbon.LoadCapture", "UI", "Picks a capture folder and reads every thread file in it")]
         public static void LoadCapture()
         {
-            if (Engine.primary.ui.uiRoot.FindByName(sessionsName) is not SessionListControl sessions) return;
-
             FolderPicker.Pick(Engine.primary, SettingsRegistry.Get<CarbonSettings>().captureRoot.Resolved, picked =>
             {
-                if (picked != null) sessions.Load(picked);
+                if (picked != null) Sessions.Load(picked);
+            });
+        }
+
+        [A_XSDActionDependency("Carbon.LoadSession", "UI", "Reads every thread file of the capture session that was clicked")]
+        public static void LoadSession()
+        {
+            if (ItemList.TryItem(UIEngine.pressTarget, out SessionItem session)) Engine.Post(() => Sessions.Load(session.directory));
+        }
+
+        [A_XSDActionDependency("Carbon.LoadTestRun", "UI", "Shows the results of the test run that was clicked")]
+        public static void LoadTestRun()
+        {
+            if (ItemList.TryItem(UIEngine.pressTarget, out TestRunItem run)) Engine.Post(() => TestRuns.Load(run.directory));
+        }
+
+        [A_XSDActionDependency("Carbon.OpenTestCapture", "UI", "Loads the capture of the failed test that was clicked and shows it")]
+        public static void OpenTestCapture()
+        {
+            if (!ItemList.TryItem(UIEngine.pressTarget, out TestLineItem line)) return;
+
+            Engine.Post(() =>
+            {
+                Switch(true);
+                Sessions.Load(line.capture);
             });
         }
 

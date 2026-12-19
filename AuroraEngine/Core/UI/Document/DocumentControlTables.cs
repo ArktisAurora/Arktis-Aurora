@@ -252,7 +252,7 @@ namespace ArctisAurora.Core.UI.Document
                 else if (node is NoteSealed locked) added = new SealedControl(locked);
                 else if (node is NoteToc toc)
                 {
-                    TocControl contents = new TocControl(toc);
+                    TocControl contents = TocControl.Of(toc);
                     contents.Rebuild(document.Blocks());
                     added = contents;
                 }
@@ -294,6 +294,7 @@ namespace ArctisAurora.Core.UI.Document
             {
                 if (child is BlockControl block && block.note == node) return block;
                 if (child is SealedControl locked && locked.note == node) return locked;
+                if (child is TocControl contents && contents.note == node) return contents;
                 if (TableIn(child) is TableControl table && table.model == node) return table;
             }
 

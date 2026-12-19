@@ -14,8 +14,9 @@ namespace ArctisAurora.Tests
             string? reply = null;
             CommandConsole.Execute("Help", r => reply = r);
             t.Check(reply != null, "Help answers in the same tick");
-            t.Check(reply != null && reply.Contains("Quit") && reply.Contains("Wait") && reply.Contains("UI.DumpTree"),
-                "Help lists Quit, Wait and the Input action UI.DumpTree");
+            string[] lines = reply?.Split('\n') ?? Array.Empty<string>();
+            t.Check(Array.IndexOf(lines, "Quit") >= 0 && Array.IndexOf(lines, "Wait") >= 0 && Array.IndexOf(lines, "UI.DumpTree") >= 0,
+                "Help lists Quit, Wait and the Input action UI.DumpTree, each on its own line");
             yield break;
         }
 
@@ -23,10 +24,11 @@ namespace ArctisAurora.Tests
         private static IEnumerator<int> UnknownIsAnError(TestContext t)
         {
             string? reply = null;
-            CommandConsole.Execute("NoSuchCommand; Help", r => reply = r);
+            CommandConsole.Execute("NoSuchCommand; NorThisOne", r => reply = r);
             string[] lines = reply?.Split('\n') ?? Array.Empty<string>();
             t.Check(lines.Length == 2, "one reply line per command");
             t.Check(lines.Length > 0 && lines[0] == "error: no command named NoSuchCommand", "an unknown name answers error:");
+            t.Check(lines.Length > 1 && lines[1] == "error: no command named NorThisOne", "an error does not stop the rest of the line");
             yield break;
         }
 

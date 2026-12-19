@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Registry.Assets;
+using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.EngineWork.Registry;
 using System.Collections;
@@ -23,10 +24,10 @@ namespace ArctisAurora.Core.UI
         }
 
         // Builds a tree from a document's root element, which names its own type.
-        private static Control Parse(XElement root)
+        internal static Control Parse(XElement root)
         {
             Control control = (Control)Activator.CreateInstance(AnyXMLType.FindType(root.Name.LocalName));
-            ResolveAttributes(root, control, TaggedActions);
+            ResolveAttributes(root, control);
 
             // A root has no parent to be arranged by, so it starts at its authored size and the
             // window's FitTo replaces that on the first resize.
@@ -36,7 +37,7 @@ namespace ArctisAurora.Core.UI
                 UIEngine.RegisterDirtyRoot(window);
             }
 
-            RecursiveParse(root, control, TaggedActions);
+            RecursiveParse(root, control);
             return control;
         }
 
@@ -44,118 +45,105 @@ namespace ArctisAurora.Core.UI
         internal static ContextMenu ParseMenu(string path)
         {
             ContextMenu menu = new ContextMenu();
-            RecursiveParse(DataFiles.LoadXml(path), menu, TaggedActions);
+            RecursiveParse(DataFiles.LoadXml(path), menu);
             return menu;
         }
 
-        private static void RecursiveParse(XElement root, object owner, (MethodInfo method, A_XSDActionDependencyAttribute attr)[] tagged)
+        private static void RecursiveParse(XElement root, object owner)
         {
             foreach (XElement element in root.Elements())
             {
                 Type type = AnyXMLType.FindType(element.Name.LocalName);
+                if (type == typeof(ItemTemplate))
+                {
+                    if (owner is not ContainerControl container) throw new Exception($"{owner.GetType().Name} cannot hold a <Template>; put it in a <StackPanel>, <WrapPanel> or <Container>.");
+                    container.AddTemplate(new ItemTemplate(element));
+                    continue;
+                }
                 object control = Activator.CreateInstance(type);
-                ResolveAttributes(element, control, tagged);
+                ResolveAttributes(element, control);
 
                 // Not a control — the owner holds it in the one List<> whose element type accepts it.
                 if (!typeof(Control).IsAssignableFrom(type))
                 {
-                    FieldInfo field = owner.GetType()
-                        .GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                        .FirstOrDefault(f => f.FieldType.IsGenericType &&
-                                             f.FieldType.GetGenericTypeDefinition() == typeof(List<>)
-                                             && f.FieldType.GetGenericArguments()[0].IsAssignableFrom(control.GetType()));
-                    IList list = (IList)field.GetValue(owner);
+                    IList list = (IList)ListFor(owner.GetType(), type).GetValue(owner);
 
                     list.Add(control);
-                    RecursiveParse(element, control, tagged);
+                    RecursiveParse(element, control);
                     continue;
                 }
                 ((Control)owner).AddChild((Control)control);
-                RecursiveParse(element, control, tagged);
+                RecursiveParse(element, control);
             }
         }
 
-        private static void ResolveAttributes(XElement root, object topControl, (MethodInfo method, A_XSDActionDependencyAttribute attr)[] tagged)
+        private static void ResolveAttributes(XElement root, object topControl)
         {
-            foreach (XAttribute attr in root.Attributes())
+            foreach (XAttribute attribute in root.Attributes())
             {
-                MemberInfo prop = topControl.GetType().GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase).FirstOrDefault(m =>
-                {
-                    // Attribute.GetCustomAttribute, not MemberInfo's — the latter ignores `inherit`
-                    // on a property, so an override reads as unannotated and its attribute is
-                    // dropped without a word.
-                    A_XSDElementPropertyAttribute? a = Attribute.GetCustomAttribute(m, typeof(A_XSDElementPropertyAttribute), true) as A_XSDElementPropertyAttribute;
-                    return a != null && string.Equals(a.Name, attr.Name.LocalName, StringComparison.OrdinalIgnoreCase);
-                });
+                if (!Resolve(topControl.GetType(), attribute, out MemberInfo member, out object value)) continue;
 
-                if (prop == null) continue;
-
-                Type memberType = prop.MemberType == MemberTypes.Field ? ((FieldInfo)prop).FieldType : ((PropertyInfo)prop).PropertyType;
-
-                if (memberType == typeof(Action))
-                {
-                    MethodInfo? methodInfo = tagged
-                        .FirstOrDefault(x => string.Equals(x.attr.Name, attr.Value, StringComparison.OrdinalIgnoreCase))
-                        .method;
-
-                    if (methodInfo == null)
-                        throw new Exception($"Action method '{attr.Value}' not found in A_XSDActionDependency.");
-
-                    Action actionDelegate = (Action)Delegate.CreateDelegate(typeof(Action), methodInfo);
-                    if (prop is PropertyInfo actionProperty)
-                    {
-                        Action current = (Action?)actionProperty.GetValue(topControl);
-                        actionProperty.SetValue(topControl, current + actionDelegate);
-                        continue;
-                    }
-                    if (prop is FieldInfo actionField)
-                    {
-                        Action current = (Action?)actionField.GetValue(topControl);
-                        actionField.SetValue(topControl, current + actionDelegate);
-                        continue;
-                    }
-                    continue;
-                }
-
-                if (memberType == typeof(Func<PointerEvent, bool>))
-                {
-                    MethodInfo? pointerMethod = tagged
-                        .FirstOrDefault(x => string.Equals(x.attr.Name, attr.Value, StringComparison.OrdinalIgnoreCase))
-                        .method;
-
-                    if (pointerMethod == null)
-                        throw new Exception($"Action method '{attr.Value}' not found in A_XSDActionDependency.");
-
-                    Action bound = (Action)Delegate.CreateDelegate(typeof(Action), pointerMethod);
-                    Func<PointerEvent, bool> handler = _ => { bound(); return true; };
-
-                    if (prop is PropertyInfo handlerProperty)
-                    {
-                        Func<PointerEvent, bool>? currentHandler = (Func<PointerEvent, bool>?)handlerProperty.GetValue(topControl);
-                        handlerProperty.SetValue(topControl, currentHandler + handler);
-                        continue;
-                    }
-                    if (prop is FieldInfo handlerField)
-                    {
-                        Func<PointerEvent, bool>? currentHandler = (Func<PointerEvent, bool>?)handlerField.GetValue(topControl);
-                        handlerField.SetValue(topControl, currentHandler + handler);
-                        continue;
-                    }
-                    continue;
-                }
-
-                if (memberType.IsEnum)
-                {
-                    object enumValue = Enum.Parse(memberType, attr.Value, true);
-                    if (prop is PropertyInfo enumProperty) enumProperty.SetValue(topControl, enumValue);
-                    else ((FieldInfo)prop).SetValue(topControl, enumValue);
-                    continue;
-                }
-
-                object value = TypeDescriptor.GetConverter(memberType).ConvertFromInvariantString(attr.Value);
-                if (prop is PropertyInfo propertyInfo) propertyInfo.SetValue(topControl, value);
-                else ((FieldInfo)prop).SetValue(topControl, value);
+                if (value is Delegate handler) value = Delegate.Combine((Delegate?)XmlReflection.GetMember(member, topControl), handler)!;
+                XmlReflection.SetMember(member, topControl, value);
             }
         }
+
+        #region ---- elements and attributes ----
+        // The member an attribute sets and the value it gives it; false when the type has no such attribute.
+        internal static bool Resolve(Type type, XAttribute attribute, out MemberInfo member, out object value)
+        {
+            member = MemberFor(type, attribute.Name.LocalName)!;
+            value = null!;
+            if (member == null) return false;
+
+            Type memberType = XmlReflection.MemberType(member);
+            if (memberType == typeof(Action)) value = ActionNamed(attribute.Value);
+            else if (memberType == typeof(Func<PointerEvent, bool>))
+            {
+                Action bound = ActionNamed(attribute.Value);
+                Func<PointerEvent, bool> handler = _ => { bound(); return true; };
+                value = handler;
+            }
+            else if (memberType.IsEnum) value = Enum.Parse(memberType, attribute.Value, true);
+            else value = TypeDescriptor.GetConverter(memberType).ConvertFromInvariantString(attribute.Value)!;
+            return true;
+        }
+
+        // The member of a type that an XML attribute of this name sets.
+        internal static MemberInfo? MemberFor(Type type, string attribute)
+        {
+            MemberInfo[] members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance);
+            for (int i = 0; i < members.Length; i++)
+            {
+                // Attribute.GetCustomAttribute, not MemberInfo's — the latter ignores `inherit`
+                // on a property, so an override reads as unannotated and its attribute is
+                // dropped without a word.
+                if (Attribute.GetCustomAttribute(members[i], typeof(A_XSDElementPropertyAttribute), true) is A_XSDElementPropertyAttribute known
+                    && string.Equals(known.Name, attribute, StringComparison.OrdinalIgnoreCase)) return members[i];
+            }
+            return null;
+        }
+
+        // The List<> an owner holds an element that is not a control in.
+        internal static FieldInfo ListFor(Type owner, Type held)
+        {
+            FieldInfo[] fields = owner.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                Type type = fields[i].FieldType;
+                if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) && type.GetGenericArguments()[0].IsAssignableFrom(held)) return fields[i];
+            }
+            throw new Exception($"{owner.Name} holds no {held.Name}.");
+        }
+
+        private static Action ActionNamed(string name)
+        {
+            (MethodInfo method, A_XSDActionDependencyAttribute attr)[] actions = TaggedActions;
+            for (int i = 0; i < actions.Length; i++)
+                if (string.Equals(actions[i].attr.Name, name, StringComparison.OrdinalIgnoreCase)) return (Action)Delegate.CreateDelegate(typeof(Action), actions[i].method);
+
+            throw new Exception($"Action method '{name}' not found in A_XSDActionDependency.");
+        }
+        #endregion
     }
 }

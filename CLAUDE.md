@@ -18,7 +18,8 @@ Before implementing:
 Every change to the repo runs four steps, in order:
 
 1. **Analyze** - read the code that's actually involved. No plan built on a guess about what a file
-   contains. When the change touches C#, load the `aurora-code` skill.
+   contains. When the change touches C#, load the `aurora-code` skill. When it adds or changes UI, load
+   `aurora-ui`.
 2. **Write the plan** - files touched and what changes in each, anything *new* (file, type, signature,
    dependency), what's deliberately left out, and the verification checkpoints (§4's format). Forks go
    here as forks, not as a choice already made (§1).

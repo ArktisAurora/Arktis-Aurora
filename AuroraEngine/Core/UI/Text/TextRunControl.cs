@@ -10,6 +10,7 @@ using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Tex;
 using ArctisAurora.EngineWork.Registry;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Text
 {
@@ -350,7 +351,7 @@ namespace ArctisAurora.Core.UI.Text
             _fitted?.Clear();
 
             RunStyle[] styles = runStyles;
-            string s = text ?? string.Empty;
+            string s = shortened ?? text ?? string.Empty;
             if (spans.Count == 0)
             {
                 _runs.Add(new TextMeasurer.Run(s, 0, s.Length, fontName, _fontAsset.atlasMetaData, Zoomed(fontSize), style, grid: advanceGrid));
@@ -504,6 +505,13 @@ namespace ArctisAurora.Core.UI.Text
 
         private float Zoomed(float size) => size * textZoom;
 
+        internal override void ScaleBy(float factor)
+        {
+            base.ScaleBy(factor);
+            textZoom *= factor;
+            InvalidateLayout();
+        }
+
         protected virtual string FontFor(in StyleSpan span) => span.fontName ?? fontName;
 
         protected virtual TextAlignment Alignment => TextAlignment.Left;
@@ -541,7 +549,7 @@ namespace ArctisAurora.Core.UI.Text
             float factor = Alignment switch { TextAlignment.Center => 0.5f, TextAlignment.Right => 1f, _ => 0f };
             if (factor == 0f) return;
 
-            string s = text ?? string.Empty;
+            string s = shortened ?? text ?? string.Empty;
             foreach (TextLine line in _layout.lines)
             {
                 float room = line.room > 0f ? line.room : _wrapWidth;
@@ -574,7 +582,7 @@ namespace ArctisAurora.Core.UI.Text
         // a line holding a tab or a fill stays as it is.
         private void Spread(TextLine line, bool stretch)
         {
-            string s = text ?? string.Empty;
+            string s = shortened ?? text ?? string.Empty;
             float room = line.room > 0f ? line.room : _wrapWidth;
             if (room == float.MaxValue || line.segments.Count == 0 || line.fillExtra != 0f) return;
 
@@ -618,6 +626,11 @@ namespace ArctisAurora.Core.UI.Text
         // Gives each line's slack to the fill characters on it, shared evenly.
         private void Fill()
         {
+            ReadOnlySpan<StyleSpan> styleSpans = CollectionsMarshal.AsSpan(spans);
+            int fillSpan = 0;
+            while (fillSpan < styleSpans.Length && !styleSpans[fillSpan].fill) fillSpan++;
+            if (fillSpan == styleSpans.Length) return;
+
             string s = text ?? string.Empty;
             foreach (TextLine line in _layout.lines)
             {
@@ -707,7 +720,9 @@ namespace ArctisAurora.Core.UI.Text
             laidAround = false;
             Profiling.Zone.End("Text.MeasureBlock");
             _wrapWidth = wrapWidth;
+            Profiling.Zone.Start("Text.Align");
             Align();
+            Profiling.Zone.End("Text.Align");
 
             float w = a.preferredWidth > 0 ? a.preferredWidth : _layout.width;
             float h = a.preferredHeight > 0 ? a.preferredHeight : _layout.height;
@@ -715,6 +730,40 @@ namespace ArctisAurora.Core.UI.Text
             a.desired = new Vector2(w, h);
             SetFlag(ArrangeFlags.MeasureDirty, false);
             return a.desired;
+        }
+
+        // the text cut short with an ellipsis, laid out in the whole text's place
+        private string? shortened;
+        private const string Ellipsis = "...";
+
+        // Has the next measure lay out the whole text again.
+        protected void Lengthen()
+        {
+            if (shortened == null) return;
+            shortened = null;
+            SetFlag(ArrangeFlags.MeasureDirty, true);
+        }
+
+        // Cuts the measured text so its last allowed line ends in an ellipsis; false when it fits or has spans.
+        protected bool Shorten(int lines)
+        {
+            if (_layout.lines.Count <= lines || spans.Count > 0) return false;
+
+            string s = text;
+            TextMeasurer.Run run = _runs[0];
+            float room = _wrapWidth - TextMeasurer.MeasureAdvance(Ellipsis[0], run) * Ellipsis.Length;
+            float pen = 0f;
+            int end = _layout.lines[lines - 1].segments[0].charStart;
+            for (; end < s.Length; end++)
+            {
+                pen += TextMeasurer.AdvanceAt(run, end, pen);
+                if (pen > room) break;
+            }
+            if (end > 0 && char.IsHighSurrogate(s[end - 1])) end--;
+
+            shortened = string.Concat(s.AsSpan(0, end).TrimEnd(), Ellipsis);
+            SetFlag(ArrangeFlags.MeasureDirty, true);
+            return true;
         }
 
         // Re-lays the measured runs line by line through the slots; null lays them plainly again.
@@ -772,7 +821,7 @@ namespace ArctisAurora.Core.UI.Text
             Vector4 clip = new Vector4(box.x, box.y, box.Right, box.Bottom);
             Vector4 gradientRect = new Vector4(arranged.x, arranged.y, arranged.Right, arranged.Bottom);
             DataPool quads = UIEngine.Quads;
-            string s = text ?? string.Empty;
+            string s = shortened ?? text ?? string.Empty;
             float started = visual.effectStart;
             float alpha = this.alpha;
 

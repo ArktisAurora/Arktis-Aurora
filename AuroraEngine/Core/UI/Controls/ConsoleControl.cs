@@ -8,46 +8,43 @@ using ArctisAurora.EngineWork;
 
 namespace ArctisAurora.Core.UI.Controls
 {
+    // One line of the console, numbered from the first it ever showed.
+    public readonly struct ConsoleLine : IListItem
+    {
+        public readonly string text;
+        private readonly long number;
+
+        public object Key => number;
+
+        public ConsoleLine(long number, string text)
+        {
+            this.number = number;
+            this.text = text;
+        }
+    }
+
     // The command console across the top of the primary window: reply rows over an input line, hosted as the window
     // root's last child so it paints over the tree and is hit first.
-    public class ConsoleControl : StackPanelControl
+    [A_XSDType("Console", "UI")]
+    public sealed class ConsoleControl : StackPanelControl
     {
-        private const int maxRows = 200;
-        private const float consoleHeight = 240f;
-        private const int rowFontSize = 13;
+        [A_XSDElementProperty("MaxRows", "UI", "How many lines it keeps; the oldest is dropped for a new one.")]
+        public int maxRows;
 
-        private static ConsoleControl? _console;
+        private ScrollableControl output = null!;
+        private ContainerControl list = null!;
 
-        private readonly ScrollableControl _scroll = new ScrollableControl();
-        private readonly StackPanelControl _rows = new StackPanelControl();
-        private readonly TextBoxControl _input = new TextBoxControl();
+        // the lines shown, oldest first, and how many there ever were
+        private ConsoleLine[] lines = null!;
+        private int count;
+        private long added;
 
-        // the newest row, scrolled into view once it has been laid out
-        private LabelControl? _newest;
-        private long _addedFrame;
+        // the frame the newest line came in, to scroll to it once it has been laid out
+        private long addedFrame;
 
-        internal static ConsoleControl? current => _console;
-        internal TextBoxControl input => _input;
-        internal IReadOnlyList<Entity> rows => _rows.children;
-
-        public ConsoleControl()
-        {
-            role = PaletteRole.Ground;
-            padding = new Thickness(6f);
-            Spacing = 4f;
-            preferredHeight = consoleHeight;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            verticalAlignment = VerticalAlignment.Top;
-
-            _scroll.heightStar = 1f;
-            _scroll.AddChild(_rows);
-            AddChild(_scroll);
-
-            _input.horizontalAlignment = HorizontalAlignment.Stretch;
-            _input.onCommit = Submit;
-            _input.onCancel = Toggle;
-            AddChild(_input);
-        }
+        internal static ConsoleControl? current { get; private set; }
+        internal TextBoxControl input { get; private set; } = null!;
+        internal IReadOnlyList<Entity> rows => list.children;
 
         [A_XSDActionDependency("Console.Toggle", "Input", "Opens or closes the command console over the primary window")]
         public static void Toggle()
@@ -55,54 +52,78 @@ namespace ArctisAurora.Core.UI.Controls
             WindowRoot root = Engine.primary.ui.uiRoot;
             if (root == null) return;
 
-            if (_console != null && ReferenceEquals(_console.parent, root))
+            if (current != null && ReferenceEquals(current.parent, root))
             {
-                if (ReferenceEquals(UIEngine.activeControl, _console._input)) UIEngine.SetActiveControl(null!);
-                root.RemoveChild(_console);
+                if (ReferenceEquals(UIEngine.activeControl, current.input)) UIEngine.SetActiveControl(null!);
+                root.RemoveChild(current);
                 return;
             }
 
-            if (_console == null || _console.parent != null) _console = new ConsoleControl();
-            root.AddChild(_console);
-            _console.FocusInput();
+            if (current == null || current.parent != null) current = Create();
+            root.AddChild(current);
+            current.FocusInput();
+        }
+
+        // The console its document describes, ready for a line.
+        private static ConsoleControl Create()
+        {
+            ConsoleControl console = (ConsoleControl)ParseXML("console");
+            console.output = (ScrollableControl)console.FindByName("Console.Output");
+            console.list = (ContainerControl)console.FindByName("Console.Lines");
+            console.lines = new ConsoleLine[console.maxRows];
+            console.input = (TextBoxControl)console.FindByName("Console.Input");
+            console.input.onCommit = console.Submit;
+            console.input.onCancel = Toggle;
+            return console;
         }
 
         private void FocusInput()
         {
-            UIEngine.SetActiveControl(_input);
-            _input.Focus();
+            UIEngine.SetActiveControl(input);
+            input.Focus();
         }
 
         private void Submit(string line)
         {
-            _input.text = string.Empty;
+            input.text = string.Empty;
             if (line.Trim().Length > 0)
             {
-                AddRow("> " + line);
+                Add("> " + line);
+                ShowLines();
                 CommandConsole.Execute(line, reply =>
                 {
-                    foreach (string text in reply.Split('\n')) AddRow(text);
+                    if (reply.Length == 0) return;
+
+                    foreach (string text in reply.Split('\n')) Add(text);
+                    ShowLines();
                 });
             }
             FocusInput();
         }
 
-        private void AddRow(string text)
+        private void Add(string text)
         {
-            if (_rows.children.Count >= maxRows) _rows.children[0].Destroy();
+            if (count == lines.Length)
+            {
+                count--;
+                Array.Copy(lines, 1, lines, 0, count);
+            }
+            lines[count++] = new ConsoleLine(added++, text);
+        }
 
-            _newest = new LabelControl { text = text, fontSize = rowFontSize, horizontalAlignment = HorizontalAlignment.Left };
-            _rows.AddChild(_newest);
-            _addedFrame = WorkScheduler.Frame;
+        private void ShowLines()
+        {
+            list.Fill<ConsoleLine>(lines.AsSpan(0, count));
+            addedFrame = WorkScheduler.Frame;
             SetTicking(true);
         }
 
         public override void OnTick()
         {
             base.OnTick();
-            if (WorkScheduler.Frame <= _addedFrame) return;
+            if (WorkScheduler.Frame <= addedFrame) return;
 
-            if (_newest != null) _scroll.ScrollIntoView(_newest.arrangedRect);
+            output.ScrollIntoView(((Control)list.children[^1]).arrangedRect);
             SetTicking(false);
         }
     }

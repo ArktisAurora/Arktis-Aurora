@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<TestSuite xmlns="http://arctisaurora/AuroraTestTypes"
+		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
+	<Test Action="ItemList.FillsTheRightChild"/>
+	<Test Action="ItemList.KeepsWhatStays"/>
+	<Test Action="ItemList.WhenPicksTemplate"/>
+	<Test Action="ItemList.ClickFindsItem"/>
+	<Test Action="ItemList.WrongNamesThrow"/>
+</TestSuite>
