@@ -13,6 +13,7 @@ using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using System.Numerics;
 using System.Text;
+using System.Xml.Linq;
 
 namespace ArctisAurora.Tests
 {
@@ -151,6 +152,21 @@ namespace ArctisAurora.Tests
 
         [A_XSDActionDependency("Perf.SaveLargeNote.Shift", "Test")]
         private static IEnumerator<int> SaveLargeNoteShift(TestContext t) => SaveSegments(t, ToggleChars(shiftChars));
+
+        [A_XSDActionDependency("Perf.ParseLargeNote", "Test")]
+        private static IEnumerator<int> ParseLargeNote(TestContext t)
+        {
+            XElement root = DocumentXml.ToXml(LargeDocument());
+            for (int i = 0; i < saveWarmupTicks + measuredTicks; i++)
+            {
+                if (i == saveWarmupTicks) t.StartMeasure();
+                Profiling.Zone.Start("Note.Parse");
+                DocumentXml.Parse(root);
+                Profiling.Zone.End("Note.Parse");
+                yield return 1;
+            }
+            yield return t.EndMeasure();
+        }
 
         [A_XSDActionDependency("Perf.AnimationBurst", "Test")]
         private static IEnumerator<int> AnimationBurst(TestContext t)

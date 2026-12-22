@@ -32,6 +32,9 @@
 	<Test Action="Perf.SaveLargeNote.Shift">
 		<Budget Zone="Note.Save" P95="3" Max="8" AllocKB="4797"/>
 	</Test>
+	<Test Action="Perf.ParseLargeNote">
+		<Budget Zone="Note.Parse" P95="7" Max="8" AllocKB="3002"/>
+	</Test>
 	<Test Action="Perf.Controls.Panel.Static">
 		<Budget Zone="Step.Main.Input" P95="0.5" Max="8" AllocKB="1"/>
 		<Budget Zone="Step.Main.Layout" P95="0.5" Max="8" AllocKB="1"/>
