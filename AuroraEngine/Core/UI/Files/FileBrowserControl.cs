@@ -154,7 +154,6 @@ namespace ArctisAurora.Core.UI.Files
 
         private bool IsCurrent(FileObject file) => string.Equals(file.path, currentPath, StringComparison.OrdinalIgnoreCase);
 
-        // Posted, because it can fill the list the click is still in.
         [A_XSDActionDependency("Files.OpenRow", "UI", "Opens the file whose row was clicked, or opens or closes the folder")]
         public static void OpenRow()
         {

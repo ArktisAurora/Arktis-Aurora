@@ -3,6 +3,7 @@
 		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
 	<Test Action="Visual.PanelAndLabel"/>
+	<Test Action="Visual.PaletteName"/>
 	<Test Action="Visual.ImageScaled"/>
 	<Test Action="Visual.Ktx2StoredMips"/>
 	<Test Action="Visual.TabStrip"/>

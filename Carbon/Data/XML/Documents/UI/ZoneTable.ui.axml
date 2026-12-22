@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every zone of a capture, filled with ZoneItem. A zone is moved right by its depth and its name gives up that much
+	 room, so the numbers stay in one column. -->
+<ZoneTable ScrollDirection="Vertical" ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC">
+	<StackPanel Name="ZoneTable.Rows" Spacing="2" Alpha="0">
+
+		<Template When="isHeading">
+			<Label Height="22" FontSize="13" HorizontalPos="0" ColorHex="#3A3833" Bind="Text=name"/>
+		</Template>
+		<Template When="isSeparator">
+			<Panel Height="1" HorizontalAlignment="Stretch" Margin="6,0,6,0" ColorHex="#DCDAD3" HitTestable="false"/>
+		</Template>
+
+		<!-- a zone only the baseline has -->
+		<Template When="isGone">
+			<Label Height="17" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=name"/>
+		</Template>
+
+		<!-- a data pool: its name and size, and its item counts below -->
+		<Template When="isPool">
+			<StackPanel Height="34" Alpha="0">
+				<StackPanel Orientation="Horizontal" Height="17" Alpha="0">
+					<Label Width="201" Height="17" Margin="0,0,0,9" FontSize="13" HorizontalPos="0" ClipToBounds="true" ColorHex="#23221E" Bind="Text=name"/>
+					<Label Width="74" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#23221E" Bind="Text=total"/>
+				</StackPanel>
+				<Label Height="15" Margin="0,0,0,9" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=detail"/>
+			</StackPanel>
+		</Template>
+
+		<!-- a zone beside the baseline's; one of the three changes has text -->
+		<Template When="isCompared">
+			<StackPanel Height="34" Alpha="0">
+				<StackPanel Orientation="Horizontal" Height="17" Alpha="0">
+					<Overlay Width="210" Height="17" Alpha="0">
+						<Indent Step="14" HorizontalAlignment="Stretch" Alpha="0" Bind="Depth=depth">
+							<StackPanel Orientation="Horizontal" Height="17" Alpha="0">
+								<DepthPanel Width="3" Height="17" Margin="0,6,0,0" ColorsHex="#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098" HitTestable="false" Bind="Depth=depth"/>
+								<Label WidthStar="1" MinWidth="40" Height="17" FontSize="13" HorizontalPos="0" ClipToBounds="true" ColorHex="#23221E" Bind="Text=name"/>
+							</StackPanel>
+						</Indent>
+					</Overlay>
+					<Label Width="74" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#23221E" Bind="Text=total"/>
+					<Overlay Width="100" Height="17" Alpha="0">
+						<Label Width="100" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#B0452E" Bind="Text=slower"/>
+						<Label Width="100" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#5B7F45" Bind="Text=faster"/>
+						<Label Width="100" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#918F87" Bind="Text=unchanged"/>
+					</Overlay>
+				</StackPanel>
+				<Indent Step="14" Alpha="0" Bind="Depth=depth">
+					<Label Height="15" Margin="0,0,0,9" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=detail"/>
+				</Indent>
+			</StackPanel>
+		</Template>
+
+		<!-- a zone: its name and total time, and its counts below -->
+		<Template>
+			<StackPanel Height="34" Alpha="0">
+				<StackPanel Orientation="Horizontal" Height="17" Alpha="0">
+					<Overlay Width="210" Height="17" Alpha="0">
+						<Indent Step="14" HorizontalAlignment="Stretch" Alpha="0" Bind="Depth=depth">
+							<StackPanel Orientation="Horizontal" Height="17" Alpha="0">
+								<DepthPanel Width="3" Height="17" Margin="0,6,0,0" ColorsHex="#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098" HitTestable="false" Bind="Depth=depth"/>
+								<Label WidthStar="1" MinWidth="40" Height="17" FontSize="13" HorizontalPos="0" ClipToBounds="true" ColorHex="#23221E" Bind="Text=name"/>
+							</StackPanel>
+						</Indent>
+					</Overlay>
+					<Label Width="74" Height="17" FontSize="13" HorizontalPos="1" ColorHex="#23221E" Bind="Text=total"/>
+				</StackPanel>
+				<Indent Step="14" Alpha="0" Bind="Depth=depth">
+					<Label Height="15" Margin="0,0,0,9" FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=detail"/>
+				</Indent>
+			</StackPanel>
+		</Template>
+	</StackPanel>
+</ZoneTable>

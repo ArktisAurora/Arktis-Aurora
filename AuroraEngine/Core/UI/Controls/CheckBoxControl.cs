@@ -13,6 +13,7 @@ namespace ArctisAurora.Core.UI.Controls
 
         public Action<bool>? onChanged;
 
+        [A_XSDElementProperty("Checked", "UI", "Whether the box shows its mark.")]
         public bool isChecked
         {
             get => !mark.hidden;

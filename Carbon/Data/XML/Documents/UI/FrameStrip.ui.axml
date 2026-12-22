@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A lane per thread with a bar per frame. The strip sets a bar's height by how long its frame took. -->
+<FrameStrip MaxBars="200" LaneSpacing="6" LabelWidth="64" BarGap="1">
+	<Parts Name="FrameStrip.Bars">
+		<Template When="isSelected"><Panel ColorHex="#C4622B"/></Template>
+		<Template><Panel ColorHex="#C9C6BC"/></Template>
+	</Parts>
+	<Parts Name="FrameStrip.LaneNames">
+		<Template><Label FontSize="12" HorizontalPos="0" ColorHex="#918F87" Bind="Text=text"/></Template>
+	</Parts>
+</FrameStrip>

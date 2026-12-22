@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
@@ -9,7 +10,8 @@ using ArctisAurora.EngineWork;
 namespace ArctisAurora.Core.UI.Notes
 {
     // An encrypted file's tab before it is unlocked: a password field that swaps in the file's real editor.
-    public class LockedFileControl : PanelControl, IFileEditor
+    [A_XSDType("LockedFile", "UI")]
+    public sealed class LockedFileControl : PanelControl, IFileEditor
     {
         public string? path { get; private set; }
         public bool isDirty => false;
@@ -26,65 +28,16 @@ namespace ArctisAurora.Core.UI.Notes
         {
             this.path = path;
             this.asXml = asXml;
-            role = PaletteRole.Ground;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            verticalAlignment = VerticalAlignment.Stretch;
+            ParseXML("locked-file", this);
 
-            StackPanelControl column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                preferredWidth = 320,
-                horizontalAlignment = HorizontalAlignment.Center,
-                verticalAlignment = VerticalAlignment.Center,
-                Spacing = 10
-            };
-
-            column.AddChild(new LabelControl { text = "[ENCRYPTED]", fontSize = 20, preferredHeight = 26, horizontalPosition = 0f });
-            fileLabel = new LabelControl { text = Path.GetFileName(path), fontSize = 13, preferredHeight = 18, horizontalPosition = 0f, role = PaletteRole.MutedInk };
-            column.AddChild(fileLabel);
-
-            field = new TextBoxControl
-            {
-                masked = true,
-                preferredHeight = 30,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                role = PaletteRole.SubField,
-                fontSize = 15,
-                padding = new Thickness(0, 6, 0, 8)
-            };
+            fileLabel = (LabelControl)FindByName("LockedFile.File");
+            fileLabel.text = Path.GetFileName(path);
+            field = (TextBoxControl)FindByName("LockedFile.Password");
             field.onCommit = _ => Unlock();
-            column.AddChild(field);
-
-            StackPanelControl rememberRow = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 20,
-                Spacing = 8
-            };
-            remember = new CheckBoxControl();
-            rememberRow.AddChild(remember);
-            rememberRow.AddChild(new LabelControl { text = "Remember password for this session", fontSize = 13, preferredHeight = 18 });
-            column.AddChild(rememberRow);
-
-            error = new LabelControl { text = "Wrong password", fontSize = 13, preferredHeight = 18, horizontalPosition = 0f, role = PaletteRole.Danger };
+            remember = (CheckBoxControl)FindByName("LockedFile.Remember");
+            error = (LabelControl)FindByName("LockedFile.Error");
             error.Hide();
-            column.AddChild(error);
-
-            ButtonControl unlock = new ButtonControl
-            {
-                preferredHeight = 26,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control,
-                horizontalAlignment = HorizontalAlignment.Left
-            };
-            unlock.AddChild(new LabelControl { text = "Unlock", fontSize = 14, role = PaletteRole.MutedInk });
-            unlock.RegisterOnRelease(_ => { Unlock(); return true; });
-            column.AddChild(unlock);
-
-            AddChild(column);
+            ((Control)FindByName("LockedFile.Unlock")).RegisterOnRelease(_ => { Unlock(); return true; });
         }
 
         // Derives the key off the main thread, then opens the file with it or reports a wrong password.

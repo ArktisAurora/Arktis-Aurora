@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A capture's spans over a stretch of time, with a ruler above them and a scroll bar below. Each Parts is one kind of
+	 thing it draws, a later one over an earlier; the chart places them. A name's margin is where it sits in its bar. -->
+<SpanChart RowHeight="20" RowGap="2" LaneSpacing="10" LabelWidth="64" RulerHeight="18" TickSpacing="80" MaxTicks="32"
+		   MaxRects="2000" MaxLabels="150" MinSpanWidth="1.5" LabelMinWidth="70" DefaultWindowFrames="10"
+		   ScrollBarHeight="8" MinThumbWidth="24">
+
+	<Panel Name="SpanChart.Track" ColorHex="#EBEAE5" HitTestable="false"/>
+	<ChartScrollThumb Name="SpanChart.Thumb" ColorHex="#D7D5CD" HoverColorHex="#C9C6BC" PressColorHex="#BAB7AC"/>
+
+	<!-- a whole frame, and the spans in it by their depth -->
+	<Parts Name="SpanChart.Bars">
+		<Template When="isFrame"><Panel ColorHex="#E3E1D9"/></Template>
+		<Template><DepthPanel ColorsHex="#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098" Bind="Depth=depth"/></Template>
+	</Parts>
+	<Parts Name="SpanChart.Names">
+		<Template><Label Height="13" FontSize="11" Margin="4.5,4,0,4" HorizontalPos="0" VerticalPos="0" ColorHex="#2C2B26" ClipToBounds="true" Bind="Text=text"/></Template>
+	</Parts>
+
+	<Parts Name="SpanChart.LaneNames">
+		<Template><Label FontSize="11" HorizontalPos="0" ColorHex="#918F87" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="SpanChart.Ticks">
+		<Template><Panel Width="1" Height="5" ColorHex="#C9C6BC"/></Template>
+	</Parts>
+	<Parts Name="SpanChart.TickNames">
+		<Template><Label FontSize="11" Margin="0,0,0,3" HorizontalPos="0" ColorHex="#918F87" Bind="Text=text"/></Template>
+	</Parts>
+</SpanChart>

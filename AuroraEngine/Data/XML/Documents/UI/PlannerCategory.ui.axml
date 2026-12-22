@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PlannerCategoryPopup: a category's name and colour; Delete shows only for a category that can go. The width is the
+	 popup's, less the menu's padding of 4 a side. -->
+<StackPanel Width="292" Spacing="4" HorizontalAlignment="Stretch">
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Name" FontSize="14" Role="MutedInk" HitTestable="false" Width="70" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Name" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Colour" FontSize="14" Role="MutedInk" HitTestable="false" Width="70" Height="26" VerticalPos="0.5"/>
+		<ColorPicker Name="Colour"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" Spacing="4" Height="26" HorizontalAlignment="Stretch">
+		<Button Name="Delete" Height="26" Padding="12,0" Role="SubField">
+			<Label Text="Delete" FontSize="14" Role="Ink" HitTestable="false" VerticalPos="0.5"/>
+		</Button>
+		<Panel WidthStar="1" HitTestable="false"/>
+		<Button Name="Apply" Height="26" Padding="12,0" Role="Accent">
+			<Label Text="Apply" FontSize="14" Role="Ink" HitTestable="false" VerticalPos="0.5"/>
+		</Button>
+	</StackPanel>
+</StackPanel>

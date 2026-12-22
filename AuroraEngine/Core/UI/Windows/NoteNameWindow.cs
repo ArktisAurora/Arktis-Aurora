@@ -1,5 +1,4 @@
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
@@ -15,8 +14,7 @@ namespace ArctisAurora.Core.UI.Windows
     public static class NoteNameWindow
     {
         private const string windowName = "note-name";
-        private const uint windowWidth = 300;
-        private const uint windowHeight = 134;
+        private const string document = "note-name";
 
         private static RenderWindow _window = null!;
         private static RenderWindow? _source;
@@ -74,8 +72,9 @@ namespace ArctisAurora.Core.UI.Windows
 
             _field.text = suggestion ?? string.Empty;
 
-            Vector2 size = _column.Measure(new Vector2(windowWidth, float.MaxValue));
-            uint width = UIScaling.ToPixels(source, Math.Max(windowWidth, (uint)MathF.Ceiling(size.X)));
+            float least = _window.ui.uiRoot.preferredWidth;
+            Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
+            uint width = UIScaling.ToPixels(source, Math.Max((uint)least, (uint)MathF.Ceiling(size.X)));
             uint height = UIScaling.ToPixels(source, (uint)MathF.Ceiling(size.Y));
             _window.os.Resize(width, height);
             UIScaling.Apply(_window);
@@ -153,122 +152,24 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (_window != null) return;
 
-            _window = Engine.OpenMenuWindow(windowName, windowWidth, windowHeight);
-
-            WindowRoot root = new WindowRoot();
-            root.AddChild(Content());
+            WindowRoot root = (WindowRoot)Control.ParseXML(document);
+            _window = Engine.OpenMenuWindow(windowName, (uint)root.preferredWidth, (uint)root.preferredHeight);
             _window.ui.uiRoot = root;
-        }
 
-        private static Control Content()
-        {
-            PanelControl ground = new PanelControl
+            _column = (StackPanelControl)root.FindByName("Column");
+            _title = (LabelControl)root.FindByName("Title");
+            _field = (TextBoxControl)root.FindByName("Field");
+            _sizeRow = (StackPanelControl)root.FindByName("SizeRow");
+            _rows = (TextBoxControl)root.FindByName("Rows");
+            _columns = (TextBoxControl)root.FindByName("Columns");
+
+            foreach (TextBoxControl box in new[] { _field, _rows, _columns })
             {
-                role = PaletteRole.Surface,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch
-            };
-
-            _column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch,
-                padding = new Thickness(14),
-                Spacing = 10
-            };
-
-            _title = new LabelControl
-            {
-                text = "Name this note",
-                fontSize = 15,
-                preferredHeight = 20,
-                horizontalPosition = 0f
-            };
-            _column.AddChild(_title);
-
-            _field = new TextBoxControl
-            {
-                preferredHeight = 30,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                role = PaletteRole.SubField,
-                fontSize = 15,
-                padding = new Thickness(0, 6, 0, 8)
-            };
-            _field.onCommit = _ => Confirm();
-            _field.onCancel = Cancel;
-            _column.AddChild(_field);
-
-            _sizeRow = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                Spacing = 8
-            };
-            _rows = SizeBox();
-            _columns = SizeBox();
-            _sizeRow.AddChild(SizeCaption("Rows"));
-            _sizeRow.AddChild(_rows);
-            _sizeRow.AddChild(SizeCaption("Columns"));
-            _sizeRow.AddChild(_columns);
-            _column.AddChild(_sizeRow);
-
-            StackPanelControl buttons = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 24,
-                Spacing = 8
-            };
-
-            // The row fills the column, so the buttons are pushed right by a star child rather than
-            // by aligning the row itself.
-            buttons.AddChild(new PanelControl { widthStar = 1, alpha = 0f });
-            buttons.AddChild(Button("Cancel", Cancel));
-            buttons.AddChild(Button("Save", Confirm));
-            _column.AddChild(buttons);
-
-            ground.AddChild(_column);
-            return ground;
-        }
-
-        private static TextBoxControl SizeBox()
-        {
-            TextBoxControl box = new TextBoxControl
-            {
-                preferredHeight = 26,
-                widthStar = 1f,
-                role = PaletteRole.SubField,
-                fontSize = 14
-            };
-            box.onCommit = _ => Confirm();
-            box.onCancel = Cancel;
-            return box;
-        }
-
-        private static LabelControl SizeCaption(string text) => new LabelControl
-        {
-            text = text,
-            fontSize = 14,
-            role = PaletteRole.MutedInk,
-            hitTestable = false,
-            verticalPosition = 0.5f
-        };
-
-        private static ButtonControl Button(string caption, Action action)
-        {
-            ButtonControl button = new ButtonControl
-            {
-                preferredHeight = 24,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            button.AddChild(new LabelControl { text = caption, fontSize = 14, role = PaletteRole.MutedInk });
-            button.RegisterOnRelease(_ => { action(); return true; });
-            return button;
+                box.onCommit = _ => Confirm();
+                box.onCancel = Cancel;
+            }
+            root.FindByName("Cancel").RegisterOnRelease(_ => { Cancel(); return true; });
+            root.FindByName("Save").RegisterOnRelease(_ => { Confirm(); return true; });
         }
     }
 }

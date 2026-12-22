@@ -1,5 +1,7 @@
 using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Controls;
+using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using System.Numerics;
 
@@ -8,9 +10,11 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
     // The button for one tab in a TabView's strip. It carries the item it stands for, because a
     // drop is resolved by whatever the pointer is over and that control has no other way to learn
     // which tab arrived.
-    public class TabStripButtonControl : ButtonControl
+    [A_XSDType("Tab", "UI")]
+    public sealed class TabStripButtonControl : ButtonControl
     {
-        private const float tearThreshold = 12f;
+        [A_XSDElementProperty("DragDistance", "UI", "How far in pixels a held pointer travels before the tab is dragged.")]
+        public float dragDistance;
 
         internal TabItemControl item = null!;
         internal TabViewControl owner = null!;
@@ -38,7 +42,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             if (armed)
             {
                 if (!InputHandler.instance.IsKeyDown(Keys.MouseLeft)) armed = false;
-                else if ((e.point - grab).Length() >= tearThreshold)
+                else if ((e.point - grab).Length() >= dragDistance)
                 {
                     armed = false;
                     dragging = true;
@@ -52,7 +56,19 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public override bool OnPointerRelease(PointerEvent e)
         {
             armed = false;
-            return base.OnPointerRelease(e);
+            base.OnPointerRelease(e);
+            if (e.button == PointerEvent.leftButton) owner.SetActive(item);
+            return true;
+        }
+
+        // A double tap renames in place when the caption can be edited.
+        public override bool OnPointerTap(PointerEvent e)
+        {
+            if (e.tapCount != 2 || children[0] is not EditableLabelControl caption) return base.OnPointerTap(e);
+
+            Action<string>? rename = item.onRename;
+            if (rename != null) caption.BeginEdit(rename);
+            return true;
         }
 
         // A drag ends without a release, so the activation a click would have made happens here. The
@@ -109,5 +125,29 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             SetFlag(ArrangeFlags.ArrangeDirty, false);
         }
         #endregion
+
+        // Closes the tab it is in. Its enter and exit bubble, its release does not.
+        [A_XSDType("TabClose", "UI")]
+        public sealed class CloseButton : ButtonControl
+        {
+            public override bool OnPointerEnter(PointerEvent e)
+            {
+                base.OnPointerEnter(e);
+                return false;
+            }
+
+            public override bool OnPointerExit(PointerEvent e)
+            {
+                base.OnPointerExit(e);
+                return false;
+            }
+
+            public override bool OnPointerRelease(PointerEvent e)
+            {
+                base.OnPointerRelease(e);
+                if (e.button == PointerEvent.leftButton && parent is TabStripButtonControl tab) tab.owner.CloseTab(tab.item);
+                return true;
+            }
+        }
     }
 }

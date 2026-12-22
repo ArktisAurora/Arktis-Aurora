@@ -1,22 +1,42 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
-using ArctisAurora.Core.UI.Text;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Notes
 {
+    // One name the open list shows.
+    public readonly struct SuggestRow : IListItem
+    {
+        private readonly object key;
+        public readonly int row;
+        public readonly string caption;
+        public readonly PaletteRole ground;
+
+        public object Key => key;
+
+        public SuggestRow(object key, int row, string caption, bool isHighlit)
+        {
+            this.key = key;
+            this.row = row;
+            this.caption = caption;
+            ground = isHighlit ? PaletteRole.SubField : PaletteRole.Surface;
+        }
+    }
+
     // The note names, or after # the target's headings, that complete a [[ being typed. Keys reach it through
     // the text actions, so the caret keeps the focus.
     public sealed class LinkSuggest
     {
+        private const string popup = "link-suggest";
+
         // list sizing
         private const int maxRows = 8;
-        private const float width = 260f;
-        private const float rowHeight = 24f;
         private const float gap = 4f;
-        private const int captionSize = 13;
+
+        // the rows' keys, boxed once
+        private static readonly object[] rowKeys = BoxedRows();
 
         // How the host lists the note names a [[ in the note at home can complete to.
         public static Func<string?, string[]>? linkNames;
@@ -44,9 +64,8 @@ namespace ArctisAurora.Core.UI.Notes
 
         // what the rows show, and the row Enter takes
         private readonly List<string> shown = new List<string>(maxRows);
-        private readonly StackPanelControl list;
-        private readonly ButtonControl[] rows = new ButtonControl[maxRows];
-        private readonly LabelControl[] captions = new LabelControl[maxRows];
+        private StackPanelControl list = null!;
+        private readonly SuggestRow[] items = new SuggestRow[maxRows];
         private int highlight;
 
         private LinkSuggest(DocumentControl document, int bracket)
@@ -55,21 +74,6 @@ namespace ArctisAurora.Core.UI.Notes
             block = document.caretBlock;
             this.bracket = bracket;
             names = linkNames?.Invoke(document.session?.path) ?? Array.Empty<string>();
-
-            list = new StackPanelControl { orientation = StackPanelControl.Orientation.Vertical, preferredWidth = width };
-            for (int i = 0; i < maxRows; i++)
-            {
-                int row = i;
-                captions[i] = new LabelControl { text = string.Empty, fontSize = captionSize, preferredHeight = rowHeight, horizontalPosition = 0f };
-                rows[i] = new ButtonControl { preferredHeight = rowHeight, role = PaletteRole.Surface, cornerRole = CornerRole.Control };
-                rows[i].AddChild(captions[i]);
-                rows[i].RegisterOnRelease(_ =>
-                {
-                    Take(row);
-                    return true;
-                });
-                list.AddChild(rows[i]);
-            }
         }
 
         #region ---- opening ----
@@ -99,10 +103,11 @@ namespace ArctisAurora.Core.UI.Notes
         private void Show()
         {
             open = this;
+            list = (StackPanelControl)Control.ParseXML(popup);
             Paint();
             LayoutRect anchor = document.MathAnchor(document.AddressOf(block, bracket));
             ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(list) }, Editor,
-                new Vector2(anchor.x, anchor.Bottom + gap), width, onClosed: Closed);
+                new Vector2(anchor.x, anchor.Bottom + gap), onClosed: Closed);
         }
 
         private void Refresh()
@@ -138,6 +143,12 @@ namespace ArctisAurora.Core.UI.Notes
             open.highlight = (open.highlight + delta + count) % count;
             open.Paint();
             return true;
+        }
+
+        [A_XSDActionDependency("LinkSuggest.Take", "UI", "Takes the suggested name that was clicked as the link")]
+        public static void Take()
+        {
+            if (open != null && ItemList.TryItem(UIEngine.pressTarget, out SuggestRow row)) open.Take(row.row);
         }
 
         // Takes the highlighted row; false when no list is open.
@@ -221,17 +232,20 @@ namespace ArctisAurora.Core.UI.Notes
 
         private void Paint()
         {
-            for (int i = 0; i < maxRows; i++)
-            {
-                if (i >= shown.Count)
-                {
-                    rows[i].Hide();
-                    continue;
-                }
-                captions[i].text = shown[i];
-                rows[i].role = i == highlight ? PaletteRole.SubField : PaletteRole.Surface;
-                rows[i].Show();
-            }
+            SuggestRow[] rows = items;
+            object[] keys = rowKeys;
+            int count = Math.Min(shown.Count, rows.Length);
+            for (int i = 0; i < count; i++)
+                rows[i] = new SuggestRow(keys[i], i, shown[i], i == highlight);
+            list.Fill<SuggestRow>(rows.AsSpan(0, count));
+        }
+
+        private static object[] BoxedRows()
+        {
+            object[] keys = new object[maxRows];
+            for (int i = 0; i < keys.Length; i++)
+                keys[i] = i;
+            return keys;
         }
 
         private DocumentEditorControl? Editor => document.parent as DocumentEditorControl;

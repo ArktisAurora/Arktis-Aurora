@@ -3,6 +3,9 @@
 			   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 			   xsi:schemaLocation="http://arctisaurora/AuroraAssetRegistryTypes ../Schemas/AssetRegistryTypeSchema.xsd">
 
-	<Asset Type="UIDocumentAsset" Name="main" Source="XML/Documents/UI/UI.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="main"        Source="XML/Documents/UI/UI.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="span-chart"  Source="XML/Documents/UI/SpanChart.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="frame-strip" Source="XML/Documents/UI/FrameStrip.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="zone-table"  Source="XML/Documents/UI/ZoneTable.ui.axml"/>
 
 </AssetManifest>

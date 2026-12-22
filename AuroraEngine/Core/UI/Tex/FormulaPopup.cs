@@ -10,9 +10,9 @@ namespace ArctisAurora.Core.UI.Tex
     // One formula's source in a popup under it: previewed in the note as it is typed, one undo record on commit.
     internal sealed class FormulaPopup
     {
-        // popup sizing
-        private const float width = 320f;
-        private const float rowHeight = 26f;
+        private const string popup = "formula";
+
+        // space between the formula and the popup
         private const float gap = 4f;
 
         private readonly DocumentEditorControl editor;
@@ -20,7 +20,7 @@ namespace ArctisAurora.Core.UI.Tex
         private readonly DocumentAddress at;
         private readonly string before;
         private readonly bool placed;
-        private readonly TextBoxControl box = new TextBoxControl();
+        private readonly TextBoxControl box = (TextBoxControl)Control.ParseXML(popup);
         private bool done;
 
         // the popup being edited; null when none is open
@@ -51,9 +51,6 @@ namespace ArctisAurora.Core.UI.Tex
         private void Show()
         {
             box.text = before;
-            box.preferredHeight = rowHeight;
-            box.fontSize = 14;
-            box.role = PaletteRole.Field;
             box.onEdited = source => document.document.SetMath(at, source);
             box.onCommit = source => Finish(source, true);
             box.onBlur = () => Finish(box.text, false);
@@ -61,7 +58,7 @@ namespace ArctisAurora.Core.UI.Tex
 
             LayoutRect anchor = document.MathAnchor(at);
             ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(box) }, editor,
-                new Vector2(anchor.x, anchor.Bottom + gap), width, onClosed: Cancel);
+                new Vector2(anchor.x, anchor.Bottom + gap), onClosed: Cancel);
             UIEngine.SetActiveControl(box);
             box.Focus();
             open = this;

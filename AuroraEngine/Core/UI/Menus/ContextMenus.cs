@@ -114,7 +114,7 @@ namespace ArctisAurora.Core.UI.Menus
         internal static void OpenOn(Control? control, Vector2 point)
         {
             if (control == null) return;
-            Open(Collect(control), control, point);
+            Open(Collect(control), control.ContextMenuTarget(), point);
         }
 
         // Opens a menu of entries on a control, at a point in its window's design space.
@@ -129,7 +129,7 @@ namespace ArctisAurora.Core.UI.Menus
 
             _origin = window;
             target = on;
-            Host(new ContextMenuControl(entries, 0) { position = point, preferredWidth = width, centered = centered });
+            Host(new ContextMenuControl(entries, 0, centered) { position = point, preferredWidth = width });
         }
 
         // Opens one level under the open panel holding the control, which stays open; like Open when none holds it.
@@ -150,7 +150,7 @@ namespace ArctisAurora.Core.UI.Menus
 
             LayoutRect p = owner.arrangedRect;
             Vector2 at = owner.position + new Vector2(point.X - p.x, point.Y - p.y);
-            Host(new ContextMenuControl(entries, deeper) { position = at, preferredWidth = width, centered = centered });
+            Host(new ContextMenuControl(entries, deeper, centered) { position = at, preferredWidth = width });
         }
 
         public static void Close() => CloseFrom(0);

@@ -44,7 +44,7 @@ namespace ArctisAurora.Core.UI.Controls
 
         internal static ConsoleControl? current { get; private set; }
         internal TextBoxControl input { get; private set; } = null!;
-        internal IReadOnlyList<Entity> rows => list.children;
+        internal List<Entity> rows => list.children;
 
         [A_XSDActionDependency("Console.Toggle", "Input", "Opens or closes the command console over the primary window")]
         public static void Toggle()

@@ -155,7 +155,7 @@ namespace ArctisAurora.Tests
 
         // Moves the view a row a tick down and back up.
         private static IEnumerator<int> ScrollRows(TestContext t, PlannerEditorControl editor) =>
-            Measure(t, editor, i => editor.scroller.SetScrollOffset(new Vector2(editor.scroller.GetScrollOffset().X, Triangle(i) * GanttChartControl.rowHeight)));
+            Measure(t, editor, i => editor.scroller.SetScrollOffset(new Vector2(editor.scroller.GetScrollOffset().X, Triangle(i) * editor.chart!.rowHeight)));
 
         // Drags a bar dragDays to the right over steps ticks.
         private static int DragDays(TestContext t, GanttChartControl chart, PlannerTicket ticket, int steps)

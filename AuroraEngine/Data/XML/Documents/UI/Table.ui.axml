@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A table in a note: the lines over its cells, which come from the note. -->
+<DocumentTable CellInset="6" BorderWidth="1" GripSize="6" MinColumnWidth="24">
+	<Parts Name="DocumentTable.Borders">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="DocumentTable.Rules">
+		<Template><Panel Role="Ink"/></Template>
+	</Parts>
+</DocumentTable>

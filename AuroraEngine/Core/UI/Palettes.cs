@@ -37,11 +37,11 @@ namespace ArctisAurora.Core.UI
         None, Row, Tab, TabEnd, Control, Popup
     }
 
-    // Which palette accent bar a control draws: Row on the left, Tab and TabIdle on the top.
+    // Which palette accent bar a control draws: Row on the left, Tab and TabIdle on the top, Under at the foot.
     [A_XSDType("AccentRole", "UI")]
     public enum AccentRole
     {
-        None, Row, Tab, TabIdle
+        None, Row, Tab, TabIdle, Under
     }
 
     [A_XSDType("WindowCorners", "UI")]
@@ -51,6 +51,7 @@ namespace ArctisAurora.Core.UI
     }
 
     // The four slots of a folder swatch, in block order.
+    [A_XSDType("SwatchPart", "UI")]
     public enum SwatchPart
     {
         Fill, Shade, Ink, Pocket
@@ -559,11 +560,11 @@ namespace ArctisAurora.Core.UI
         #endregion
 
         #region ---- loading ----
-        private static PaletteDefinition Parse(XElement element)
+        internal static PaletteDefinition Parse(XElement element)
         {
             PaletteDefinition palette = new PaletteDefinition
             {
-                name = element.Attribute("Name")?.Value ?? "",
+                name = (element.Attribute("Name")?.Value ?? "").Trim(),
                 ground = Required(element, "Ground"),
                 surface = Required(element, "Surface"),
                 chrome = Required(element, "Chrome"),
@@ -581,6 +582,7 @@ namespace ArctisAurora.Core.UI
                 darkInk = Required(element, "DarkInk"),
                 lightInk = Required(element, "LightInk")
             };
+            if (palette.name.Contains(',')) throw new Exception($"Palette '{palette.name}' has a comma in its name.");
             palette.Read(element);
 
             foreach (XElement child in element.Elements())

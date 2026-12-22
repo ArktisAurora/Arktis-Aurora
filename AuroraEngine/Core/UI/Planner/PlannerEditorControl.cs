@@ -1,27 +1,41 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing.Serialization;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
-using ArctisAurora.Core.UI.Text;
 using ArctisAurora.Core.UI.Windows;
+using ArctisAurora.EngineWork;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Planner
 {
     public enum PlannerView { Gantt, Board, Calendar }
 
-    // One open planner: a toolbar over the Gantt chart or the board, and the file behind them.
-    public class PlannerEditorControl : StackPanelControl, IFileEditor
+    // One choice of a pick-one track; value is its place in the enum the track picks from.
+    public readonly struct ChoiceItem : IListItem
     {
-        private const float buttonHeight = 20f;
-        private const float buttonInset = 8f;
-        private const int fontSize = 13;
-        private const float chevronSize = 12f;
-        private const float trackInset = 2f;
+        public readonly int value;
+        public readonly string text;
+        public readonly PaletteRole ground;
+        public readonly PaletteRole ink;
 
+        public object Key => text;
+
+        public ChoiceItem(int value, string text, bool isLit)
+        {
+            this.value = value;
+            this.text = text;
+            ground = isLit ? PaletteRole.Surface : PaletteRole.Clear;
+            ink = isLit ? PaletteRole.Ink : PaletteRole.MutedInk;
+        }
+    }
+
+    // One open planner: a toolbar over the Gantt chart or the board, and the file behind them.
+    [A_XSDType("PlannerEditor", "UI")]
+    public sealed class PlannerEditorControl : StackPanelControl, IFileEditor
+    {
         public PlannerDocument document { get; private set; } = null!;
         public string? path { get; private set; }
         public bool unsaved => document.unsaved;
@@ -57,14 +71,20 @@ namespace ArctisAurora.Core.UI.Planner
 
         // the tab-row tools and their buttons, lit for the shown view, zoom and span
         public Control tools { get; }
-        private readonly ButtonControl[] viewButtons = new ButtonControl[3];
-        private readonly ButtonControl[] zoomButtons = new ButtonControl[4];
-        private readonly ButtonControl[] spanButtons = new ButtonControl[3];
-        private readonly ButtonControl[] stepButtons = new ButtonControl[3];
-        private readonly ButtonControl addButton;
-        private readonly ButtonControl addCategoryButton;
-        private readonly StackPanelControl spanTrack;
-        private readonly StackPanelControl zoomTrack;
+        private static readonly string[] viewNames = Enum.GetNames<PlannerView>();
+        private static readonly string[] zoomNames = Enum.GetNames<PlannerZoom>();
+        private static readonly string[] spanNames = Enum.GetNames<CalendarSpan>();
+        private readonly ContainerControl views;
+        private readonly ContainerControl zooms;
+        private readonly ContainerControl spans;
+        private readonly Control[] steps;
+        private readonly Control addButton;
+        private readonly Control addCategoryButton;
+
+        // what a press in each track does
+        private readonly Func<PointerEvent, bool> pickView;
+        private readonly Func<PointerEvent, bool> pickZoom;
+        private readonly Func<PointerEvent, bool> pickSpan;
 
         // honoured at the end of the scroller's Arrange
         private SessionTab? pendingView;
@@ -73,43 +93,28 @@ namespace ArctisAurora.Core.UI.Planner
 
         public PlannerEditorControl()
         {
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            verticalAlignment = VerticalAlignment.Stretch;
-            PaintOr(null, PaletteRole.Surface);
+            ParseXML("planner-editor", this);
+            PlannerScroller viewport = (PlannerScroller)FindByName("PlannerEditor.Scroll");
+            viewport.editor = this;
+            scroller = viewport;
 
-            TabToolsControl toolbar = new TabToolsControl();
-            tools = toolbar;
-            viewButtons[0] = Button("Gantt", () => ShowView(PlannerView.Gantt));
-            viewButtons[1] = Button("Board", () => ShowView(PlannerView.Board));
-            viewButtons[2] = Button("Calendar", () => ShowView(PlannerView.Calendar));
-            toolbar.AddChild(Segment(viewButtons));
-            addButton = Button("+ Ticket", AddTicket);
-            toolbar.AddChild(addButton);
-            addCategoryButton = Button("+ Category", AddCategory);
-            toolbar.AddChild(addCategoryButton);
-            toolbar.Separator();
-            stepButtons[0] = Chevron("chevron-left-outline", () => Step(-1));
-            stepButtons[1] = Button("Today", GoToday);
-            stepButtons[2] = Chevron("chevron-right-outline", () => Step(1));
-            foreach (ButtonControl button in stepButtons)
-                toolbar.AddChild(button);
-            for (int i = 0; i < spanButtons.Length; i++)
-            {
-                CalendarSpan shown = (CalendarSpan)i;
-                spanButtons[i] = Button(shown.ToString(), () => ShowSpan(shown));
-            }
-            spanTrack = Segment(spanButtons);
-            toolbar.AddChild(spanTrack);
-            for (int i = 0; i < zoomButtons.Length; i++)
-            {
-                PlannerZoom level = (PlannerZoom)i;
-                zoomButtons[i] = Button(level.ToString(), () => SetZoom(level));
-            }
-            zoomTrack = Segment(zoomButtons);
-            toolbar.AddChild(zoomTrack);
+            tools = new TabToolsControl();
+            ParseXML("planner-tools", tools);
+            views = (ContainerControl)tools.FindByName("PlannerTools.Views");
+            zooms = (ContainerControl)tools.FindByName("PlannerTools.Zooms");
+            spans = (ContainerControl)tools.FindByName("PlannerTools.Spans");
+            pickView = e => Pick(e, value => ShowView((PlannerView)value));
+            pickZoom = e => Pick(e, value => SetZoom((PlannerZoom)value));
+            pickSpan = e => Pick(e, value => ShowSpan((CalendarSpan)value));
 
-            scroller = new PlannerScroller(this);
-            AddChild(scroller);
+            addButton = Tool("PlannerTools.AddTicket", AddTicket);
+            addCategoryButton = Tool("PlannerTools.AddCategory", AddCategory);
+            steps = new Control[]
+            {
+                Tool("PlannerTools.Back", () => Step(-1)),
+                Tool("PlannerTools.Today", GoToday),
+                Tool("PlannerTools.Forward", () => Step(1))
+            };
         }
 
         public void LoadPath(string nameOrPath)
@@ -187,7 +192,7 @@ namespace ArctisAurora.Core.UI.Planner
         }
 
         // The day grid's scroll that shows 07:00 at the top.
-        private float MorningTop() => 7f * CalendarControl.hourHeight * contentZoom;
+        private float? MorningTop() => 7f * calendar?.hourHeight * contentZoom;
 
         // Re-lays the shown view at a content zoom.
         internal void SetContentZoom(float value)
@@ -476,91 +481,54 @@ namespace ArctisAurora.Core.UI.Planner
         #endregion
 
         #region ---- toolbar ----
-        private ButtonControl Button(string text, Action press)
+        // A named tool, acting on a left press.
+        private Control Tool(string part, Action press)
         {
-            ButtonControl button = Pressable(press);
-            button.padding = new Thickness(buttonInset, 0f);
-            button.AddChild(new LabelControl { text = text, fontSize = fontSize, role = PaletteRole.MutedInk, hitTestable = false, verticalPosition = 0.5f });
-            return button;
-        }
-
-        private static ButtonControl Chevron(string icon, Action press)
-        {
-            ButtonControl button = Pressable(press);
-            button.preferredWidth = buttonHeight;
-            IconControl ink = new IconControl
-            {
-                setName = "default",
-                iconName = icon,
-                preferredWidth = chevronSize,
-                preferredHeight = chevronSize,
-                hitTestable = false,
-                horizontalPosition = 0.5f,
-                verticalPosition = 0.5f
-            };
-            ink.PaintOr(null, PaletteRole.MutedInk);
-            button.AddChild(ink);
-            return button;
-        }
-
-        private static ButtonControl Pressable(Action press)
-        {
-            ButtonControl button = new ButtonControl { preferredHeight = buttonHeight, verticalAlignment = VerticalAlignment.Center, cornerRole = CornerRole.Tab };
-            button.PaintOr(null, PaletteRole.Clear);
-            button.RegisterOnPress(e =>
+            Control tool = (Control)tools.FindByName(part);
+            tool.RegisterOnPress(e =>
             {
                 if (e.button != PointerEvent.leftButton) return false;
                 press();
                 return true;
             });
-            return button;
+            return tool;
         }
 
-        // Recessed track holding one pick-one button set.
-        private static StackPanelControl Segment(ButtonControl[] buttons)
+        // Hands on the choice a left press in a track landed on.
+        private bool Pick(PointerEvent e, Action<int> pick)
         {
-            StackPanelControl track = new StackPanelControl
-            {
-                orientation = Orientation.Horizontal,
-                Spacing = trackInset,
-                padding = new Thickness(trackInset),
-                verticalAlignment = VerticalAlignment.Center,
-                cornerRole = CornerRole.Control
-            };
-            track.PaintOr(null, PaletteRole.Field);
-            foreach (ButtonControl button in buttons)
-            {
-                button.cornerRole = CornerRole.Control;
-                track.AddChild(button);
-            }
-            return track;
+            if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out ChoiceItem choice)) return false;
+
+            Engine.Post(() => { if (!destroyed) pick(choice.value); });
+            return true;
         }
 
         private void Light()
         {
-            for (int i = 0; i < viewButtons.Length; i++)
-                Light(viewButtons[i], i == (int)view);
-            for (int i = 0; i < zoomButtons.Length; i++)
-                Light(zoomButtons[i], i == (int)zoom);
-            ShowIf(zoomTrack, view == PlannerView.Gantt);
-            for (int i = 0; i < spanButtons.Length; i++)
-                Light(spanButtons[i], i == (int)span);
-            ShowIf(spanTrack, view == PlannerView.Calendar);
-            foreach (ButtonControl button in stepButtons)
-                ShowIf(button, view == PlannerView.Calendar);
+            Light(views, viewNames, (int)view, pickView);
+            Light(zooms, zoomNames, (int)zoom, pickZoom);
+            Light(spans, spanNames, (int)span, pickSpan);
+            ShowIf(zooms, view == PlannerView.Gantt);
+            ShowIf(spans, view == PlannerView.Calendar);
+            for (int i = 0; i < steps.Length; i++)
+                ShowIf(steps[i], view == PlannerView.Calendar);
         }
 
-        private static void ShowIf(Control button, bool shown)
+        private static void ShowIf(Control tool, bool shown)
         {
-            if (shown) button.Show();
-            else button.Hide();
+            if (shown) tool.Show();
+            else tool.Hide();
         }
 
-        private static void Light(ButtonControl button, bool on)
+        // Shows a track's choices with one of them lit.
+        private static void Light(ContainerControl track, string[] names, int lit, Func<PointerEvent, bool> pick)
         {
-            button.PaintOr(null, on ? PaletteRole.Surface : PaletteRole.Clear);
-            foreach (LabelControl caption in button.children.OfType<LabelControl>())
-                caption.PaintOr(null, on ? PaletteRole.Ink : PaletteRole.MutedInk);
+            ChoiceItem[] items = new ChoiceItem[names.Length];
+            for (int i = 0; i < items.Length; i++)
+                items[i] = new ChoiceItem(i, names[i], i == lit);
+            track.Fill<ChoiceItem>(items);
+            for (int i = 0; i < items.Length; i++)
+                ((Control)track.children[i]).RegisterOnPress(pick);
         }
         #endregion
 
@@ -584,10 +552,10 @@ namespace ArctisAurora.Core.UI.Planner
 
         public void RestoreView(SessionTab restored)
         {
-            if (restored.caretBlock >= 0 && restored.caretBlock < zoomButtons.Length) zoom = (PlannerZoom)restored.caretBlock;
-            if (restored.anchorBlock >= 0 && restored.anchorBlock < spanButtons.Length) span = (CalendarSpan)restored.anchorBlock;
+            if (restored.caretBlock >= 0 && restored.caretBlock < zoomNames.Length) zoom = (PlannerZoom)restored.caretBlock;
+            if (restored.anchorBlock >= 0 && restored.anchorBlock < spanNames.Length) span = (CalendarSpan)restored.anchorBlock;
             anchorDay = restored.topOffset > 0 ? DateOnly.FromDayNumber(restored.topOffset) : null;
-            if (restored.topBlock >= 0 && restored.topBlock < viewButtons.Length) view = (PlannerView)restored.topBlock;
+            if (restored.topBlock >= 0 && restored.topBlock < viewNames.Length) view = (PlannerView)restored.topBlock;
             if (document != null) Build();
 
             pendingView = restored;
@@ -595,18 +563,10 @@ namespace ArctisAurora.Core.UI.Planner
         }
 
         // The view's viewport; applies a restored scroll or keeps the left edge's time across a zoom.
-        private sealed class PlannerScroller : ScrollableControl
+        [A_XSDType("PlannerScroll", "UI")]
+        public sealed class PlannerScroller : ScrollableControl
         {
-            private readonly PlannerEditorControl editor;
-
-            public PlannerScroller(PlannerEditorControl editor)
-            {
-                this.editor = editor;
-                scrollDirection = ScrollDirection.Both;
-                horizontalAlignment = HorizontalAlignment.Stretch;
-                heightStar = 1f;
-                PaintOr(null, PaletteRole.Surface);
-            }
+            internal PlannerEditorControl editor = null!;
 
             protected override void ArrangeCore(LayoutRect finalRect)
             {

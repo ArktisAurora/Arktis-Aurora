@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinkSuggest: the names a [[ can complete to, filled with SuggestRow; Enter takes the highlighted one. -->
+<StackPanel Orientation="Vertical" Width="260">
+	<Template>
+		<Button Height="24" CornerRole="Control" Bind="Role=ground" onRelease="LinkSuggest.Take">
+			<Label Bind="Text=caption" FontSize="13" Height="24" HorizontalPos="0"/>
+		</Button>
+	</Template>
+</StackPanel>

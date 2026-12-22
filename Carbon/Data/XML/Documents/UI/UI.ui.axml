@@ -69,12 +69,7 @@
 							</Template>
 						</StackPanel>
 					</Scrollable>
-					<ZoneTable Name="Zones" HeightStar="1" ColorHex="#F2F1ED"
-								   Indent="14" SwatchWidth="3" DeltaWidth="100" SeparatorColorHex="#DCDAD3"
-								   SlowerColorHex="#B0452E" FasterColorHex="#5B7F45"
-								   DepthColorsHex="#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098"
-								   HeaderColorHex="#3A3833" ZoneColorHex="#23221E" DetailColorHex="#918F87"
-								   ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
+					<ZoneTable Name="Zones" HeightStar="1" ColorHex="#F2F1ED"/>
 				</StackPanel>
 				<Scrollable Name="TestSide" HeightStar="1" HorizontalAlignment="Stretch" ColorHex="#F2F1ED" ScrollDirection="Vertical"
 								ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC">
@@ -143,21 +138,15 @@
 					</Slider>
 					<Label Name="ScaleValue" Text="1.00" FontSize="13" Width="40" Height="28" ColorHex="#918F87"/>
 				</StackPanel>
-				<FrameStrip Name="Strip" Height="140" ColorHex="#F5F4F0" Padding="8"
-								BarColorHex="#C9C6BC" SelectedBarColorHex="#C4622B" LabelColorHex="#918F87"/>
-				<FrameStrip Name="CompareStrip" Height="140" ColorHex="#F5F4F0" Padding="8"
-								BarColorHex="#C9C6BC" SelectedBarColorHex="#C4622B" LabelColorHex="#918F87"/>
+				<FrameStrip Name="Strip" Height="140" ColorHex="#F5F4F0" Padding="8"/>
+				<FrameStrip Name="CompareStrip" Height="140" ColorHex="#F5F4F0" Padding="8"/>
 				<Label Name="Pools" Text="" FontSize="12" Height="18" HorizontalAlignment="Stretch" ColorHex="#918F87"/>
-				<SpanChart Name="Flame" Mode="Frame" HeightStar="1" MinHeight="10" ClipToBounds="true" ColorHex="#F5F4F0" Padding="8"
-							   RulerHeight="18" TickColorHex="#C9C6BC" RulerLabelColorHex="#918F87"
-							   FrameColorHex="#E3E1D9" SpanLabelColorHex="#2C2B26" LaneLabelColorHex="#918F87"/>
+				<SpanChart Name="Flame" Mode="Frame" HeightStar="1" MinHeight="10" ClipToBounds="true" ColorHex="#F5F4F0" Padding="8"/>
 
 				<Splitter Height="5" ColorHex="#E6E4DE" HoverColorHex="#DCDAD3" PressColorHex="#D0CEC6"/>
 
 				<SpanChart Name="Timeline" Mode="Timeline" HeightStar="2" MinHeight="10" ClipToBounds="true" ColorHex="#F5F4F0" Padding="8"
-							   MaxLabels="80" RulerHeight="18" TickColorHex="#C9C6BC" RulerLabelColorHex="#918F87"
-							   FrameColorHex="#E3E1D9" SpanLabelColorHex="#2C2B26" LaneLabelColorHex="#918F87"
-							   TrackColorHex="#EBEAE5" ThumbColorHex="#D7D5CD" ThumbHoverColorHex="#C9C6BC" ThumbPressColorHex="#BAB7AC"/>
+							   MaxLabels="80"/>
 			</StackPanel>
 
 			<Scrollable Name="TestView" WidthStar="1" ColorHex="#FBFAF8" Padding="8" ScrollDirection="Vertical"

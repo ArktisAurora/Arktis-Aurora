@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open planner: the viewport its chart, board or calendar is shown in. -->
+<PlannerEditor HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Surface">
+	<PlannerScroll Name="PlannerEditor.Scroll" ScrollDirection="Both" HeightStar="1" HorizontalAlignment="Stretch" Role="Surface"/>
+</PlannerEditor>

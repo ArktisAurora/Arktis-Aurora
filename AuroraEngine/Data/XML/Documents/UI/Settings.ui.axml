@@ -20,11 +20,78 @@
 
 		<StackPanel Orientation="Horizontal" HeightStar="1" ColorHex="#252525">
 
-			<StackPanel Name="Categories" Orientation="Vertical" Width="160" ColorHex="#1E1E1E" Padding="8" Spacing="4"/>
+			<!-- filled with SettingsCategory -->
+			<StackPanel Name="Categories" Orientation="Vertical" Width="160" ColorHex="#1E1E1E" Padding="8" Spacing="4">
+				<Template>
+					<Button Width="144" Height="26" HorizontalPos="0" Role="Chrome" CornerRole="Control" onRelease="Settings.ShowCategory">
+						<Label Bind="Text=name" FontSize="14" Role="MutedInk"/>
+					</Button>
+				</Template>
+			</StackPanel>
 
 			<StackPanel Orientation="Vertical" WidthStar="1" ColorHex="#252525" Padding="12" Spacing="8">
 				<Scrollable HeightStar="1" ColorHex="#252525">
-					<StackPanel Name="Rows" Orientation="Vertical" Spacing="6" ColorHex="#252525"/>
+					<!-- filled with SettingRow: a caption, then the editor its kind asks for, named Editor; the same
+						 templates are in Thorium's Settings.ui.axml -->
+					<StackPanel Name="Rows" Orientation="Vertical" Spacing="6" ColorHex="#252525">
+						<Template When="isCheck">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<CheckBox Name="Editor" Bind="Checked=isChecked" Role="SubField"/>
+							</StackPanel>
+						</Template>
+						<Template When="isSwitch">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<Switch Name="Editor" Bind="Options=options, Selected=selected"/>
+							</StackPanel>
+						</Template>
+						<Template When="isPick">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<Dropdown Name="Editor" Bind="Options=options, Selected=text" Width="220" Height="26" Role="SubField" CornerRole="Control"/>
+							</StackPanel>
+						</Template>
+						<Template When="isKeys">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<KeyCapture Name="Editor" Width="220" Height="26" Role="SubField" CornerRole="Control"/>
+							</StackPanel>
+						</Template>
+						<Template When="isLocked">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<Label Bind="Text=text" FontSize="14" Role="MutedInk" Width="220" HorizontalPos="0"/>
+							</StackPanel>
+						</Template>
+						<Template When="isClaimed">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<StackPanel Orientation="Horizontal" Spacing="10">
+									<Button Name="Editor" Enabled="false" Width="150" Height="26" Role="Chrome" CornerRole="Control">
+										<Label Bind="Text=text" FontSize="14" Role="MutedInk"/>
+									</Button>
+									<Label Text="Default" FontSize="14" Role="MutedInk"/>
+								</StackPanel>
+							</StackPanel>
+						</Template>
+						<Template When="isClaim">
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<StackPanel Orientation="Horizontal" Spacing="10">
+									<Button Name="Editor" Width="150" Height="26" Role="Chrome" CornerRole="Control">
+										<Label Bind="Text=text" FontSize="14" Role="MutedInk"/>
+									</Button>
+								</StackPanel>
+							</StackPanel>
+						</Template>
+						<Template>
+							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
+								<TextBox Name="Editor" Bind="Text=text" Width="220" Height="26" Role="SubField" FontSize="14" Padding="0,6,0,8"/>
+							</StackPanel>
+						</Template>
+					</StackPanel>
 				</Scrollable>
 
 				<StackPanel Orientation="Horizontal" Height="30" ColorHex="#252525" Spacing="8">

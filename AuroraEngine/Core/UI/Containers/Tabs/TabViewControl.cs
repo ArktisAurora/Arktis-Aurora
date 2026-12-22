@@ -4,13 +4,32 @@ using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
-using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Containers.Tabs
 {
+    // What the strip shows for one tab.
+    public readonly struct TabHeader : IListItem
+    {
+        internal readonly TabItemControl item;
+
+        public readonly string text;
+        public readonly PaletteRole ground;
+        public readonly AccentRole accent;
+
+        public object Key => item;
+
+        internal TabHeader(TabItemControl item, bool isActive, AccentRole bar)
+        {
+            this.item = item;
+            text = item.header;
+            ground = isActive ? PaletteRole.Ground : PaletteRole.Surface;
+            accent = isActive ? bar : AccentRole.None;
+        }
+    }
+
     // A strip of tabs over one page. Only the active item is measured and arranged; the rest are
     // hidden. Closing a tab destroys it.
     [A_XSDType("TabView", "UI")]
@@ -19,29 +38,14 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         #region properties
         // strip metrics
         [A_XSDElementProperty("TabHeight", "UI", "Height of the tab strip in pixels.")]
-        public float tabHeight = 28f;
+        public float tabHeight;
         [A_XSDElementProperty("TabWidth", "UI", "Width of a single tab in pixels.")]
-        public float tabWidth = 160f;
+        public float tabWidth;
         [A_XSDElementProperty("MinTabWidth", "UI", "Width a tab shrinks to before the strip clips, in pixels.")]
-        public float minTabWidth = 64f;
+        public float minTabWidth;
 
-        // strip palette
-        [A_XSDElementProperty("TabColorHex", "UI", "Ground of an inactive tab.")]
-        public string? tabColorHex;
-        [A_XSDElementProperty("ActiveTabColorHex", "UI", "Ground of the active tab.")]
-        public string? activeTabColorHex;
-        [A_XSDElementProperty("TabHoverColorHex", "UI", "Ground of a hovered inactive tab.")]
-        public string? tabHoverColorHex;
-        [A_XSDElementProperty("TabInkColorHex", "UI", "Color of a tab's caption and close mark.")]
-        public string? tabInkColorHex;
-
-        // carried onto the splitter of any pane split off this one, and onto that pane in turn
-        [A_XSDElementProperty("GripColorHex", "UI", "Ground of the splitter between panes.")]
-        public string? gripColorHex;
-        [A_XSDElementProperty("GripHoverColorHex", "UI", "Ground of a hovered pane splitter.")]
-        public string? gripHoverColorHex;
-        [A_XSDElementProperty("GripPressColorHex", "UI", "Ground of a held pane splitter.")]
-        public string? gripPressColorHex;
+        [A_XSDElementProperty("SplitBand", "UI", "Share of a side inside which a dropped tab splits the pane instead of moving in.")]
+        public float splitBand;
 
         // tear-off
         [A_XSDElementProperty("TearOffDocument", "UI", "UI document a tab dragged out of every window opens in.")]
@@ -53,49 +57,27 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         [A_XSDElementProperty("Bare", "UI", "Pane holds plain text views: no tab-row tools, pageless full-width editors.")]
         public bool bare;
 
-        // menu each tab in the strip names
-        [A_XSDElementProperty("TabContextMenu", "UI", "Menu a tab in the strip offers on right click.")]
-        public string tabContextMenu = "tab";
-
         [A_XSDElementProperty("NewButton", "UI", "Whether the strip ends in a + button that asks the host for a new file.")]
         public bool newButton
         {
-            get => plus != null;
+            get => !plus.hidden;
             set
             {
-                if (value == (plus != null)) return;
-                if (value) base.AddChild(plus = BuildPlus());
-                else { plus!.Destroy(); plus = null; }
+                if (value) plus.Show();
+                else plus.Hide();
             }
         }
         #endregion
 
-        // caption and close button geometry
-        protected const int captionSize = 12;
-        private const float captionInset = 8f;
-        private const float closeWidth = 20f;
-        private const int closeCaptionSize = 12;
-        private const string closeCaption = "x";
-        private const string closeHoverColorHex = "#C42B1E";
-        private const string closePressColorHex = "#A82318";
-
-        // torn-off window geometry
-        private const uint tearOffWidth = 900;
-        private const uint tearOffHeight = 640;
+        // windows opened so far, for their names
         private static int _tornWindows;
-
-        // sticky window geometry
-        private const uint stickySize = 300;
         private static int _stickyWindows;
 
-        // share of a side inside which a dropped tab splits instead of moving in
-        private const float edgeBand = 0.25f;
-
-        private readonly StackPanelControl strip = new StackPanelControl();
+        private readonly StackPanelControl strip;
+        private TabHeader[] headers = Array.Empty<TabHeader>();
 
         // tab row beside the strip: the + button and the active editor's tools
-        private const float plusWidth = 24f;
-        private ButtonControl? plus;
+        private readonly Control plus;
         private Control? tools;
         private float stripWidth;
         private float fittedTab;
@@ -107,7 +89,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public static Func<TabItemControl>? emptyTab;
 
         // drop hint — the wash and the edge it is showing, null when nothing is being dragged over us
-        private HintControl? hint;
+        private readonly Control? hint;
         private SplitViewControl.SplitEdge? hintEdge;
 
         public TabItemControl? activeItem { get; private set; }
@@ -139,10 +121,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
         public TabViewControl()
         {
-            strip.orientation = StackPanelControl.Orientation.Horizontal;
-            strip.alpha = 0f;
-            strip.clipOutOfBounds = true;
-            base.AddChild(strip);
+            ControlParts.Build(this);
+            strip = (StackPanelControl)FindByName("TabView.Strip");
+            plus = FindByName("TabView.New");
+            plus.RegisterOnRelease(e => { newPressed?.Invoke(this, plus); return true; });
+            plus.Hide();
+            hint = FindByName("TabView.Hint");
         }
 
         public IEnumerable<TabItemControl> Items
@@ -154,17 +138,25 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             }
         }
 
+        // Once its parts are in, it takes tabs only.
         public override void AddChild(Entity entity)
         {
+            if (hint == null)
+            {
+                base.AddChild(entity);
+                return;
+            }
             if (entity is not TabItemControl item)
                 throw new Exception("TabView children must be TabItem controls");
 
             base.AddChild(item);
-            if (activeItem != null) item.Hide();
-
-            strip.AddChild(BuildTab(item));
-            ApplyTabColors();
-            if (activeItem == null) SetActive(item);
+            if (activeItem == null)
+            {
+                SetActive(item);
+                return;
+            }
+            item.Hide();
+            ShowTabs();
         }
 
         // A tab moved to another view takes its strip button's pending release with it, so an item
@@ -179,8 +171,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             TabItemControl next = wasActive ? Neighbour(item) : activeItem;
             if (wasActive) activeItem = null;
 
-            ButtonOf(item)?.Destroy();
-            ApplyTabColors();
+            ShowTabs();
             if (activeItem == null && next != null) SetActive(next);
             if (wasActive && activeItem == null) activeChanged?.Invoke(this);
             SyncTools();
@@ -254,8 +245,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             return true;
         }
 
-        // The wash is built on the first hint this view ever shows and kept after that. It has to be
-        // the last child every time it is raised, because dense order is DFS and tabs are appended.
+        // Shows the wash over an edge's half as the last child, or hides it.
         private void SetHint(SplitViewControl.SplitEdge? edge)
         {
             if (hintEdge == edge) return;
@@ -263,13 +253,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
             if (edge != null)
             {
-                if (hint == null)
-                {
-                    hint = new HintControl { hitTestable = false };
-                    base.AddChild(hint);
-                }
-                children.Remove(hint);
-                children.Add(hint);
+                children.Remove(hint!);
+                children.Add(hint!);
                 MarkTreeOrderDirty();
             }
 
@@ -300,7 +285,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             float bottom = 1f - top;
 
             float nearest = MathF.Min(MathF.Min(left, right), MathF.Min(top, bottom));
-            if (nearest > edgeBand) return null;
+            if (nearest > splitBand) return null;
 
             if (nearest == left) return SplitViewControl.SplitEdge.Left;
             if (nearest == right) return SplitViewControl.SplitEdge.Right;
@@ -317,12 +302,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             RenderWindow source = UIEngine.WindowOf(this);
             AGlfwWindow._glfw.GetWindowPos(source.os.handle, out int wx, out int wy);
 
+            WindowRoot root = (WindowRoot)ParseXML(tearOffDocument);
             RenderWindow torn = Engine.OpenWindow($"tab-{++_tornWindows}",
-                UIScaling.ToPixels(source, tearOffWidth), UIScaling.ToPixels(source, tearOffHeight),
+                UIScaling.ToPixels(source, (uint)root.preferredWidth), UIScaling.ToPixels(source, (uint)root.preferredHeight),
                 wx + (int)source.mousePos.X, wy + (int)source.mousePos.Y);
             torn.uiDocument = tearOffDocument;
             torn.sessionScope = source.sessionScope;
-            WindowRoot root = (WindowRoot)ParseXML(tearOffDocument);
             torn.ui.uiRoot = root;
             WorkspaceControl.In(root)?.LoadDefault();
 
@@ -363,11 +348,11 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public static RenderWindow? OpenSticky(TabItemControl item, string document, int x, int y, string? sessionScope)
         {
             RenderWindow scaleFrom = Engine.primary;
+            WindowRoot root = (WindowRoot)ParseXML(document);
             RenderWindow into = Engine.OpenWindow($"sticky-{++_stickyWindows}",
-                UIScaling.ToPixels(scaleFrom, stickySize), UIScaling.ToPixels(scaleFrom, stickySize), x, y);
+                UIScaling.ToPixels(scaleFrom, (uint)root.preferredWidth), UIScaling.ToPixels(scaleFrom, (uint)root.preferredHeight), x, y);
             into.uiDocument = document;
             into.sessionScope = sessionScope;
-            WindowRoot root = (WindowRoot)ParseXML(document);
             into.ui.uiRoot = root;
             WorkspaceControl.In(root)?.LoadDefault();
 
@@ -397,7 +382,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             activeItem = item;
             activeItem?.Show();
 
-            ApplyTabColors();
+            ShowTabs();
             SyncTools();
             InvalidateLayout();
             activeChanged?.Invoke(this);
@@ -493,8 +478,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             if (wasActive) activeItem = null;
             item.Destroy();
 
-            ButtonOf(item)?.Destroy();
-            ApplyTabColors();
+            ShowTabs();
             if (activeItem == null && next != null) SetActive(next);
             if (wasActive && activeItem == null) activeChanged?.Invoke(this);
             SyncTools();
@@ -549,8 +533,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             if (item == null) return;
 
             item.header = header;
-            TabStripButtonControl button = ButtonOf(item);
-            if (button != null) SetCaption(CaptionOf(button), header);
+            ShowTabs();
         }
 
         public static DocumentEditorControl EditorOf(TabItemControl item) =>
@@ -607,113 +590,24 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         #endregion
 
         #region ---- strip ----
-        // The strip button standing for one tab.
-        private TabStripButtonControl ButtonOf(TabItemControl item)
+        // Fills the strip with the tabs as they are now.
+        private void ShowTabs()
         {
-            foreach (Entity e in strip.children)
-                if (e is TabStripButtonControl button && ReferenceEquals(button.item, item))
-                    return button;
-            return null;
-        }
+            if (headers.Length < children.Count) headers = new TabHeader[children.Count + 4];
 
-        // The row tiles the tab exactly and the wrapper carries the caption inset, so no container
-        // inside a tab has bare area a press can land on.
-        private Control BuildTab(TabItemControl item)
-        {
-            TabStripButtonControl tab = new TabStripButtonControl
-            {
-                preferredWidth = tabWidth,
-                preferredHeight = tabHeight,
-                cornerRole = CornerRole.Tab,
-                hoverColorHex = tabHoverColorHex,
-                pressColorHex = tabHoverColorHex,
-                item = item,
-                owner = this,
-                contextMenu = tabContextMenu,
-                stopsContextMenu = true
-            };
-            tab.RegisterOnRelease(e => { SetActive(item); return true; });
-
-            Control caption = BuildCaption(item, tab);
-            caption.margin = new Thickness(0, 0, 0, captionInset);
-            tab.AddChild(caption);
-            tab.AddChild(BuildCloseButton(item));
-            return tab;
-        }
-
-        // The caption for one tab, with the strip button a derivative may bind gestures on.
-        protected virtual Control BuildCaption(TabItemControl item, TabStripButtonControl tab)
-        {
-            LabelControl caption = new LabelControl
-            {
-                text = item.header,
-                fontSize = captionSize,
-                horizontalPosition = 0f
-            };
-            caption.PaintOr(tabInkColorHex, PaletteRole.Ink);
-            return caption;
-        }
-
-        // Rewrites a caption BuildCaption made.
-        protected virtual void SetCaption(Control caption, string header)
-        {
-            if (caption is LabelControl label) label.text = header;
-        }
-
-        private Control BuildCloseButton(TabItemControl item)
-        {
-            CloseButtonControl close = new CloseButtonControl
-            {
-                preferredWidth = closeWidth,
-                preferredHeight = tabHeight,
-                cornerRole = CornerRole.TabEnd,
-                hoverColorHex = closeHoverColorHex,
-                pressColorHex = closePressColorHex
-            };
-            LabelControl mark = new LabelControl { text = closeCaption, fontSize = closeCaptionSize };
-            mark.PaintOr(tabInkColorHex, PaletteRole.Ink);
-            close.AddChild(mark);
-            close.RegisterOnRelease(e => { CloseTab(item); return true; });
-            return close;
-        }
-
-        // Enter and exit bubble so the tab keeps its hover tint; release does not, so closing never
-        // also activates.
-        private sealed class CloseButtonControl : ButtonControl
-        {
-            public override bool OnPointerEnter(PointerEvent e)
-            {
-                base.OnPointerEnter(e);
-                return false;
-            }
-
-            public override bool OnPointerExit(PointerEvent e)
-            {
-                base.OnPointerExit(e);
-                return false;
-            }
-        }
-
-        private void ApplyTabColors()
-        {
             AccentRole bar = focused == null || ReferenceEquals(focused, this) ? AccentRole.Tab : AccentRole.TabIdle;
-            int i = 0;
-            foreach (TabItemControl item in Items)
+            int count = 0;
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is TabItemControl item) headers[count++] = new TabHeader(item, ReferenceEquals(item, activeItem), bar);
+
+            strip.Fill<TabHeader>(headers.AsSpan(0, count));
+            for (int i = 0; i < count; i++)
             {
-                bool active = ReferenceEquals(item, activeItem);
-                string? hex = active ? activeTabColorHex : tabColorHex;
-                PaletteRole ground = active ? PaletteRole.Ground : PaletteRole.Surface;
-                AccentRole accent = active ? bar : AccentRole.None;
-                if (i < strip.children.Count && strip.children[i] is ButtonControl tab)
-                {
-                    tab.PaintOr(hex, ground);
-                    tab.accentRole = accent;
-                    ButtonControl close = CloseButtonOf(tab);
-                    close?.PaintOr(hex, ground);
-                    if (close != null) close.accentRole = accent;
-                }
-                i++;
+                TabStripButtonControl tab = (TabStripButtonControl)strip.children[i];
+                tab.item = headers[i].item;
+                tab.owner = this;
             }
+            Array.Clear(headers, 0, count);
         }
 
         // The nearest view above the active control becomes the focused one; a control outside every view leaves it.
@@ -728,7 +622,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             focused = view;
             foreach (RenderWindow window in Engine.windows.Values)
                 foreach (TabViewControl each in TabViews(window.ui?.uiRoot))
-                    each.ApplyTabColors();
+                    each.ShowTabs();
         }
 
         // Shares the strip between the tabs, each between minTabWidth and tabWidth.
@@ -742,30 +636,6 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             foreach (Entity e in strip.children)
                 if (e is Control tab) tab.preferredWidth = fittedTab;
         }
-
-        private ButtonControl BuildPlus()
-        {
-            ButtonControl button = new ButtonControl { preferredWidth = plusWidth, preferredHeight = tabHeight };
-            button.PaintOr(null, PaletteRole.Clear);
-            button.AddChild(new LabelControl
-            {
-                text = "+",
-                fontSize = captionSize + 2,
-                role = PaletteRole.MutedInk,
-                hitTestable = false,
-                horizontalPosition = 0.5f,
-                verticalPosition = 0.5f
-            });
-            button.RegisterOnRelease(e => { newPressed?.Invoke(this, button); return true; });
-            return button;
-        }
-
-        // tab -> row -> [caption wrapper, close]
-        private static ButtonControl CloseButtonOf(Control tab) =>
-            tab.children.Count > 1 ? tab.children[1] as ButtonControl : null;
-
-        private static Control CaptionOf(Control tab) =>
-            tab.children.Count > 0 ? tab.children[0] as Control : null;
         #endregion
 
         #region ---- layout ----
@@ -780,14 +650,13 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             float toolsW = 0f;
             if (tools != null && ReferenceEquals(tools.parent, this))
                 toolsW = tools.Measure(new Vector2(innerW, tabHeight)).X;
-            float plusW = plus != null ? plusWidth : 0f;
+            float plusW = plus.hidden ? 0f : plus.Measure(new Vector2(innerW, tabHeight)).X;
             stripWidth = MathF.Max(0, innerW - plusW - toolsW);
 
             FitTabs(stripWidth);
             strip.Measure(new Vector2(stripWidth, tabHeight));
-            plus?.Measure(new Vector2(plusW, tabHeight));
             activeItem?.Measure(new Vector2(innerW, MathF.Max(0, innerH - tabHeight)));
-            hint?.Measure(new Vector2(innerW, innerH));
+            hint!.Measure(new Vector2(innerW, innerH));
 
             arrange.desired = new Vector2(w, h);
             SetFlag(ArrangeFlags.MeasureDirty, false);
@@ -801,14 +670,14 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             LayoutRect inner = finalRect.Shrink(padding);
 
             strip.Arrange(new LayoutRect(inner.x, inner.y, stripWidth, tabHeight));
-            plus?.Arrange(new LayoutRect(inner.x + MathF.Min(fittedTab * strip.children.Count, stripWidth), inner.y, plusWidth, tabHeight));
+            if (!plus.hidden) plus.Arrange(new LayoutRect(inner.x + MathF.Min(fittedTab * strip.children.Count, stripWidth), inner.y, plus.DesiredSize.X, tabHeight));
             if (tools != null && ReferenceEquals(tools.parent, this))
                 tools.Arrange(new LayoutRect(inner.x + inner.width - tools.DesiredSize.X, inner.y, tools.DesiredSize.X, tabHeight));
 
             activeItem?.Arrange(new LayoutRect(inner.x, inner.y + tabHeight, inner.width,
                 MathF.Max(0, inner.height - tabHeight)));
 
-            hint?.Arrange(HintRect(inner));
+            hint!.Arrange(HintRect(inner));
 
             SetFlag(ArrangeFlags.ArrangeDirty, false);
         }

@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Controls
 {
@@ -23,17 +24,19 @@ namespace ArctisAurora.Core.UI.Controls
             prompt.Hide();
         }
 
-        public void SetCombo(Keys trigger, IEnumerable<Keys> modifiers)
+        public void SetCombo(Keys trigger, ReadOnlySpan<Keys> modifiers)
         {
             combo.text = Describe(trigger, modifiers);
             prompt.Hide();
             combo.Show();
         }
 
-        public static string Describe(Keys trigger, IEnumerable<Keys> modifiers)
+        public static string Describe(Keys trigger, ReadOnlySpan<Keys> modifiers)
         {
-            string mods = string.Join(" + ", modifiers);
-            return mods.Length == 0 ? trigger.ToString() : $"{mods} + {trigger}";
+            string held = "";
+            for (int i = 0; i < modifiers.Length; i++)
+                held += $"{modifiers[i]} + ";
+            return $"{held}{trigger}";
         }
 
         public override void OnDestroy()
@@ -51,7 +54,7 @@ namespace ArctisAurora.Core.UI.Controls
             prompt.Show();
             InputHandler.Capture((trigger, modifiers) =>
             {
-                SetCombo(trigger, modifiers);
+                SetCombo(trigger, CollectionsMarshal.AsSpan(modifiers));
                 onCaptured?.Invoke(trigger, modifiers);
             });
             return true;

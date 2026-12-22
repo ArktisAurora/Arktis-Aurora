@@ -15,23 +15,16 @@ you looked at yourself **shot-verified**.
 
 ## Running tests
 
-```bash
-Thorium/bin/Debug/net10.0-windows10.0.22621.0/Thorium.exe --test > <scratchpad>/run.txt 2>&1; echo "exit=$?"
-```
+`bash _Build/test.sh [Suite]`, described in `SKILL.md`. Below is what it leaves behind and what a run does.
 
-- Any working directory works. `--test=<Suite>` runs one suite. The app exits by itself; the exit code is the number
-  of failed entries. Add `--test-approve` to write missing or mismatched goldens (see Golden images).
-- `grep -aE '\[Test\]' run.txt` — one `PASS`/`FAIL`/`SKIP`/`NEW` line per test (`APPROVED <path>` per golden
-  written), then `N passed, M failed, K skipped, J new — <results.axml>`. `SKIP` and `NEW` are not in the exit code.
-  Don't read the whole log.
-- `results.axml` lands in `%APPDATA%\<Host>\Tests\<yyyyMMdd-HHmmss>\`: `<Test Suite Name Result Ticks>`, with
+- Only approving goldens needs the exe itself: after a `test.sh` run,
+  `Thorium/bin/Debug/net10.0-windows10.0.22621.0/Thorium.exe --test=<Suite> --test-approve` (see Golden images).
+- `results.axml` lands in `%APPDATA%\Arktis\<Host>\Tests\<yyyyMMdd-HHmmss>\`: `<Test Suite Name Result Ticks>`, with
   `<Failure Message File Line>` and `<Shot Name Result Golden Actual Diff>` children. A shot's PNGs are in
   `<run>\<Action>\`.
 - **Boot** is always first: the host's own UI runs 60 ticks, and Boot fails on any `Error`/`Fatal` logged since
-  launch. It fails today on pre-existing errors (WIP list). A change caused a Boot failure only if the error *kinds*
-  changed — group them and compare with a run from before the change:
-  `grep -aE ' (ERROR|FATAL) ' run.txt | sed -E 's/^[0-9:.]+ //' | sort | uniq -c`
-- The host's own history is `%APPDATA%\<Host>\Logs\engine.log`. Use `grep -a`: the file holds binary bytes and plain
+  launch. It fails today on pre-existing errors (WIP list); `test.sh` judges it by the error kinds.
+- The host's own history is `%APPDATA%\Arktis\<Host>\Logs\engine.log`. Use `grep -a`: the file holds binary bytes and plain
   grep stops matching partway through.
 - Engine suites run in every host; a host's own suites only in that host.
 
@@ -110,7 +103,9 @@ yield return t.Golden("Default", panel);   // leave the control out for the whol
 For anything a test can set up, a throwaway test is the camera — in-process, so no foreground lock, focus theft or
 DPI crop to get wrong. Show the fixture (or leave the host's own tree and drive it — `CarbonActions.ShowTests()`,
 a `Load(folder)`, clicks), then end with `yield return t.Golden("Window");`. The run reports `NEW`; Read
-`<run>\<Action>\Window.actual.png`. Delete the throwaway test and suite afterwards. What a test cannot show — a normally
+`<run>\<Action>\Window.actual.png`. Name the class file and its suite `Throwaway<Topic>` (`AuroraEngine/Tests/Throwaway<Topic>.cs`,
+`…/Documents/Tests/Throwaway<Topic>.tests.axml`) and remove both, with their `bin` copies, by
+`bash _Build/test.sh --drop=Throwaway<Topic>` when all edits are done. What a test cannot show — a normally
 launched app, idle/wake behaviour, OS window chrome, the real display scale, secondary windows — is still
 `aurora-verify`'s `capture.ps1`.
 
@@ -122,12 +117,64 @@ Traps:
 - **A readback costs ticks against `Timeout`** — main runs unpaced while it waits: 4 ticks in Thorium.
 - **A host needs a `<FrameCap>`.** Uncapped, main outruns the renderer under `--test`: readbacks and `Stopwatch`
   waits run out of ticks and time out. Thorium and Carbon set `MaxFps="120"`.
-- **A throwaway golden lives twice.** The build copies `Data` into `bin/…/Data`, and a rebuild does not delete the
-  copy; remove a throwaway PNG (or suite) from both, or the next run still finds it.
-- **Only the primary window is read back.** A shot of a menu or torn-off tab window is not possible yet.
+- **A suite file lives twice.** The build copies `Data` into `bin/…/Data`, and a rebuild does not delete the copy. `--drop`
+  removes both. Never approve a throwaway's goldens: compare with `--save` and `--against`.
+- **Only the primary window is read back.** A context menu or popup opens inside it and can be shot; a dialog has its own
+  window, so move its tree (next section).
 - **Glyphs the UI font lacks draw as the .notdef box** (`Δ`) — keep test and failure text ASCII if Carbon should show it.
 - **Changing the runner itself?** Write throwaway tests that fail each way — false check, exception, timeout, logged
   error, unknown name — run them, then delete them. A runner that passes everything is the failure to rule out.
+
+## Fixtures that worked
+
+Taken from picture tests of every dialog and popup (2026-12-19). Check a signature with one grep before using it.
+The test goes in `AuroraEngine/Tests`, since most popups are `internal`, and runs in Thorium.
+
+**Waits.** 4 ticks after `t.Show`, 20 after a hover or a click, 30–40 after a popup or dialog opens, 90 after Settings
+opens. Shorter ones catch an animation halfway.
+
+**Palette.** `t.Show(ground).paletteName = "default"`. Names are in the palettes' XML; a wrong one fails the test.
+
+**A dialog** (`ConfirmWindow`, `NoteNameWindow`, `PasswordWindow`, `RecoveryKeyWindow`, `FontImportWindow`, `SettingsWindow`)
+is a window of its own in `Engine.windows` (`"confirm"`, `"note-name"`, `"password"`, `"recovery-key"`, `"font-import"`,
+`"settings"`). Open it with its own `Ask`, `Show` or `Open(Engine.primary, …)`, move its tree into the primary window, shoot, move it back:
+
+```csharp
+private static readonly FieldInfo rootField = typeof(UIEngineModule).GetField("_uiRoot", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+private static IEnumerable<int> Shoot(TestContext t, string window, string shot)
+{
+    RenderWindow source = Engine.windows[window];
+    WindowRoot root = source.ui.uiRoot;
+    rootField.SetValue(source.ui, null);          // past the setter, which would destroy the tree
+    Engine.primary.ui.uiRoot = root;
+    yield return 40;
+    yield return t.Golden(shot);
+    rootField.SetValue(Engine.primary.ui, null);
+    source.ui.uiRoot = root;
+    t.Show(new StackPanelControl());
+    yield return 2;
+}
+// in the test: foreach (int ticks in Shoot(t, "confirm", "Plain")) yield return ticks;
+```
+
+Close it by its private static `Hide` through reflection; Settings by `WindowActions.Close(Engine.windows["settings"])`.
+`SettingsWindow.ShowCategory(name)` switches category.
+
+**A popup or menu** opens in the primary window over an anchor: show a stretched `StackPanelControl` holding a
+`PanelControl` of 40×20, then `SheetGrowPopup.Open(new SheetEditorControl(), anchor, point, true)`,
+`PlannerTicketPopup.Open(planner, anchor, point, null)`, `ContextMenus.Open(entries, ground, point)`. Shoot the whole window,
+then `ContextMenus.Close()` and 2 ticks.
+
+**A planner:** `new PlannerEditorControl { clock = () => new DateTime(2026, 10, 6, 12, 0, 0) }`, then
+`planner.Load(PlannerDocument.Blank("Shots"))`. Without the fixed clock the picture changes daily.
+
+**A note:** save `DocumentXml.Parse(<Document><Block><Run Text=""/></Block></Document>)` to a temp file, `editor.LoadPath(path)`
+on a stretched `DocumentEditorControl`, find the `DocumentControl` among its children, `SetCaret(content.Blocks()[0], 0)`,
+`editor.FocusCaret()`. Then `t.Type` works. Clear the tree before the test ends.
+
+**Parts of a control:** walk `children` for a type to find a tab button or menu row, and pass it to `t.MoveTo` or `t.Click`.
+A tab drag needs about 60 steps to land: `t.Drag(tab, to, 60)`.
 
 ## Poking a running app
 

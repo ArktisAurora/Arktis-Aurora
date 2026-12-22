@@ -1,11 +1,11 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Tex;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
@@ -17,20 +17,38 @@ using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Tex
 {
+    // One thing that went wrong in a compile, and where; line 0 is nowhere in the source.
+    public readonly struct TexErrorItem : IListItem
+    {
+        public readonly string text;
+        public readonly int line;
+        public readonly int column;
+
+        public object Key { get; }
+
+        public TexErrorItem(int place, in TexError error)
+        {
+            Key = place;
+            line = error.line;
+            column = error.column;
+            text = error.line > 0 ? $"{error.line}:{error.column}  {error.message}" : error.message;
+        }
+    }
+
     // One open .tex file: the source, a grip, and the typeset preview over its error list.
-    public class TexEditorControl : StackPanelControl, IFileEditor
+    [A_XSDType("TexEditor", "UI")]
+    public sealed class TexEditorControl : StackPanelControl, IFileEditor
     {
         private static readonly LogChannel Log = LogChannel.For("Tex");
 
-        public const double recompileDelay = 0.5;
-        private const float rowHeight = 22f;
-        private const int maxErrorRows = 5;
-        private const int fontSize = 13;
+        [A_XSDElementProperty("RecompileDelay", "UI", "Seconds after the last edit until the preview is typeset again.")]
+        public double recompileDelay;
 
         public readonly DocumentEditorControl source;
         public readonly DocumentEditorControl preview;
         public readonly ScrollableControl errors;
-        private readonly StackPanelControl errorRows = new StackPanelControl { alpha = 0f, horizontalAlignment = HorizontalAlignment.Stretch };
+        private readonly ContainerControl errorRows;
+        private readonly Func<PointerEvent, bool> goToError;
 
         // each preview block's source line, 0 = none
         private readonly List<int> blockLines = new List<int>();
@@ -66,29 +84,16 @@ namespace ArctisAurora.Core.UI.Tex
 
         public TexEditorControl()
         {
-            orientation = Orientation.Horizontal;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            verticalAlignment = VerticalAlignment.Stretch;
-            alpha = 0f;
+            goToError = GoToError;
+            ParseXML("tex-editor", this);
 
-            source = new DocumentEditorControl { contextMenu = "note", widthStar = 1f, verticalAlignment = VerticalAlignment.Stretch };
+            source = (DocumentEditorControl)FindByName("TexEditor.Source");
             source.onSaved = () => { if (!live) Recompile(); };
-
-            preview = new DocumentEditorControl { heightStar = 1f, horizontalAlignment = HorizontalAlignment.Stretch };
+            preview = (DocumentEditorControl)FindByName("TexEditor.Preview");
             preview.onSave = Save;
-
-            errors = new ScrollableControl { alpha = 0f, horizontalAlignment = HorizontalAlignment.Stretch };
-            errors.AddChild(errorRows);
+            errors = (ScrollableControl)FindByName("TexEditor.Errors");
             errors.Hide();
-
-            StackPanelControl column = new StackPanelControl { alpha = 0f, widthStar = 1f, verticalAlignment = VerticalAlignment.Stretch };
-            column.AddChild(preview);
-            column.AddChild(errors);
-
-            SplitterControl grip = new SplitterControl { preferredWidth = 5f };
-            AddChild(source);
-            AddChild(grip);
-            AddChild(column);
+            errorRows = (ContainerControl)FindByName("TexEditor.ErrorRows");
         }
 
         public void LoadPath(string nameOrPath)
@@ -242,47 +247,28 @@ namespace ArctisAurora.Core.UI.Tex
 
         private void ShowErrors(List<TexError> found)
         {
-            for (int i = errorRows.children.Count - 1; i >= 0; i--)
-                errorRows.children[i].Destroy();
-
             errorTotal = found.Count;
             if (errorCaption != null) errorCaption.text = ErrorText();
 
-            foreach (TexError error in found)
-                errorRows.AddChild(ErrorRow(error));
-            errors.preferredHeight = Math.Min(found.Count, maxErrorRows) * rowHeight;
+            TexErrorItem[] items = new TexErrorItem[found.Count];
+            for (int i = 0; i < items.Length; i++)
+                items[i] = new TexErrorItem(i, found[i]);
+            errorRows.Fill<TexErrorItem>(items);
+            for (int i = 0; i < items.Length; i++)
+                ((Control)errorRows.children[i]).RegisterOnPress(goToError);
+
             if (found.Count == 0 || errorsCollapsed) errors.Hide();
             else errors.Show();
         }
 
-        private ButtonControl ErrorRow(TexError error)
+        // Puts the source caret where the pressed error is.
+        private bool GoToError(PointerEvent e)
         {
-            ButtonControl row = new ButtonControl
-            {
-                preferredHeight = rowHeight,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                padding = new Thickness(6f, 0f)
-            };
-            row.PaintOr(null, PaletteRole.Clear);
-            row.AddChild(new LabelControl
-            {
-                text = error.line > 0 ? $"{error.line}:{error.column}  {error.message}" : error.message,
-                fontSize = fontSize,
-                role = PaletteRole.MutedInk,
-                hitTestable = false,
-                horizontalPosition = 0f,
-                verticalPosition = 0.5f
-            });
+            if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out TexErrorItem error) || error.line < 1) return false;
 
-            if (error.line > 0)
-                row.RegisterOnPress(e =>
-                {
-                    if (e.button != PointerEvent.leftButton) return false;
-                    source.GoTo(error.line - 1, Math.Max(0, error.column - 1));
-                    source.FocusCaret();
-                    return true;
-                });
-            return row;
+            source.GoTo(error.line - 1, Math.Max(0, error.column - 1));
+            source.FocusCaret();
+            return true;
         }
         #endregion
 

@@ -26,6 +26,9 @@ namespace ArctisAurora.Core.UI.Containers
         [A_XSDElementProperty("FitContent", "UI", "Asks for its content's height instead of the offer, so it never scrolls vertically itself.")]
         public bool fitContent;
 
+        [A_XSDElementProperty("MaxHeight", "UI", "The most it asks for with FitContent, in pixels; content past it scrolls. 0 is no limit.")]
+        public float maxHeight;
+
         // thumb palette
         [A_XSDElementProperty("ThumbColorHex", "UI", "Ground of a scroll thumb at rest.")]
         public string? thumbColorHex
@@ -136,7 +139,11 @@ namespace ArctisAurora.Core.UI.Containers
             }
             else contentSize = Vector2.Zero;
 
-            if (fitContent) h = contentSize.Y + a.padding.totalVertical;
+            if (fitContent)
+            {
+                h = contentSize.Y + a.padding.totalVertical;
+                if (maxHeight > 0f) h = MathF.Min(h, maxHeight);
+            }
             arrange.desired = new Vector2(w, h);
             SetFlag(ArrangeFlags.MeasureDirty, false);
             return arrange.desired;

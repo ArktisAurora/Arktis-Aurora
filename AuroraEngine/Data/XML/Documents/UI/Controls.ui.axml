@@ -8,7 +8,7 @@
 	</CheckBox>
 
 	<KeyCapture>
-		<StackPanel Orientation="Horizontal">
+		<StackPanel Orientation="Horizontal" HitTestable="false">
 			<Label Name="KeyCapture.Combo" FontSize="13"/>
 			<Label Name="KeyCapture.Prompt" FontSize="13" Text="press a key..."/>
 		</StackPanel>
@@ -17,7 +17,7 @@
 	<!-- the caption's margin is the room of the chevron's whole cell, 17.16 wide, with 6 at either side of it; kept
 		 on both sides so the caption stays centred -->
 	<Dropdown>
-		<Overlay VerticalAlignment="Center">
+		<Overlay VerticalAlignment="Center" HitTestable="false">
 			<Label Name="Dropdown.Caption" FontSize="13" Margin="29.1613,0"/>
 			<Icon Width="14" Height="14" HorizontalPos="1" Margin="6,0" Icon="chevron-down" HitTestable="false"/>
 		</Overlay>
@@ -81,5 +81,131 @@
 			<Label FontSize="13" Margin="10,0" HitTestable="false" Bind="Text=text, Role=colour"/>
 		</Template>
 	</Switch>
+
+	<Splitter Role="Line"/>
+
+	<SplitView Alpha="0" GripSize="3" PaneMinimum="120"/>
+
+	<!-- the strip is filled with TabHeader; the last panel washes the half a dropped tab would split off -->
+	<TabView TabHeight="28" TabWidth="160" MinTabWidth="64" SplitBand="0.25">
+		<StackPanel Name="TabView.Strip" Orientation="Horizontal" Alpha="0">
+			<Template>
+				<Tab CornerRole="Tab" ContextMenu="tab" StopsContextMenu="true" DragDistance="12" Bind="Role=ground, AccentRole=accent">
+					<Label FontSize="12" Margin="0,0,0,8" HorizontalPos="0" Role="Ink" Bind="Text=text"/>
+					<TabClose Width="20" CornerRole="TabEnd" HoverColorHex="#C42B1E" PressColorHex="#A82318" Bind="Role=ground, AccentRole=accent">
+						<Label FontSize="12" Text="x" Role="Ink"/>
+					</TabClose>
+				</Tab>
+			</Template>
+		</StackPanel>
+		<Button Name="TabView.New" Width="24" Role="Clear">
+			<Label FontSize="14" Text="+" Role="MutedInk" HitTestable="false"/>
+		</Button>
+		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
+	</TabView>
+
+	<!-- a TabView whose captions rename in place -->
+	<EditableTabs TabHeight="28" TabWidth="160" MinTabWidth="64" SplitBand="0.25">
+		<StackPanel Name="TabView.Strip" Orientation="Horizontal" Alpha="0">
+			<Template>
+				<Tab CornerRole="Tab" ContextMenu="tab" StopsContextMenu="true" DragDistance="12" Bind="Role=ground, AccentRole=accent">
+					<EditableLabel Margin="0,0,0,8" HorizontalPos="0">
+						<Label FontSize="12" Role="Ink" Bind="Text=text"/>
+					</EditableLabel>
+					<TabClose Width="20" CornerRole="TabEnd" HoverColorHex="#C42B1E" PressColorHex="#A82318" Bind="Role=ground, AccentRole=accent">
+						<Label FontSize="12" Text="x" Role="Ink"/>
+					</TabClose>
+				</Tab>
+			</Template>
+		</StackPanel>
+		<Button Name="TabView.New" Width="24" Role="Clear">
+			<Label FontSize="14" Text="+" Role="MutedInk" HitTestable="false"/>
+		</Button>
+		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
+	</EditableTabs>
+
+	<TabTools Orientation="Horizontal" Spacing="2" Alpha="0" Padding="0,4,0,8"/>
+
+	<NoteTools Orientation="Horizontal" Spacing="2" Alpha="0" Padding="0,4,0,8"/>
+
+	<IconTool Width="20" Height="20" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
+		<Icon Name="IconTool.Ink" Width="12" Height="12" Role="MutedInk" HitTestable="false"/>
+	</IconTool>
+
+	<TextTool Height="20" Padding="0,6,0,6" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
+		<StackPanel Orientation="Horizontal" Spacing="4" Alpha="0" HorizontalPos="0.5" VerticalPos="0.5" HitTestable="false">
+			<Label Name="TextTool.Caption" FontSize="12" Role="Ink" HitTestable="false"/>
+			<Icon Name="TextTool.Arrow" Width="12" Height="12" Icon="chevron-down" Role="MutedInk" HitTestable="false"/>
+		</StackPanel>
+	</TextTool>
+
+	<ToolLine Width="1" Height="14" Margin="0,4,0,4" VerticalAlignment="Center" Role="Line"/>
+
+	<!-- filled with MenuItem; a hosted control goes in the box its item makes -->
+	<MenuPanel Clip="menu-open" Orientation="Vertical" Padding="4" Role="Ground" CornerRole="Popup" EdgeRole="Line" EdgeThickness="1" StopsContextMenu="true">
+		<Template When="isLine">
+			<Panel Width="1" Height="1" Margin="4,0,4,0" HorizontalAlignment="Stretch" Role="Line"/>
+		</Template>
+		<Template When="isContent">
+			<StackPanel/>
+		</Template>
+		<Template When="isSubmenu">
+			<MenuRow Padding="4,10,4,10" Spacing="24" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
+				<Label FontSize="13" HorizontalPos="0" Bind="Text=text"/>
+				<Label FontSize="13" Text="&#8250;"/>
+			</MenuRow>
+		</Template>
+		<Template When="isCentered">
+			<MenuRow Padding="4,10,4,10" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
+				<Label FontSize="13" Bind="Text=text"/>
+			</MenuRow>
+		</Template>
+		<Template>
+			<MenuRow Padding="4,10,4,10" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
+				<Label FontSize="13" HorizontalPos="0" Bind="Text=text"/>
+			</MenuRow>
+		</Template>
+	</MenuPanel>
+
+	<Sealed Height="28" HorizontalAlignment="Left" Padding="12,0" Role="Chrome" CornerRole="Control">
+		<Label FontSize="14" Text="[ENCRYPTED]" Role="MutedInk"/>
+	</Sealed>
+
+	<!-- filled with LinkItem: a heading over each group, then a row per link -->
+	<LinksPanel Spacing="4" Alpha="0" HorizontalAlignment="Stretch" Padding="8,10,8,10">
+		<Template When="isHeading">
+			<Label FontSize="12" Role="Ink" HitTestable="false" Bind="Text=text"/>
+		</Template>
+		<Template>
+			<TabTools Padding="0" Spacing="6">
+				<ToolButton Name="LinksPanel.Open" Height="20" Padding="0,6,0,6" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
+					<Label FontSize="12" HitTestable="false" Bind="Text=text, Role=ink"/>
+				</ToolButton>
+				<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=kind"/>
+			</TabTools>
+		</Template>
+	</LinksPanel>
+
+	<!-- the rows are filled with LayerItem, the top layer first -->
+	<SheetLayers Width="200" Alpha="0">
+		<StackPanel Name="SheetLayers.Rows" Alpha="0" HorizontalAlignment="Stretch">
+			<Template>
+				<StackPanel Orientation="Horizontal" Alpha="0" HorizontalAlignment="Stretch">
+					<Button Name="SheetLayers.Eye" Width="24" Height="24" Role="Clear">
+						<Icon Width="12" Height="12" HitTestable="false" Bind="Icon=eye"/>
+					</Button>
+					<Button Name="SheetLayers.Name" WidthStar="1" Height="24" Padding="6,0" Bind="Role=ground">
+						<Label FontSize="13" HorizontalPos="0" HitTestable="false" Bind="Text=name, Role=ink"/>
+					</Button>
+				</StackPanel>
+			</Template>
+		</StackPanel>
+		<Button Name="SheetLayers.Add" Height="24" HorizontalAlignment="Stretch" Padding="0,6,0,30" Role="Clear">
+			<Label FontSize="13" Text="Add layer" HorizontalPos="0" Role="MutedInk" HitTestable="false"/>
+		</Button>
+		<Button Name="SheetLayers.Delete" Height="24" HorizontalAlignment="Stretch" Padding="0,6,0,30" Role="Clear">
+			<Label FontSize="13" Text="Delete layer" HorizontalPos="0" Role="MutedInk" HitTestable="false"/>
+		</Button>
+	</SheetLayers>
 
 </Controls>

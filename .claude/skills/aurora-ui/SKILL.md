@@ -16,7 +16,7 @@ reasons are in `Internal/DOCUMENTATION/ClaudeMemory/Decisions/ui-control-rules.m
 4. A parent changes a child's position and scale, nothing else. It has no field, property, constructor argument or XML attribute for how a child looks.
 5. No `const` in a control. A container takes its numbers from its children's attributes, or from layout attributes of its own such as `Spacing`. A static class may keep the names it looks controls up by as constants.
 6. Rows from data are a `<Template>` inside the container, filled with `Fill`. They are not built in C#, and there is no file per row.
-7. An item carries data: text, bools for `When`, and names the app already defines, such as a palette role or an icon name. Never a size, a font size or a hex colour.
+7. An item carries data: text, bools for `When`, and names the app already defines, such as a palette role or an icon name. Never a size, a font size or a hex colour, unless the user set it and it is stored in their file.
 8. A state that changes how a row is built is another `<Template When="…">`.
 9. Motion is a clip or a binding in `*.anim.axml`, named from XML with `Clip`, `HoverClip`, `PressClip` or `StateBinding`.
 10. Changing text outside a list is set by the code that owns the data, on the child found by its `Name`.
@@ -58,6 +58,7 @@ grep -n 'attributeGroup name="Label.Attributes"' -A12 Thorium/Data/XML/Schemas/U
 - Space at the sides of a child in a vertical stack is `Padding` on the child, not `Margin`.
 - Things on top of one another go in an `<Overlay>`. A child with `HorizontalAlignment="Stretch"` or `VerticalAlignment="Stretch"` fills it on that axis; any other keeps its size and sits at its `HorizontalPos` and `VerticalPos`.
 - An `<Icon>`'s `Width` and `Height` are the drawing. The box it takes up is 76/62 of that: 14 takes 17.16.
+- A box under 12 px wide or high is drawn, but what is in it is not.
 
 ## A list from data
 - The container is a `<StackPanel>`, `<WrapPanel>`, `<Container>` or one of your own that keeps `AddChild` as it is. For a list that scrolls, put it inside a `<Scrollable>`.
@@ -67,6 +68,12 @@ grep -n 'attributeGroup name="Label.Attributes"' -A12 Thorium/Data/XML/Schemas/U
 - `Fill` takes the whole list every time. Call it again after any change; never add or remove rows yourself.
 - A click finds its item with `ItemList.TryItem(UIEngine.pressTarget, out RowItem item)`. That works from a button inside the row too, and the row's own action does not run then.
 - An action that fills the list it was clicked in does it through `Engine.Post`, and so does a callback from another thread.
+
+## A canvas
+- A control that works out where each thing goes, such as a chart or a sheet, has one `<Parts>` per kind of thing it draws. A later one is drawn over an earlier.
+- `<Parts>` holds `<Template>`s like a list's. The control takes a part with `Next(item)`, or `Next()` when nothing is bound, places it with `Arrange`, and calls `Settle(rect)` once per `ArrangeCore`. What was not taken is hidden and used again later.
+- Its measures (a row's height, a line's width, how near a press counts) are XML attributes of the control.
+- A size that comes from the user's file, such as a column's width, is bound like any other value. A colour of theirs is bound to `ColorHex`, over a `ColorHex` written on the element.
 
 ## A new container
 - Only when the containers there are cannot do it together, one inside another.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open .tex file: its source, a grip, and the typeset preview over what went wrong. The rows are filled with TexErrorItem. -->
+<TexEditor RecompileDelay="0.5" Orientation="Horizontal" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Alpha="0">
+	<DocumentEditor Name="TexEditor.Source" ContextMenu="note" WidthStar="1" VerticalAlignment="Stretch"/>
+	<Splitter Width="5"/>
+	<StackPanel WidthStar="1" VerticalAlignment="Stretch" Alpha="0">
+		<DocumentEditor Name="TexEditor.Preview" HeightStar="1" HorizontalAlignment="Stretch"/>
+		<Scrollable Name="TexEditor.Errors" FitContent="true" MaxHeight="110" HorizontalAlignment="Stretch" Alpha="0">
+			<StackPanel Name="TexEditor.ErrorRows" HorizontalAlignment="Stretch" Alpha="0">
+				<Template>
+					<Button Height="22" HorizontalAlignment="Stretch" Padding="6,0" Role="Clear">
+						<Label FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+					</Button>
+				</Template>
+			</StackPanel>
+		</Scrollable>
+	</StackPanel>
+</TexEditor>

@@ -1,4 +1,3 @@
-using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
 using System.Globalization;
@@ -9,16 +8,13 @@ namespace ArctisAurora.Core.UI.Sheets
     // Columns and rows to add to a fixed sheet, asked in a popup at the + edge that was right-clicked.
     internal sealed class SheetGrowPopup
     {
-        // popup sizing
-        private const float width = 240f;
-        private const float rowHeight = 26f;
-        private const float captionWidth = 110f;
-        private const int fontSize = 14;
+        private const string document = "sheet-grow";
 
         private readonly SheetEditorControl editor;
         private readonly Control from;
-        private readonly TextBoxControl horizontal = new TextBoxControl();
-        private readonly TextBoxControl vertical = new TextBoxControl();
+        private readonly Control content;
+        private readonly TextBoxControl horizontal;
+        private readonly TextBoxControl vertical;
         private bool done;
 
         // the popup being edited; null when none is open
@@ -28,6 +24,9 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             this.editor = editor;
             this.from = from;
+            content = Control.ParseXML(document);
+            horizontal = (TextBoxControl)content.FindByName("Horizontal");
+            vertical = (TextBoxControl)content.FindByName("Vertical");
         }
 
         // Opens with the rows box focused when vertical, else the columns box.
@@ -46,44 +45,17 @@ namespace ArctisAurora.Core.UI.Sheets
 
         private void Show(Vector2 point, bool rows)
         {
-            StackPanelControl content = new StackPanelControl { alpha = 0f, horizontalAlignment = HorizontalAlignment.Stretch };
-            content.AddChild(Row("Add horizontal", horizontal));
-            content.AddChild(Row("Add vertical", vertical));
-            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(content) }, from, point, width, onClosed: Cancel);
+            foreach (TextBoxControl box in new[] { horizontal, vertical })
+            {
+                box.onCommit = _ => Finish();
+                box.onCancel = Cancel;
+            }
+            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(content) }, from, point, onClosed: Cancel);
 
             TextBoxControl first = rows ? vertical : horizontal;
             UIEngine.SetActiveControl(first);
             first.Focus();
             open = this;
-        }
-
-        private Control Row(string caption, TextBoxControl box)
-        {
-            box.text = "0";
-            box.preferredHeight = rowHeight;
-            box.fontSize = fontSize;
-            box.role = PaletteRole.Field;
-            box.widthStar = 1f;
-            box.onCommit = _ => Finish();
-            box.onCancel = Cancel;
-
-            StackPanelControl row = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch
-            };
-            row.AddChild(new LabelControl
-            {
-                text = caption,
-                fontSize = fontSize,
-                role = PaletteRole.MutedInk,
-                hitTestable = false,
-                preferredWidth = captionWidth,
-                verticalPosition = 0.5f
-            });
-            row.AddChild(box);
-            return row;
         }
 
         private void Finish()

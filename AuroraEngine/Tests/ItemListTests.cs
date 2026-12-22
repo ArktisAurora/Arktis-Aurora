@@ -152,6 +152,45 @@ namespace ArctisAurora.Tests
             yield return 1;
         }
 
+        [A_XSDActionDependency("ItemList.PartsAreReused", "Test")]
+        private static IEnumerator<int> PartsAreReused(TestContext t)
+        {
+            PartsControl parts = (PartsControl)Control.Parse(XElement.Parse("""
+                <Parts Name="Marks">
+                    <Template When="isOpen"><Panel Width="10" Height="20"/></Template>
+                    <Template><Label FontSize="12" Bind="Text=title"/></Template>
+                </Parts>
+                """));
+            t.Show(parts);
+            yield return 1;
+
+            LayoutRect whole = new LayoutRect(0f, 0f, 200f, 100f);
+            LayoutRect place = new LayoutRect(5f, 5f, 50f, 20f);
+            Control panel = parts.Next(new Row("a", "A", isOpen: true));
+            Control first = parts.Next(new Row("b", "B"));
+            Control second = parts.Next(new Row("c", "C"));
+            panel.Arrange(place);
+            first.Arrange(place);
+            second.Arrange(place);
+            parts.Settle(whole);
+            t.Check(panel is PanelControl && first is LabelControl { text: "B" } && second is LabelControl { text: "C" }, "each item gets a part of the template that takes it");
+
+            Control again = parts.Next(new Row("d", "D"));
+            again.Arrange(place);
+            parts.Settle(whole);
+            t.Check(ReferenceEquals(again, first) && first is LabelControl { text: "D" }, "the next pass takes the same part and fills it again");
+            t.Check(parts.children.Count == 3, $"no part is made while one is free: {parts.children.Count}");
+            t.Check(first.arrangedRect.width == place.width && second.arrangedRect.width == 0f && panel.arrangedRect.width == 0f, "a part the pass did not take is hidden");
+
+            parts.ScaleBy(2f);
+            Control scaled = parts.Next(new Row("e", "E", isOpen: true));
+            Control made = parts.Next(new Row("f", "F", isOpen: true));
+            parts.Settle(whole);
+            t.Check(ReferenceEquals(scaled, panel) && scaled.preferredWidth == 20f, "scaling reaches the parts there are");
+            t.Check(!ReferenceEquals(made, panel) && made.preferredWidth == 20f, "and one made afterwards");
+            t.Check(Thrown(() => parts.Next(new ColorPart("#000000"))).Contains("isOpen"), "an item without the member When names says so");
+        }
+
         private static StackPanelControl List(string inside) =>
             (StackPanelControl)Control.Parse(XElement.Parse($"<StackPanel Name=\"Rows\" Orientation=\"Vertical\" Width=\"200\">{inside}</StackPanel>"));
 

@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
@@ -14,7 +15,8 @@ using System.Text;
 namespace ArctisAurora.Core.UI.Sheets
 {
     // One open sheet: the scroll viewport, the grid under it, the page tabs, and the file behind them.
-    public class SheetEditorControl : StackPanelControl, IClipboardTarget, IFileEditor
+    [A_XSDType("SheetEditor", "UI")]
+    public sealed class SheetEditorControl : StackPanelControl, IClipboardTarget, IFileEditor
     {
         public SheetDocument document { get; private set; } = null!;
         public string? path { get; private set; }
@@ -57,7 +59,6 @@ namespace ArctisAurora.Core.UI.Sheets
         public SheetPage page => sheet!.page;
 
         // formula bar: the active cell's address and its text
-        private const float formulaBarHeight = 24f;
         private readonly LabelControl cellName;
         private readonly TextBoxControl formula;
 
@@ -67,34 +68,18 @@ namespace ArctisAurora.Core.UI.Sheets
 
         public SheetEditorControl()
         {
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            verticalAlignment = VerticalAlignment.Stretch;
-            PaintOr(null, PaletteRole.Surface);
-
-            StackPanelControl bar = new StackPanelControl
-            {
-                orientation = Orientation.Horizontal,
-                Spacing = 6f,
-                preferredHeight = formulaBarHeight,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                padding = new Thickness(3f, 6f, 3f, 6f),
-                edgeThickness = new Thickness(0f, 0f, 1f, 0f),
-                edgeRole = PaletteRole.Line
-            };
-            cellName = new LabelControl { preferredWidth = 44f, fontSize = 12, role = PaletteRole.Ink, verticalPosition = 0.5f };
-            formula = new TextBoxControl { widthStar = 1f, fontSize = 12, role = PaletteRole.SubField, padding = new Thickness(6f, 0f), cornerRole = CornerRole.Control };
+            ParseXML("sheet-editor", this);
+            cellName = (LabelControl)FindByName("SheetEditor.Cell");
+            formula = (TextBoxControl)FindByName("SheetEditor.Formula");
             formula.onCommit = value => { CommitFormula(value); if (sheet != null) UIEngine.SetActiveControl(sheet); };
             formula.onCancel = () => { SyncFormula(); if (sheet != null) UIEngine.SetActiveControl(sheet); };
             formula.onBlur = () => CommitFormula(formula.text);
-            bar.AddChild(cellName);
-            bar.AddChild(new LabelControl { text = "fx", fontSize = 12, role = PaletteRole.MutedInk, verticalPosition = 0.5f });
-            bar.AddChild(formula);
 
-            scroller = new Scroller(this);
-            strip = new SheetPageStripControl(this);
-            AddChild(bar);
-            AddChild(scroller);
-            AddChild(strip);
+            Scroller viewport = (Scroller)FindByName("SheetEditor.Scroll");
+            viewport.editor = this;
+            scroller = viewport;
+            strip = (SheetPageStripControl)FindByName("SheetEditor.Pages");
+            strip.Attach(this);
             SheetBook.changed += BookChanged;
         }
 
@@ -756,18 +741,10 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // The grid's viewport; applies a restored view or scrolls the active cell into view.
-        private sealed class Scroller : ScrollableControl
+        [A_XSDType("SheetScroll", "UI")]
+        public sealed class Scroller : ScrollableControl
         {
-            private readonly SheetEditorControl editor;
-
-            public Scroller(SheetEditorControl editor)
-            {
-                this.editor = editor;
-                scrollDirection = ScrollDirection.Both;
-                horizontalAlignment = HorizontalAlignment.Stretch;
-                heightStar = 1f;
-                PaintOr(null, PaletteRole.Surface);
-            }
+            internal SheetEditorControl editor = null!;
 
             protected override void ArrangeCore(LayoutRect finalRect)
             {

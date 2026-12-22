@@ -183,7 +183,7 @@ namespace _Build
         }
 
         #region Source universe and analysis
-        static string[] EnumerateUniverse(string root)
+        internal static string[] EnumerateUniverse(string root)
         {
             List<string> found = new List<string>(1024);
             CollectSources(root, root, found);
@@ -205,7 +205,7 @@ namespace _Build
                 found.Add(file.Substring(root.Length).Replace('\\', '/'));
         }
 
-        static Project[] LoadProjects(string root)
+        internal static Project[] LoadProjects(string root)
         {
             List<Project> projects = new List<Project>(8);
             foreach (string dir in Directory.EnumerateDirectories(root))
@@ -315,7 +315,7 @@ namespace _Build
             }
         }
 
-        static void Compile(Project project, Project[] projects, string root, string[] files, HashSet<string> own, string[] platform)
+        internal static void Compile(Project project, Project[] projects, string root, string[] files, HashSet<string> own, string[] platform)
         {
             if (project.compilation != null) return;
             CSharpParseOptions options = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: project.defines);
@@ -365,7 +365,7 @@ namespace _Build
             return null;
         }
 
-        static string[] PlatformAssemblies()
+        internal static string[] PlatformAssemblies()
         {
             string[] all = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator);
             string self = AppContext.BaseDirectory;
@@ -1177,7 +1177,7 @@ namespace _Build
         static bool IsContinuation(string bare) => bare.Length > 0 && (bare[0] == ' ' || bare[0] == '\t');
         static string Bare(string line) => line.TrimEnd('\r', '\n');
         static string Unquote(string value) => value.Trim().Trim('"').Trim();
-        static string ToFull(string root, string rel) => root + rel.Replace('/', '\\');
+        internal static string ToFull(string root, string rel) => root + rel.Replace('/', '\\');
         static string ProjectOf(string file) => file.Substring(0, Math.Max(0, file.IndexOf('/')));
 
         static string ParentFolder(string file)
@@ -1188,7 +1188,7 @@ namespace _Build
         #endregion
 
         #region Types
-        sealed class Project
+        internal sealed class Project
         {
             public readonly string name;
             public readonly string folder;

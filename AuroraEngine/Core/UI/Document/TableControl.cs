@@ -1,4 +1,5 @@
 using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Notes;
 using Silk.NET.GLFW;
@@ -23,7 +24,23 @@ namespace ArctisAurora.Core.UI.Document
         public RuleTrim belowTrim;
     }
 
+    // LaTeX's rule measures: \arrayrulewidth and \doublerulesep in pt; booktabs rule widths and \cmidrulekern in em, rule seps in ex.
+    internal static class TableRules
+    {
+        internal const float pxPerPt = 96f / 72.27f;
+        internal const float arrayRule = 0.4f;
+        internal const float doubleRuleSep = 2f;
+        internal const float heavyRule = 0.08f;
+        internal const float lightRule = 0.05f;
+        internal const float cmidRule = 0.03f;
+        internal const float cmidRuleKern = 0.5f;
+        internal const float aboveRuleSep = 0.4f;
+        internal const float belowRuleSep = 0.65f;
+        internal const float exPerEm = 0.430555f;
+    }
+
     // A table in a note: fixed-width columns of cells, each cell a stack of blocks.
+    [A_XSDType("DocumentTable", "UI")]
     public class TableControl : GridListControl
     {
         // the table this control shows, and the model cell behind each view cell
@@ -35,7 +52,7 @@ namespace ArctisAurora.Core.UI.Document
 
         // cell borders, laid over the cells
         public bool showBorders { get => model.showBorders; set => model.showBorders = value; }
-        private readonly List<PanelControl> borders = new List<PanelControl>();
+        private readonly PartsControl borders;
 
         // the gap above the table, px; null takes the layout's block spacing
         public float? spaceBefore { get => model.spaceBefore; set => model.spaceBefore = value; }
@@ -47,7 +64,7 @@ namespace ArctisAurora.Core.UI.Document
         // LaTeX rules: along cell tops and bottoms, down column edges; drawn whether or not the borders are
         public TableRule[] leftRules => model.leftRules;
         public TableRule[] rightRules => model.rightRules;
-        private readonly List<PanelControl> ruleLines = new List<PanelControl>();
+        private readonly PartsControl ruleLines;
 
         // the cell inset across and down, px; null = cellInset all round
         public Vector2? cellPadding { get => model.cellPadding; set => model.cellPadding = value; }
@@ -68,22 +85,15 @@ namespace ArctisAurora.Core.UI.Document
         private float zoom = 1f;
         private float stretch = 1f;
 
-        private const float cellInset = 6f;
-        private const float borderWidth = 1f;
-        private const float gripWidth = 6f;
-        private const float minColumnWidth = 24f;
-
-        // \arrayrulewidth and \doublerulesep in pt; booktabs rule widths and \cmidrulekern in em, rule seps in ex
-        private const float pxPerPt = 96f / 72.27f;
-        private const float arrayRule = 0.4f;
-        private const float doubleRuleSep = 2f;
-        private const float heavyRule = 0.08f;
-        private const float lightRule = 0.05f;
-        private const float cmidRule = 0.03f;
-        private const float cmidRuleKern = 0.5f;
-        private const float aboveRuleSep = 0.4f;
-        private const float belowRuleSep = 0.65f;
-        private const float exPerEm = 0.430555f;
+        // written sizes, in Table.ui.axml
+        [A_XSDElementProperty("CellInset", "UI", "Space round a cell's text where the note says none, in pixels.")]
+        public float cellInset;
+        [A_XSDElementProperty("BorderWidth", "UI", "Width of the cells' borders in pixels.")]
+        public float borderWidth;
+        [A_XSDElementProperty("GripSize", "UI", "Width of the strip on a column's edge that a press drags it by, in pixels.")]
+        public float gripSize;
+        [A_XSDElementProperty("MinColumnWidth", "UI", "Narrowest a column can be dragged, in pixels.")]
+        public float minColumnWidth;
 
         public TableControl(NoteTable model)
         {
@@ -92,7 +102,25 @@ namespace ArctisAurora.Core.UI.Document
                 columnDefinitions.Add(new ColumnDefinition { sizeMode = GridSizeMode.Fixed, value = width });
             foreach (NoteCell[] row in model.rows)
                 AddRow(row);
+
+            // after the cells, so the lines are drawn over them
+            ParseXML("table", this);
+            borders = (PartsControl)FindByName("DocumentTable.Borders");
+            ruleLines = (PartsControl)FindByName("DocumentTable.Rules");
             ApplyInsets();
+        }
+
+        // Its lines are no cells.
+        public override void AddChild(Entity entity)
+        {
+            if (entity is not PartsControl parts)
+            {
+                base.AddChild(entity);
+                return;
+            }
+            parts.parent = this;
+            children.Add(parts);
+            MarkTreeOrderDirty();
         }
 
         // Appends a view row over a model row, one cell per model cell.
@@ -107,8 +135,7 @@ namespace ArctisAurora.Core.UI.Document
                 StackPanelControl cell = new StackPanelControl
                 {
                     gridRow = (short)row,
-                    gridColumn = (short)c,
-                    margin = new Thickness(cellInset * zoom)
+                    gridColumn = (short)c
                 };
                 c += source.span;
 
@@ -242,11 +269,11 @@ namespace ArctisAurora.Core.UI.Document
                 int row = cell.gridRow;
                 if (r.above != TableRule.None)
                 {
-                    top[row] = MathF.Max(top[row], Band(r.above, r.aboveWidth, em) + Gap(r.above, belowRuleSep, em));
-                    if (row > 0) bottom[row - 1] = MathF.Max(bottom[row - 1], Gap(r.above, aboveRuleSep, em));
+                    top[row] = MathF.Max(top[row], Band(r.above, r.aboveWidth, em) + Gap(r.above, TableRules.belowRuleSep, em));
+                    if (row > 0) bottom[row - 1] = MathF.Max(bottom[row - 1], Gap(r.above, TableRules.aboveRuleSep, em));
                 }
                 if (r.below != TableRule.None)
-                    bottom[row] = MathF.Max(bottom[row], Gap(r.below, aboveRuleSep, em) + Band(r.below, r.belowWidth, em));
+                    bottom[row] = MathF.Max(bottom[row], Gap(r.below, TableRules.aboveRuleSep, em) + Band(r.below, r.belowWidth, em));
             }
 
             foreach (StackPanelControl cell in cells)
@@ -264,19 +291,19 @@ namespace ArctisAurora.Core.UI.Document
         // One line of a rule, px, never under 1.
         private float Line(TableRule kind, float width, float em) => MathF.Max(1f, width > 0f ? width * zoom : kind switch
         {
-            TableRule.Heavy => heavyRule * em,
-            TableRule.Light => lightRule * em,
-            TableRule.Cmid => cmidRule * em,
-            _ => arrayRule * pxPerPt * zoom
+            TableRule.Heavy => TableRules.heavyRule * em,
+            TableRule.Light => TableRules.lightRule * em,
+            TableRule.Cmid => TableRules.cmidRule * em,
+            _ => TableRules.arrayRule * TableRules.pxPerPt * zoom
         });
 
         // The height a rule takes: one line, or two and the gap between.
         private float Band(TableRule kind, float width, float em) =>
-            kind == TableRule.Double ? 2f * Line(kind, width, em) + doubleRuleSep * pxPerPt * zoom : Line(kind, width, em);
+            kind == TableRule.Double ? 2f * Line(kind, width, em) + TableRules.doubleRuleSep * TableRules.pxPerPt * zoom : Line(kind, width, em);
 
         // A booktabs rule's sep, ex; none for \hline.
         private static float Gap(TableRule kind, float ex, float em) =>
-            kind is TableRule.Heavy or TableRule.Light or TableRule.Cmid ? ex * exPerEm * em : 0f;
+            kind is TableRule.Heavy or TableRule.Light or TableRule.Cmid ? ex * TableRules.exPerEm * em : 0f;
 
         #region ---- pages ----
         internal float FirstRowHeight => rowDefinitions.Count > 0 ? rowDefinitions[0].resolvedSize : 0f;
@@ -320,10 +347,8 @@ namespace ArctisAurora.Core.UI.Document
                 row.gapAfter = 0f;
 
             Vector2 desired = base.MeasureCore(availableSize);
-            foreach (PanelControl border in borders)
-                border.Measure(availableSize);
-            foreach (PanelControl rule in ruleLines)
-                rule.Measure(availableSize);
+            borders.Measure(availableSize);
+            ruleLines.Measure(availableSize);
             foreach (ColumnGrip grip in grips)
                 grip.Measure(availableSize);
 
@@ -348,6 +373,7 @@ namespace ArctisAurora.Core.UI.Document
         // Cell rules across each cell, trimmed by \cmidrulekern; column rules down each run of rows a page gap does not split.
         private void ArrangeRules()
         {
+            ruleLines.Arrange(arrangedRect);
             List<LayoutRect> across = new List<LayoutRect>();
             foreach (StackPanelControl cell in Cells())
             {
@@ -359,33 +385,30 @@ namespace ArctisAurora.Core.UI.Document
                 if (r.below != TableRule.None)
                     Across(across, box, box.Bottom - Band(r.below, r.belowWidth, em), r.below, r.belowWidth, r.belowTrim, em);
             }
-            int used = 0;
             foreach (LayoutRect line in across)
-                Pooled(ruleLines, used++, PaletteRole.Ink).Arrange(line);
+                ruleLines.Next().Arrange(line);
 
             LayoutRect rect = arrangedRect;
             float x = rect.x + padding.left;
             for (int c = 0; c < widths.Length; c++)
             {
                 float right = x + columnDefinitions[c].resolvedSize;
-                if (leftRules[c] != TableRule.None) Down(ref used, x, false, leftRules[c]);
-                if (rightRules[c] != TableRule.None) Down(ref used, right, true, rightRules[c]);
+                if (leftRules[c] != TableRule.None) Down(x, false, leftRules[c]);
+                if (rightRules[c] != TableRule.None) Down(right, true, rightRules[c]);
                 x = right + columnDefinitions[c].gapAfter;
             }
-
-            for (int i = used; i < ruleLines.Count; i++)
-                ruleLines[i].Arrange(LayoutRect.Empty);
+            ruleLines.Settle(arrangedRect);
         }
 
         private void Across(List<LayoutRect> into, LayoutRect box, float y, TableRule kind, float width, RuleTrim trim, float em)
         {
-            float kern = cmidRuleKern * em;
+            float kern = TableRules.cmidRuleKern * em;
             float left = box.x + ((trim & RuleTrim.Left) != 0 ? kern : 0f);
             float right = box.Right - ((trim & RuleTrim.Right) != 0 ? kern : 0f);
             float line = Line(kind, width, em);
             Join(into, new LayoutRect(left, y, right - left, line));
             if (kind == TableRule.Double)
-                Join(into, new LayoutRect(left, y + line + doubleRuleSep * pxPerPt * zoom, right - left, line));
+                Join(into, new LayoutRect(left, y + line + TableRules.doubleRuleSep * TableRules.pxPerPt * zoom, right - left, line));
         }
 
         // Extends a line this one continues, so neighbouring cells' rules draw as one.
@@ -402,7 +425,7 @@ namespace ArctisAurora.Core.UI.Document
         }
 
         // A column rule at edge x, inside the table: rightward from a left edge, leftward from a right one.
-        private void Down(ref int used, float x, bool fromRight, TableRule kind)
+        private void Down(float x, bool fromRight, TableRule kind)
         {
             float line = Line(kind, 0f, 0f);
             float band = Band(kind, 0f, 0f);
@@ -414,9 +437,9 @@ namespace ArctisAurora.Core.UI.Document
                 while (r < rowDefinitions.Count - 1 && rowDefinitions[r].gapAfter <= 0.5f)
                     y += rowDefinitions[r++].resolvedSize;
                 y += rowDefinitions[r].resolvedSize;
-                Pooled(ruleLines, used++, PaletteRole.Ink).Arrange(new LayoutRect(start, top, line, y - top));
+                ruleLines.Next().Arrange(new LayoutRect(start, top, line, y - top));
                 if (kind == TableRule.Double)
-                    Pooled(ruleLines, used++, PaletteRole.Ink).Arrange(new LayoutRect(start + band - line, top, line, y - top));
+                    ruleLines.Next().Arrange(new LayoutRect(start + band - line, top, line, y - top));
                 y += rowDefinitions[r].gapAfter;
             }
         }
@@ -427,14 +450,14 @@ namespace ArctisAurora.Core.UI.Document
             List<StackPanelControl> cells = Cells();
             LayoutRect rect = arrangedRect;
             for (int c = 0; c < widths.Length && c < cells.Count; c++)
-                Grip(c).Arrange(new LayoutRect(Box(cells[c]).Right - gripWidth * 0.5f, rect.y, gripWidth, rect.height));
+                Grip(c).Arrange(new LayoutRect(Box(cells[c]).Right - gripSize * 0.5f, rect.y, gripSize, rect.height));
         }
 
         private ColumnGrip Grip(int column)
         {
             while (grips.Count <= column)
             {
-                ColumnGrip grip = new ColumnGrip(this, grips.Count) { alpha = 0f };
+                ColumnGrip grip = new ColumnGrip(this, grips.Count);
                 grip.parent = this;
                 children.Add(grip);
                 grips.Add(grip);
@@ -447,8 +470,8 @@ namespace ArctisAurora.Core.UI.Document
         // Top and left on every cell, right on the last column, bottom where no row follows directly.
         private void ArrangeBorders()
         {
+            borders.Arrange(arrangedRect);
             List<StackPanelControl> cells = showBorders ? Cells() : new List<StackPanelControl>();
-            int used = 0;
 
             for (int i = 0; i < cells.Count; i++)
             {
@@ -456,16 +479,14 @@ namespace ArctisAurora.Core.UI.Document
                 int row = cells[i].gridRow;
                 bool lastColumn = cells[i].gridColumn + ColumnSpan(cells[i]) == widths.Length;
 
-                Border(used++).Arrange(new LayoutRect(box.x, box.y, box.width, borderWidth));
-                Border(used++).Arrange(new LayoutRect(box.x, box.y, borderWidth, box.height));
+                borders.Next().Arrange(new LayoutRect(box.x, box.y, box.width, borderWidth));
+                borders.Next().Arrange(new LayoutRect(box.x, box.y, borderWidth, box.height));
                 if (lastColumn)
-                    Border(used++).Arrange(new LayoutRect(box.Right - borderWidth, box.y, borderWidth, box.height));
+                    borders.Next().Arrange(new LayoutRect(box.Right - borderWidth, box.y, borderWidth, box.height));
                 if (row == rowDefinitions.Count - 1 || rowDefinitions[row].gapAfter > 0.5f)
-                    Border(used++).Arrange(new LayoutRect(box.x, box.Bottom - borderWidth, box.width, borderWidth));
+                    borders.Next().Arrange(new LayoutRect(box.x, box.Bottom - borderWidth, box.width, borderWidth));
             }
-
-            for (int i = used; i < borders.Count; i++)
-                borders[i].Arrange(LayoutRect.Empty);
+            borders.Settle(arrangedRect);
         }
 
         // A cell's rect with its inset added back.
@@ -474,25 +495,6 @@ namespace ArctisAurora.Core.UI.Document
             LayoutRect r = cell.arrangedRect;
             Thickness m = cell.margin;
             return new LayoutRect(r.x - m.left, r.y - m.top, r.width + m.totalHorizontal, r.height + m.totalVertical);
-        }
-
-        // The border line at index, created on first use.
-        private PanelControl Border(int index) => Pooled(borders, index, PaletteRole.Line);
-
-        // The line at index in a pool, created on first use.
-        private PanelControl Pooled(List<PanelControl> pool, int index, PaletteRole role)
-        {
-            while (pool.Count <= index)
-            {
-                PanelControl line = new PanelControl { hitTestable = false };
-                line.PaintOr(null, role);
-                line.parent = this;
-                children.Add(line);
-                pool.Add(line);
-                MarkTreeOrderDirty();
-                line.Measure(arrange.measuredOffer);
-            }
-            return pool[index];
         }
         #endregion
 
@@ -531,7 +533,7 @@ namespace ArctisAurora.Core.UI.Document
             resizeBefore = null;
         }
 
-        // The draggable right edge of one column.
+        // The draggable right edge of one column; there is nothing to see.
         private sealed class ColumnGrip : PanelControl
         {
             private readonly TableControl table;
@@ -542,6 +544,8 @@ namespace ArctisAurora.Core.UI.Document
                 this.table = table;
                 this.column = column;
             }
+
+            internal override void Emit(float z) { }
 
             public override bool OnPointerEnter(PointerEvent e)
             {

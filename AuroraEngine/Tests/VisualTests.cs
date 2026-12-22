@@ -7,6 +7,7 @@ using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Text;
+using System.Xml.Linq;
 using Image = Arctis.Imaging.Image;
 
 namespace ArctisAurora.Tests
@@ -30,6 +31,23 @@ namespace ArctisAurora.Tests
             yield return 2;
 
             yield return t.Golden("Default", panel);
+        }
+
+        [A_XSDActionDependency("Visual.PaletteName", "Test")]
+        private static IEnumerator<int> PaletteName(TestContext t)
+        {
+            static XElement Palette(string name) => XElement.Parse($"""
+                <Palette Name="{name}" Ground="#101010" Surface="#181818" Chrome="#202020" Field="#282828" SubField="#303030"
+                         Line="#404040" Accent="#3070C0" Danger="#C03030" DarkInk="#000000" LightInk="#FFFFFF"/>
+                """);
+
+            t.Check(Palettes.Parse(Palette(" Warm ")).name == "Warm", "spaces around a palette's name are dropped");
+
+            string refused = "";
+            try { Palettes.Parse(Palette("Warm, dark")); }
+            catch (Exception e) { refused = e.Message; }
+            t.Check(refused.Contains("'Warm, dark'"), $"a palette name with a comma, which the pickers split at, is refused by name: '{refused}'");
+            yield return 0;
         }
 
         [A_XSDActionDependency("Visual.TabStrip", "Test")]

@@ -12,8 +12,7 @@ namespace ArctisAurora.Core.UI.Windows
     public static class RecoveryKeyWindow
     {
         private const string windowName = "recovery-key";
-        private const uint windowWidth = 460;
-        private const uint windowHeight = 220;
+        private const string document = "recovery-key";
 
         private static RenderWindow _window = null!;
         private static RenderWindow? _source;
@@ -39,8 +38,9 @@ namespace ArctisAurora.Core.UI.Windows
             _saved.isChecked = false;
             _hint.Hide();
 
-            Vector2 size = _column.Measure(new Vector2(windowWidth, float.MaxValue));
-            uint width = UIScaling.ToPixels(source, Math.Max(windowWidth, (uint)MathF.Ceiling(size.X)));
+            float least = _window.ui.uiRoot.preferredWidth;
+            Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
+            uint width = UIScaling.ToPixels(source, Math.Max((uint)least, (uint)MathF.Ceiling(size.X)));
             uint height = UIScaling.ToPixels(source, (uint)MathF.Ceiling(size.Y));
             _window.os.Resize(width, height);
             UIScaling.Apply(_window);
@@ -92,87 +92,19 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (_window != null) return;
 
-            _window = Engine.OpenMenuWindow(windowName, windowWidth, windowHeight);
-
-            WindowRoot root = new WindowRoot();
-            root.AddChild(Content());
+            WindowRoot root = (WindowRoot)Control.ParseXML(document);
+            _window = Engine.OpenMenuWindow(windowName, (uint)root.preferredWidth, (uint)root.preferredHeight);
             _window.ui.uiRoot = root;
-        }
 
-        private static Control Content()
-        {
-            PanelControl ground = new PanelControl
-            {
-                role = PaletteRole.Surface,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch
-            };
-
-            _column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch,
-                padding = new Thickness(14),
-                Spacing = 10
-            };
-
-            _column.AddChild(new LabelControl { text = "Your recovery key", fontSize = 15, preferredHeight = 20, horizontalPosition = 0f });
-            _column.AddChild(new LabelControl
-            {
-                text = "It opens the vault if the password is lost. It is shown only now.",
-                fontSize = 13, preferredHeight = 18, horizontalPosition = 0f, role = PaletteRole.MutedInk
-            });
-
-            _key = new LabelControl { fontSize = 15, preferredHeight = 22, horizontalPosition = 0f };
-            _column.AddChild(_key);
-
-            StackPanelControl savedRow = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 20,
-                Spacing = 8
-            };
-            _saved = new CheckBoxControl();
-            savedRow.AddChild(_saved);
-            savedRow.AddChild(new LabelControl { text = "I have saved this recovery key", fontSize = 13, preferredHeight = 18 });
-            _column.AddChild(savedRow);
-
-            _hint = new LabelControl { text = "Save the key first", fontSize = 13, preferredHeight = 18, horizontalPosition = 0f, role = PaletteRole.Danger };
+            _column = (StackPanelControl)root.FindByName("Column");
+            _key = (LabelControl)root.FindByName("Key");
+            _saved = (CheckBoxControl)root.FindByName("Saved");
+            _hint = (LabelControl)root.FindByName("Hint");
             _hint.Hide();
-            _column.AddChild(_hint);
 
-            StackPanelControl buttons = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 24,
-                Spacing = 8
-            };
-            buttons.AddChild(Button("Copy", () => ClipboardText.Set(_key.text)));
-            buttons.AddChild(new PanelControl { widthStar = 1, alpha = 0f });
-            buttons.AddChild(Button("Cancel", Cancel));
-            buttons.AddChild(Button("Lock vault", Confirm));
-            _column.AddChild(buttons);
-
-            ground.AddChild(_column);
-            return ground;
-        }
-
-        private static ButtonControl Button(string caption, Action action)
-        {
-            ButtonControl button = new ButtonControl
-            {
-                preferredHeight = 24,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            button.AddChild(new LabelControl { text = caption, fontSize = 14, role = PaletteRole.MutedInk });
-            button.RegisterOnRelease(_ => { action(); return true; });
-            return button;
+            root.FindByName("Copy").RegisterOnRelease(_ => { ClipboardText.Set(_key.text); return true; });
+            root.FindByName("Cancel").RegisterOnRelease(_ => { Cancel(); return true; });
+            root.FindByName("Confirm").RegisterOnRelease(_ => { Confirm(); return true; });
         }
     }
 }

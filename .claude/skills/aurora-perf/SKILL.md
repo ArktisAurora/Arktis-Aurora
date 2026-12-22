@@ -12,8 +12,10 @@ build, read with `summarize.ps1` beside this file, and goes in a table labelled 
 ## 1. Build for measuring — always first
 
 ```bash
-dotnet build AuroraEngine/ArctisAurora.sln -c Release "-p:DefineConstants=TRACE%3BPROFILE"
+dotnet build Thorium/Thorium.csproj -c Release "-p:DefineConstants=TRACE%3BPROFILE" --no-incremental
 ```
+
+Build the host's own project: `ArctisAurora.sln` does not hold Thorium, so building it leaves the old `Thorium.exe` in place.
 
 Run the host from `Thorium/bin/Release/net10.0-windows10.0.22621.0/` (same shape for Carbon). Output goes to
 `bin/Release`, so the Debug bin is untouched.
@@ -68,6 +70,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/aurora-perf/p
 | where does a scripted workload spend its time | `--profile-scenario` (typing + resize on a 1M-char note) or `--profile-scenario=animation`; quits by itself |
 | what does a launch cost, bootstrap included | `--profile` / `--profile=N` — N frames **per thread**, the boot frame is one of Main's |
 | what does the app cost doing something you set up by hand | `Profiling.Capture` — the next `BurstFrames` (default 300): F9 in Thorium, or on the launch line `--exec "Wait 3000; Profiling.Capture; Wait 8000; Quit"`. **Release has no `--send` pipe** (Debug only) |
+| which methods a zone's time goes to, with no code change | `dotnet-trace` (Split a zone, below) |
+| what one loop or operation costs, or what the JIT made of it | `aurora-optimize`'s `bench/bench.sh` |
 | data-pool sizes per frame | add `--profile-pools` to any capture |
 | a pass/fail guard that the cost stays under a limit | a perf test with `<Budget>` (§5) |
 | a rough per-second reading without a capture | `<Profiling><ProfilingReport Enabled="true"/>` — one `[Profiling]` log line per zone per second |
@@ -101,7 +105,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/aurora-perf/s
   `TestRunner.CheckBudgets`, so its numbers match a test's `[Test]` stats line. Counters print as `#name /frame`.
 - `-Zone` takes several substrings, comma-separated (`-Zone Layout.,Text.`); a zone or counter matching any is kept.
 - `-From`/`-To` take the frame index (`F I`) — cut off warm-up and tiering, or isolate a phase of a scenario.
-- Header flags `dropped` (the spool fell behind, frames missing) and `TRUNCATED`.
+- The header names the CPU (captures from before 2026-12-22 don't) and flags `dropped` (the spool fell behind, frames
+  missing) and `TRUNCATED`.
 - Never read a `.frames.axml` whole — they are megabytes. Never `grep` them for numbers either; names are ids.
 
 Reading traps:
@@ -113,10 +118,31 @@ Reading traps:
 - Allocation is bytes allocated inside a zone; bytes collected and GC pauses are not recorded.
 - Nothing before `Engine.Init` is captured — `XSDGenerator` never shows.
 
+### Split a zone
+`dotnet-trace` (a global .NET tool, installed on the laptop) notes about a thousand times a second what every thread is
+running. Run it from the host's Release folder, with a scenario or a test as the workload:
+
+```bash
+dotnet-trace collect -o "<scratchpad>/t.nettrace" -- ./Thorium.exe --profile-scenario
+dotnet-trace report "<scratchpad>/t.nettrace" topN -n 2000 --inclusive | grep -E "ResolveLayout|LayoutEngine|TextRunControl"
+dotnet-trace report "<scratchpad>/t.nettrace" topN -n 2000 | grep -vE "Wait|Sleep|Kernel32|IOCompletion|PollGC"
+```
+
+- `--inclusive` counts a method with everything it calls; without it, the method's own lines only.
+- The percentages are of all threads' time together, waiting included, so they look tiny. Divide by the row of the
+  method the zone wraps: `DocumentControl.MeasureCore` 0.13 under `UIEngine.ResolveLayout` 0.20 is two thirds of
+  layout. A method called from several places shows one total for all of them.
+- 0.01% of a 13-second run is about 25 samples. Below that a row is noise; make the workload longer, not the claim.
+- An inlined method is counted in its caller. The whole run counts, launch and tier-0 code included.
+- It says where to look. The number you report still comes from a zone.
+
 ## 5. Compare honestly
 
 - Same build configuration, same machine, same scenario, **at least 3 runs each side** — one run's `max` swings
   6 → 10 ms on an unchanged build. Report the spread, not the best run.
+- The machine is the CPU in the capture's header. We work on two, and recorded baselines and `<Budget>` limits mostly
+  come from the desktop (Ryzen 9 9900X). On the laptop (Ryzen 7 7435HS) take your own "before" instead of comparing
+  with a recorded one, and check a budget that fails there against a "before" too. Plug the laptop in.
 - Per frame, never totals: two captures rarely hold the same frame count.
 - Early frames of a run are still tiering up; compare within the same frame range.
 - **`--profile-scenario`'s typing and resize phases run tier-0 code** — frame p50 2.6–3.0 ms there, 0.4–0.7 ms with
@@ -177,6 +203,7 @@ private static IEnumerator<int> RelayoutLabels(TestContext t)
 
 ## Claims
 
-A performance claim names the build, the run count and the tool: "`Step.Main.Layout` p95 1.06 → 0.71 ms,
-Release+PROFILE, 3 runs each, `--test=Perf`". Anything measured on Debug, on one run, or read off Carbon by eye
-without the numbers is an observation, not a result — say so. `aurora-verify` holds the rest of the ladder.
+A performance claim names the CPU, the build, the run count and the tool: "`Step.Main.Layout` p95 1.06 → 0.71 ms,
+Ryzen 9 9900X, Release+PROFILE, 3 runs each, `--test=Perf`". Anything measured on Debug, on one run, or read off
+Carbon by eye without the numbers is an observation, not a result — say so. `aurora-verify` holds the rest of the
+ladder.

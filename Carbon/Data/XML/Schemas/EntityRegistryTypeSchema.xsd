@@ -39,6 +39,7 @@
     <xs:attribute name="HoverClip" type="xs:string" />
     <xs:attribute name="PressClip" type="xs:string" />
     <xs:attribute name="StateBinding" type="xs:string" />
+    <xs:attribute name="Hidden" type="xs:boolean" />
     <xs:attribute name="Bind" type="xs:string" />
     <xs:attribute name="onEnter" type="actions:UI" />
     <xs:attribute name="onExit" type="actions:UI" />

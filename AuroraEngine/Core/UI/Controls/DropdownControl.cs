@@ -14,6 +14,14 @@ namespace ArctisAurora.Core.UI.Controls
         public IReadOnlyList<string> options = Array.Empty<string>();
         public Action<string>? onPicked;
 
+        [A_XSDElementProperty("Options", "UI", "The options' captions, comma separated, in order.")]
+        public string optionList
+        {
+            get => string.Join(",", options);
+            set => options = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        [A_XSDElementProperty("Selected", "UI", "The chosen option's caption.")]
         public string selected
         {
             get => caption.text;

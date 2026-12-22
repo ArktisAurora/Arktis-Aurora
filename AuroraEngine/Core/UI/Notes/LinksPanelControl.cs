@@ -1,30 +1,66 @@
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Sheets;
-using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI.Notes
 {
-    // A file's backlinks and outgoing links, read from the link index of its vault and of the vaults referencing it.
-    public class LinksPanelControl : StackPanelControl
+    // One row of the links panel: a file and what kind of link names it, or the heading over a group of them.
+    public readonly struct LinkItem : IListItem
     {
-        private const int captionSize = 12;
+        public readonly string text;
+        public readonly string kind;
+        public readonly PaletteRole ink;
+        public readonly bool isHeading;
 
-        public LinksPanelControl()
+        // the file a press opens; null when the link names none
+        public readonly string? opens;
+
+        // its place in the list, as one file can link to another more than once
+        public object Key { get; }
+
+        public LinkItem(int place, string heading)
         {
-            Spacing = 4f;
-            alpha = 0f;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            padding = new Thickness(8f, 10f, 8f, 10f);
+            Key = place;
+            text = heading;
+            kind = string.Empty;
+            isHeading = true;
         }
 
-        // Refreshes the indexes the file's links live in and rebuilds the rows.
+        public LinkItem(int place, string text, LinkKind kind, string? opens)
+        {
+            Key = place;
+            this.text = text;
+            this.kind = kind.ToString().ToLowerInvariant();
+            this.opens = opens;
+            ink = opens != null && kind != LinkKind.Link ? PaletteRole.Ink : PaletteRole.MutedInk;
+        }
+    }
+
+    // A file's backlinks and outgoing links, read from the link index of its vault and of the vaults referencing it.
+    [A_XSDType("LinksPanel", "UI")]
+    public sealed class LinksPanelControl : StackPanelControl
+    {
+        private static readonly Action<TabToolsControl.TabToolButton> open = button =>
+        {
+            if (ItemList.TryItem(button, out LinkItem item) && item.opens != null) LinkIndex.openFile?.Invoke(item.opens);
+        };
+
+        public LinksPanelControl() => ControlParts.Build(this);
+
+        // Refreshes the indexes the file's links live in and fills the rows.
         public void Show(string? path)
         {
-            for (int i = children.Count - 1; i >= 0; i--)
-                children[i].Destroy();
-            if (path == null) return;
+            LinkItem[] items = Items(path);
+            Fill<LinkItem>(items);
+            for (int i = 0; i < items.Length; i++)
+                if (!items[i].isHeading) ((TabToolsControl.TabToolButton)((Control)children[i]).FindByName("LinksPanel.Open")).pressed = open;
+        }
+
+        private static LinkItem[] Items(string? path)
+        {
+            if (path == null) return Array.Empty<LinkItem>();
 
             List<LinkIndex> indexes = new List<LinkIndex>();
             foreach (string home in new[] { path }.Concat(SheetBook.referencingVaults?.Invoke(path) ?? Enumerable.Empty<string>()))
@@ -33,20 +69,22 @@ namespace ArctisAurora.Core.UI.Notes
                     index.Refresh();
                     indexes.Add(index);
                 }
-            if (indexes.Count == 0) return;
+            if (indexes.Count == 0) return Array.Empty<LinkItem>();
 
             List<LinkEdge> incoming = indexes.SelectMany(index => index.Incoming(path)).ToList();
             IReadOnlyList<LinkEdge> outgoing = indexes[0].Outgoing(path);
 
-            AddChild(Caption($"Backlinks ({incoming.Count})", PaletteRole.Ink));
-            foreach (LinkEdge edge in incoming)
-                AddChild(Row(edge.source, edge.kind, edge.kind != LinkKind.Link, edge.source));
+            LinkItem[] items = new LinkItem[incoming.Count + outgoing.Count + 2];
+            int at = 0;
+            items[at] = new LinkItem(at++, $"Backlinks ({incoming.Count})");
+            for (int i = 0; i < incoming.Count; i++)
+                items[at] = new LinkItem(at++, NameOf(incoming[i].source), incoming[i].kind, incoming[i].source);
 
-            AddChild(Caption($"Outgoing ({outgoing.Count})", PaletteRole.Ink));
-            foreach (LinkEdge edge in outgoing)
-                AddChild(edge.resolved is string target
-                    ? Row(target, edge.kind, edge.kind != LinkKind.Link, target)
-                    : Row(edge.target, edge.kind, false, null));
+            items[at] = new LinkItem(at++, $"Outgoing ({outgoing.Count})");
+            for (int i = 0; i < outgoing.Count; i++)
+                items[at] = new LinkItem(at++, outgoing[i].resolved is string target ? NameOf(target) : outgoing[i].target,
+                    outgoing[i].kind, outgoing[i].resolved);
+            return items;
         }
 
         // A file's name without its type's suffix.
@@ -56,23 +94,5 @@ namespace ArctisAurora.Core.UI.Notes
             string suffix = FileTypes.Of(path)?.suffix ?? Path.GetExtension(path);
             return name.Length > suffix.Length ? name[..^suffix.Length] : name;
         }
-
-        private static TabToolsControl Row(string file, LinkKind kind, bool strong, string? opens)
-        {
-            TabToolsControl row = new TabToolsControl { padding = Thickness.Zero, Spacing = 6f };
-            LabelControl name = row.Text(opens == null ? file : NameOf(file), _ => { if (opens != null) LinkIndex.openFile?.Invoke(opens); });
-            name.role = strong ? PaletteRole.Ink : PaletteRole.MutedInk;
-            row.AddChild(Caption(kind.ToString().ToLowerInvariant(), PaletteRole.MutedInk));
-            return row;
-        }
-
-        private static LabelControl Caption(string text, PaletteRole role) => new LabelControl
-        {
-            text = text,
-            fontSize = captionSize,
-            role = role,
-            hitTestable = false,
-            verticalPosition = 0.5f
-        };
     }
 }

@@ -1,5 +1,4 @@
 using ArctisAurora.Core.ECS.EngineEntity;
-using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Document;
@@ -12,70 +11,55 @@ using System.Numerics;
 namespace ArctisAurora.Core.UI.Sheets
 {
     // One page of a sheet as a grid; only the cells in the viewport have controls.
+    [A_XSDType("SheetGrid", "UI")]
     public class SheetControl : ContainerControl
     {
-        // Parts its owner lays out one by one.
-        private sealed class Parts : ContainerControl
-        {
-            public Parts() => hitTestable = false;
+        #region ---- written sizes ----
+        // the headers and a fixed sheet's + edges, at 100% content zoom
+        [A_XSDElementProperty("HeaderWidth", "UI", "Width of the column of row numbers in pixels.")]
+        public float headerWidth;
+        [A_XSDElementProperty("HeaderHeight", "UI", "Height of the row of column letters in pixels.")]
+        public float headerHeight;
+        [A_XSDElementProperty("GrowWidth", "UI", "Width of the edges a fixed sheet grows by in pixels.")]
+        public float growWidth;
+        [A_XSDElementProperty("GrowGap", "UI", "Space round the edges a fixed sheet grows by in pixels.")]
+        public float growGap;
+        [A_XSDElementProperty("MinBandSize", "UI", "Smallest a column or row can be dragged, in pixels.")]
+        public float minBandSize;
 
-            protected override Vector2 MeasureCore(Vector2 availableSize)
-            {
-                foreach (Entity child in children)
-                    if (child is Control control) control.Measure(unbounded);
-                arrange.desired = availableSize;
-                return availableSize;
-            }
+        // the same at every content zoom
+        [A_XSDElementProperty("LineWidth", "UI", "Width of the grid's lines in pixels.")]
+        public float lineWidth;
+        [A_XSDElementProperty("OutlineWidth", "UI", "Width of the outline round the active cell in pixels.")]
+        public float outlineWidth;
+        [A_XSDElementProperty("GripSize", "UI", "How far from a header's edge a press still resizes it, in pixels.")]
+        public float gripSize;
 
-            protected override void ArrangeCore(LayoutRect finalRect) => WriteArranged(finalRect);
-
-            // Arranges again once its children are placed, so its bounds hold this frame's.
-            internal void Settle(LayoutRect rect)
-            {
-                SetFlag(ArrangeFlags.ArrangeDirty, true);
-                Arrange(rect);
-            }
-        }
-
-        // geometry, design pixels
-        public const float headerWidth = 48f;
-        public const float headerHeight = 20f;
-        private const float cellInset = 4f;
-        private const float lineWidth = 1f;
-        private const float outlineWidth = 2f;
-        private const int fontSize = 12;
-        private const float grabWidth = 4f;
-        private const float minimumBand = 8f;
-        private const float growWidth = 20f;
-        private const float growGap = 4f;
-
-        // grid past the last used cell
-        private const int spareRows = 100;
-        private const int spareColumns = 26;
+        // how far an unfixed page reaches past its used cells
+        [A_XSDElementProperty("SpareRows", "UI", "Empty rows shown under the last used one.")]
+        public int spareRows;
+        [A_XSDElementProperty("SpareColumns", "UI", "Empty columns shown right of the last used one.")]
+        public int spareColumns;
+        #endregion
 
         private static readonly Vector2 unbounded = new Vector2(float.MaxValue, float.MaxValue);
 
         private readonly SheetEditorControl editor;
         public readonly SheetPage page;
 
-        // parts, in draw order
-        private readonly Parts fills = new Parts();
-        private readonly Parts grid = new Parts();
-        private readonly PanelControl selection = new PanelControl { hitTestable = false, alpha = 0.18f };
-        private readonly PanelControl[] outline = new PanelControl[4];
-        internal readonly TextBoxControl field = new TextBoxControl { fontSize = fontSize };
-        private readonly PanelControl growRows = new PanelControl { hitTestable = false };
-        private readonly PanelControl growColumns = new PanelControl { hitTestable = false };
-        private readonly LabelControl growRowsMark = new LabelControl { text = "+", fontSize = fontSize, hitTestable = false };
-        private readonly LabelControl growColumnsMark = new LabelControl { text = "+", fontSize = fontSize, hitTestable = false };
-        private readonly Parts headers = new Parts();
-
-        // pooled grid and header parts
-        private readonly List<PanelControl> fillParts = new List<PanelControl>();
-        private readonly List<PanelControl> lines = new List<PanelControl>();
-        private readonly List<LabelControl> labels = new List<LabelControl>();
-        private readonly List<PanelControl> headerParts = new List<PanelControl>();
-        private readonly List<LabelControl> headerNames = new List<LabelControl>();
+        // what it draws, in Sheet.ui.axml
+        private readonly PartsControl fills;
+        private readonly PartsControl lines;
+        private readonly PartsControl cells;
+        private readonly Control selection;
+        private readonly PartsControl outline;
+        internal readonly TextBoxControl field;
+        private readonly Control growRows;
+        private readonly Control growColumns;
+        private readonly PartsControl growMarks;
+        private readonly PartsControl headerGround;
+        private readonly PartsControl headerLines;
+        private readonly PartsControl headerNames;
 
         // used extent, rebuilt after an edit
         private bool usedStale = true;
@@ -101,35 +85,24 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             this.editor = editor;
             this.page = page;
+            ParseXML("sheet", this);
+            fills = Parts("SheetGrid.Fills");
+            lines = Parts("SheetGrid.Lines");
+            cells = Parts("SheetGrid.Cells");
+            selection = FindByName("SheetGrid.Selection");
+            outline = Parts("SheetGrid.Outline");
+            field = (TextBoxControl)FindByName("SheetGrid.Field");
+            growRows = FindByName("SheetGrid.GrowRows");
+            growColumns = FindByName("SheetGrid.GrowColumns");
+            growMarks = Parts("SheetGrid.GrowMarks");
+            headerGround = Parts("SheetGrid.HeaderGround");
+            headerLines = Parts("SheetGrid.HeaderLines");
+            headerNames = Parts("SheetGrid.HeaderNames");
+
             SetZoom(DocumentEditorControl.DocumentZoom);
-
-            selection.PaintOr(null, PaletteRole.Accent);
-            field.PaintOr(null, PaletteRole.Field);
-            foreach (PanelControl strip in new[] { growRows, growColumns })
-            {
-                strip.PaintOr(null, PaletteRole.Chrome);
-                strip.gradient = "sheet-grow";
-                strip.cornerRole = CornerRole.Control;
-            }
-            growRowsMark.PaintOr(null, PaletteRole.MutedInk);
-            growColumnsMark.PaintOr(null, PaletteRole.MutedInk);
-
-            AddChild(fills);
-            AddChild(grid);
-            AddChild(selection);
-            for (int i = 0; i < outline.Length; i++)
-            {
-                outline[i] = new PanelControl { hitTestable = false };
-                outline[i].PaintOr(null, PaletteRole.Accent);
-                AddChild(outline[i]);
-            }
-            AddChild(field);
-            AddChild(growRows);
-            AddChild(growColumns);
-            AddChild(growRowsMark);
-            AddChild(growColumnsMark);
-            AddChild(headers);
         }
+
+        private PartsControl Parts(string part) => (PartsControl)FindByName(part);
 
         // Cells were written; the extent may have moved.
         internal void CellsChanged()
@@ -142,19 +115,12 @@ namespace ArctisAurora.Core.UI.Sheets
         internal void SetZoom(float value)
         {
             if (value == zoom) return;
+            ScaleBy(value / zoom);
             zoom = value;
-            int size = FontSize;
-            field.fontSize = size;
-            growRowsMark.fontSize = size;
-            growColumnsMark.fontSize = size;
-            foreach (LabelControl label in labels) label.fontSize = size;
-            foreach (LabelControl label in headerNames) label.fontSize = size;
             InvalidateLayout();
         }
 
         #region ---- geometry ----
-        private int FontSize => Math.Max(1, (int)MathF.Round(fontSize * zoom));
-
         // zoomed header bands and page geometry
         public float HeaderWidth => headerWidth * zoom;
         public float HeaderHeight => headerHeight * zoom;
@@ -167,7 +133,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
         private Vector2 Origin => new Vector2(arrangedRect.x + HeaderWidth, arrangedRect.y + HeaderHeight);
 
-        // A spare pooled part: no size, at the grid's corner so it stays inside its layer's bounds.
+        // A part not shown: no size, at the grid's corner.
         private LayoutRect Hidden => new LayoutRect(arrangedRect.x, arrangedRect.y, 0f, 0f);
 
         // The scroller's inner rect: the part of the grid on screen.
@@ -201,14 +167,14 @@ namespace ArctisAurora.Core.UI.Sheets
             if (column)
             {
                 float x = point.X - origin.X;
-                int c = ColumnAt(x + grabWidth);
-                if (c > 0 && MathF.Abs(x - ColumnLeft(c)) <= grabWidth) index = c - 1;
+                int c = ColumnAt(x + gripSize);
+                if (c > 0 && MathF.Abs(x - ColumnLeft(c)) <= gripSize) index = c - 1;
             }
             else if (point.X < view.x + HeaderWidth && point.Y >= view.y + HeaderHeight)
             {
                 float y = point.Y - origin.Y;
-                int r = RowAt(y + grabWidth);
-                if (r > 0 && MathF.Abs(y - RowTop(r)) <= grabWidth) index = r - 1;
+                int r = RowAt(y + gripSize);
+                if (r > 0 && MathF.Abs(y - RowTop(r)) <= gripSize) index = r - 1;
             }
             return index >= 0;
         }
@@ -249,9 +215,8 @@ namespace ArctisAurora.Core.UI.Sheets
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             WriteArranged(finalRect);
-            fills.Arrange(finalRect);
-            grid.Arrange(finalRect);
-            headers.Arrange(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Arrange(finalRect);
 
             LayoutRect view = Viewport();
             Vector2 origin = Origin;
@@ -273,9 +238,8 @@ namespace ArctisAurora.Core.UI.Sheets
             ArrangeSelection();
             ArrangeGrow(view, origin);
             ArrangeHeaders(view, origin, firstRow, lastRow, firstColumn, lastColumn);
-            fills.Settle(finalRect);
-            grid.Settle(finalRect);
-            headers.Settle(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Settle(finalRect);
         }
 
         // The + edges under the last row and right of the last column, cut to the viewport.
@@ -285,8 +249,6 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 growRows.Arrange(Hidden);
                 growColumns.Arrange(Hidden);
-                growRowsMark.Arrange(Hidden);
-                growColumnsMark.Arrange(Hidden);
                 return;
             }
 
@@ -303,8 +265,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 width, MathF.Max(0f, MathF.Min(bottom - gap, view.Bottom) - top));
             growRows.Arrange(rows);
             growColumns.Arrange(columns);
-            PlaceCentred(growRowsMark, "+", rows);
-            PlaceCentred(growColumnsMark, "+", columns);
+            PartsControl.PlaceCentred(growMarks.Next(), rows);
+            PartsControl.PlaceCentred(growMarks.Next(), columns);
         }
 
         // The + edge under a point; rows is true for the bottom one.
@@ -322,32 +284,22 @@ namespace ArctisAurora.Core.UI.Sheets
             float lineLength = fixedSize ? MathF.Min(view.Right, origin.X + ColumnLeft(page.columns)) - view.x : view.width;
 
             float hairline = UIScaling.Hairline(this, lineWidth);
-            int line = 0;
             for (int c = firstColumn; c <= lastColumn; c++)
             {
                 float right = UIScaling.Snap(this, origin.X + ColumnLeft(c + 1));
-                Pooled(lines, grid, line++, PaletteRole.Line).Arrange(new LayoutRect(right - hairline, view.y, hairline, MathF.Max(0f, lineHeight)));
+                lines.Next().Arrange(new LayoutRect(right - hairline, view.y, hairline, MathF.Max(0f, lineHeight)));
             }
             for (int r = firstRow; r <= lastRow; r++)
             {
                 float bottom = UIScaling.Snap(this, origin.Y + RowTop(r + 1));
-                Pooled(lines, grid, line++, PaletteRole.Line).Arrange(new LayoutRect(view.x, bottom - hairline, MathF.Max(0f, lineLength), hairline));
+                lines.Next().Arrange(new LayoutRect(view.x, bottom - hairline, MathF.Max(0f, lineLength), hairline));
             }
-            for (int i = line; i < lines.Count; i++)
-                lines[i].Arrange(Hidden);
 
-            int label = 0;
-            int fill = 0;
             for (int r = firstRow; r <= lastRow; r++)
                 for (int c = firstColumn; c <= lastColumn; c++)
                 {
                     SheetFormat format = page.Format(r, c);
-                    if (format.fill != null)
-                    {
-                        PanelControl part = Pooled(fillParts, fills, fill++, PaletteRole.Accent);
-                        if (part.colorHex != format.fill) part.PaintOr(format.fill, PaletteRole.Accent);
-                        part.Arrange(CellRect(r, c));
-                    }
+                    if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(CellRect(r, c));
 
                     if (editor.editing && r == editor.editRow && c == editor.editColumn) continue;
 
@@ -355,19 +307,8 @@ namespace ArctisAurora.Core.UI.Sheets
                     string? text = value.Display(format.number);
                     if (string.IsNullOrEmpty(text)) continue;
 
-                    LabelControl cellLabel = Label(labels, grid, label++, PaletteRole.Ink);
-                    FontStyle style = format.bold ? FontStyle.Bold : FontStyle.Regular;
-                    if (cellLabel.style != style)
-                    {
-                        cellLabel.style = style;
-                        cellLabel.InvalidateLayout();
-                    }
-                    PlaceText(cellLabel, text, CellRect(r, c), value.kind == SheetValueKind.Number);
+                    PlaceCell(cells.Next(new TextPart(text, isBold: format.bold)), CellRect(r, c), value.kind == SheetValueKind.Number);
                 }
-            for (int i = fill; i < fillParts.Count; i++)
-                fillParts[i].Arrange(Hidden);
-            for (int i = label; i < labels.Count; i++)
-                labels[i].Arrange(Hidden);
         }
 
         // Shaded range, outlined active cell, and the field over the cell being edited.
@@ -380,11 +321,7 @@ namespace ArctisAurora.Core.UI.Sheets
             float left = UIScaling.Snap(this, cellRect.x);
             float top = UIScaling.Snap(this, cellRect.y);
             LayoutRect active = new LayoutRect(left, top, UIScaling.Snap(this, cellRect.Right) - left, UIScaling.Snap(this, cellRect.Bottom) - top);
-            float edge = UIScaling.Hairline(this, outlineWidth);
-            outline[0].Arrange(new LayoutRect(active.x, active.y, active.width, edge));
-            outline[1].Arrange(new LayoutRect(active.x, active.Bottom - edge, active.width, edge));
-            outline[2].Arrange(new LayoutRect(active.x, active.y, edge, active.height));
-            outline[3].Arrange(new LayoutRect(active.Right - edge, active.y, edge, active.height));
+            outline.PlaceOutline(active, UIScaling.Hairline(this, outlineWidth));
 
             if (!editor.editing)
             {
@@ -400,83 +337,37 @@ namespace ArctisAurora.Core.UI.Sheets
         // Column letters along the top, row numbers down the side, both pinned to the viewport.
         private void ArrangeHeaders(LayoutRect view, Vector2 origin, int firstRow, int lastRow, int firstColumn, int lastColumn)
         {
-            Pooled(headerParts, headers, 0, PaletteRole.Chrome).Arrange(new LayoutRect(view.x, view.y, view.width, HeaderHeight));
-            Pooled(headerParts, headers, 1, PaletteRole.Chrome).Arrange(new LayoutRect(view.x, view.y, HeaderWidth, view.height));
+            headerGround.Next().Arrange(new LayoutRect(view.x, view.y, view.width, HeaderHeight));
+            headerGround.Next().Arrange(new LayoutRect(view.x, view.y, HeaderWidth, view.height));
             float hairline = UIScaling.Hairline(this, lineWidth);
-            Pooled(headerParts, headers, 2, PaletteRole.Line).Arrange(new LayoutRect(view.x, UIScaling.Snap(this, view.y + HeaderHeight) - hairline, view.width, hairline));
-            Pooled(headerParts, headers, 3, PaletteRole.Line).Arrange(new LayoutRect(UIScaling.Snap(this, view.x + HeaderWidth) - hairline, view.y, hairline, view.height));
+            headerLines.Next().Arrange(new LayoutRect(view.x, UIScaling.Snap(this, view.y + HeaderHeight) - hairline, view.width, hairline));
+            headerLines.Next().Arrange(new LayoutRect(UIScaling.Snap(this, view.x + HeaderWidth) - hairline, view.y, hairline, view.height));
 
-            int name = 0;
             for (int c = firstColumn; c <= lastColumn; c++)
             {
                 float left = origin.X + ColumnLeft(c);
                 if (left + ColumnWidth(c) <= view.x + HeaderWidth) continue;
                 LayoutRect band = new LayoutRect(left, view.y, ColumnWidth(c), HeaderHeight);
-                PlaceCentred(Label(headerNames, headers, name++, PaletteRole.MutedInk), SheetDocument.ColumnName(c), band);
+                PartsControl.PlaceCentred(headerNames.Next(new TextPart(SheetDocument.ColumnName(c))), band);
             }
             for (int r = firstRow; r <= lastRow; r++)
             {
                 float top = origin.Y + RowTop(r);
                 if (top + RowHeight(r) <= view.y + HeaderHeight) continue;
                 LayoutRect band = new LayoutRect(view.x, top, HeaderWidth, RowHeight(r));
-                PlaceCentred(Label(headerNames, headers, name++, PaletteRole.MutedInk), (r + 1).ToString(CultureInfo.InvariantCulture), band);
+                PartsControl.PlaceCentred(headerNames.Next(new TextPart((r + 1).ToString(CultureInfo.InvariantCulture))), band);
             }
-            for (int i = name; i < headerNames.Count; i++)
-                headerNames[i].Arrange(Hidden);
         }
 
-        private void PlaceText(LabelControl label, string text, LayoutRect cell, bool alignRight)
+        // A number at the end of its cell when it fits, anything else at the start.
+        private static void PlaceCell(Control label, LayoutRect cell, bool isNumber)
         {
-            label.text = text;
             label.Measure(unbounded);
-
-            float inset = cellInset * zoom;
-            float room = MathF.Max(0f, cell.width - inset * 2f);
             Vector2 size = label.DesiredSize;
-            float x = alignRight && size.X <= room ? cell.Right - inset - size.X : cell.x + inset;
+            Thickness margin = label.margin;
+            float room = MathF.Max(0f, cell.width - margin.totalHorizontal);
+            float x = isNumber && size.X <= room ? cell.Right - margin.right - size.X : cell.x + margin.left;
             label.Arrange(new LayoutRect(x, cell.y + (cell.height - size.Y) * 0.5f, MathF.Min(size.X, room), size.Y));
-        }
-
-        private static void PlaceCentred(LabelControl label, string text, LayoutRect band)
-        {
-            label.text = text;
-            label.Measure(unbounded);
-
-            Vector2 size = label.DesiredSize;
-            float width = MathF.Min(size.X, band.width);
-            label.Arrange(new LayoutRect(band.x + (band.width - width) * 0.5f, band.y + (band.height - size.Y) * 0.5f, width, size.Y));
-        }
-
-        private PanelControl Pooled(List<PanelControl> pool, Parts layer, int index, PaletteRole role)
-        {
-            while (pool.Count <= index)
-            {
-                PanelControl part = new PanelControl { hitTestable = false };
-                part.PaintOr(null, role);
-                Adopt(layer, part);
-                pool.Add(part);
-            }
-            return pool[index];
-        }
-
-        private LabelControl Label(List<LabelControl> pool, Parts layer, int index, PaletteRole role)
-        {
-            while (pool.Count <= index)
-            {
-                LabelControl label = new LabelControl { hitTestable = false, fontSize = FontSize };
-                label.PaintOr(null, role);
-                Adopt(layer, label);
-                pool.Add(label);
-            }
-            return pool[index];
-        }
-
-        private void Adopt(Parts layer, Control part)
-        {
-            part.parent = layer;
-            layer.children.Add(part);
-            MarkTreeOrderDirty();
-            part.Measure(unbounded);
         }
         #endregion
 
@@ -533,7 +424,7 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 Vector2 origin = Origin;
                 float start = resizeColumn ? origin.X + ColumnLeft(resizeIndex) : origin.Y + RowTop(resizeIndex);
-                float size = MathF.Max(minimumBand, ((resizeColumn ? e.point.X : e.point.Y) - start) / zoom);
+                float size = MathF.Max(minBandSize, ((resizeColumn ? e.point.X : e.point.Y) - start) / zoom);
                 (resizeColumn ? page.columnWidths : page.rowHeights)[resizeIndex] = size;
                 InvalidateLayout();
                 return;

@@ -1,4 +1,5 @@
 using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
@@ -6,24 +7,70 @@ using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using Silk.NET.GLFW;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Notes
 {
-    // A note's properties as rows: dates, palette, layout, and a Markdown note's other frontmatter keys.
-    public class NotePropertiesControl : StackPanelControl
+    // What a property's row shows its value in; the user's own keys can be removed.
+    public enum PropertyEditor : byte
     {
-        // metrics
-        private const int captionSize = 13;
-        private const float keyWidth = 110f;
-        private const float paletteWidth = 180f;
-        private const float rowHeight = 22f;
-        private const float iconSize = 12f;
-        private const float fieldInset = 6f;
+        Text, Palette, Field, Check, UserText, UserField, UserLink, UserCheck
+    }
 
-        private const string appPalette = "App default";
+    // One row of a note's properties.
+    public readonly struct PropertyItem : IListItem
+    {
+        public readonly PropertyEditor editor;
+        public readonly string caption;
+        public readonly string text;
+        public readonly string options;
+        public readonly bool isChecked;
+
+        // what its value changes: apply refuses a text by returning false
+        public readonly Func<string, bool>? apply;
+        public readonly Action<bool>? toggled;
+
+        // its place in the list, as a hand-written note can repeat a key
+        public object Key { get; }
+
+        public bool isPalette => editor == PropertyEditor.Palette;
+        public bool isField => editor == PropertyEditor.Field;
+        public bool isCheck => editor == PropertyEditor.Check;
+        public bool isUserText => editor == PropertyEditor.UserText;
+        public bool isUserField => editor == PropertyEditor.UserField;
+        public bool isUserLink => editor == PropertyEditor.UserLink;
+        public bool isUserCheck => editor == PropertyEditor.UserCheck;
+
+        public PropertyItem(int place, PropertyEditor editor, string caption, string text = "", string options = "", bool isChecked = false,
+            Func<string, bool>? apply = null, Action<bool>? toggled = null)
+        {
+            Key = place;
+            this.editor = editor;
+            this.caption = caption;
+            this.text = text;
+            this.options = options;
+            this.isChecked = isChecked;
+            this.apply = apply;
+            this.toggled = toggled;
+        }
+    }
+
+    // A note's properties as rows: dates, palette, layout, and a Markdown note's other frontmatter keys.
+    [A_XSDType("NoteProperties", "UI")]
+    public sealed class NotePropertiesControl : StackPanelControl
+    {
+        [A_XSDElementProperty("NoPalette", "UI", "What the palette picker calls a note without a palette of its own.")]
+        public string noPalette = "";
 
         private readonly DocumentEditorControl editor;
         private readonly bool markdown;
+
+        // the rows shown
+        private readonly List<PropertyItem> rows = new List<PropertyItem>(16);
+
+        // what a press on a user key's two buttons does
+        private readonly Func<PointerEvent, bool> remove;
+        private readonly Func<PointerEvent, bool> open;
 
         public override bool takesActiveControl => false;
 
@@ -31,66 +78,19 @@ namespace ArctisAurora.Core.UI.Notes
         {
             this.editor = editor;
             this.markdown = markdown;
-            orientation = Orientation.Vertical;
-            Spacing = 4f;
-            padding = new Thickness(0f, 8f);
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            alpha = 0f;
+            remove = Remove;
+            open = Open;
+            ParseXML("note-properties", this);
             Refresh();
         }
 
-        // Rebuilds every row from the note.
+        // Shows the note's properties as they are now.
         public void Refresh()
         {
-            foreach (Entity child in children.ToList()) child.Destroy();
-
-            RichTextDocument document = editor.activeDocument;
-            Row("Created", Caption(Date(document.created)));
-            Row("Modified", Caption(Date(document.modified)));
-
-            DropdownControl palette = new DropdownControl
-            {
-                options = new[] { appPalette }.Concat(Palettes.Names).ToArray(),
-                selected = document.palette ?? appPalette,
-                preferredWidth = paletteWidth,
-                preferredHeight = rowHeight,
-                role = PaletteRole.Field,
-                edgeThickness = new Thickness(1f),
-                edgeRole = PaletteRole.Line,
-                cornerRole = CornerRole.Control
-            };
-            palette.onPicked = picked => editor.SetPalette(picked == appPalette ? null : picked);
-            ShowHandOver(palette);
-            Row("Palette", palette);
-
-            DocumentLayout layout = document.layout;
-            Row("Line height", Number(layout.lineHeight, 0.5f, (l, v) => l.lineHeight = v));
-            Row("Block spacing", Number(layout.blockSpacing, 0f, (l, v) => l.blockSpacing = v));
-            Row("List indent", Number(layout.listIndent, 0f, (l, v) => l.listIndent = v));
-            Row("List markers", Field(string.Join(", ", layout.listLevels.Select(l => l.marker)), SetListMarkers));
-
-            CheckBoxControl locked = new CheckBoxControl
-            {
-                isChecked = document.readOnly,
-                role = PaletteRole.Field,
-                edgeThickness = new Thickness(1f),
-                edgeRole = PaletteRole.Line
-            };
-            locked.onChanged = editor.SetReadOnly;
-            ShowHandOver(locked);
-            Row("Read only", locked);
-
-            if (!markdown) return;
-
-            foreach (Frontmatter.Entry entry in Frontmatter.Entries(document.frontmatter))
-            {
-                if (MarkdownFormat.IsProperty(entry.key)) continue;
-
-                Control value = UserValue(entry);
-                Row(entry.key, entry.key.StartsWith('[') ? value : Cell(value, Remove(entry.key)));
-            }
-
-            Row("Add property", Field(string.Empty, AddProperty));
+            Collect();
+            Fill<PropertyItem>(CollectionsMarshal.AsSpan(rows));
+            for (int i = 0; i < rows.Count; i++)
+                Wire((Control)children[i], rows[i]);
         }
 
         // How the host opens a [[note]] or web link; null shows links as plain values.
@@ -100,73 +100,36 @@ namespace ArctisAurora.Core.UI.Notes
 
         public override bool OnPointerTap(PointerEvent e) => true;
 
-        #region ---- parts ----
-        private void Row(string key, Control value)
+        #region ---- items ----
+        private void Collect()
         {
-            PropertyRow row = new PropertyRow
-            {
-                orientation = Orientation.Horizontal,
-                Spacing = 8f,
-                preferredHeight = rowHeight,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                alpha = 0f
-            };
+            rows.Clear();
+            RichTextDocument document = editor.activeDocument;
+            Add(PropertyEditor.Text, "Created", Date(document.created));
+            Add(PropertyEditor.Text, "Modified", Date(document.modified));
+            rows.Add(new PropertyItem(rows.Count, PropertyEditor.Palette, "Palette", document.palette ?? noPalette,
+                noPalette + "," + string.Join(",", Palettes.Names)));
 
-            LabelControl caption = Caption(key);
-            caption.preferredWidth = keyWidth;
-            caption.horizontalPosition = 0f;
-            caption.role = PaletteRole.MutedInk;
-            row.AddChild(caption);
+            DocumentLayout layout = document.layout;
+            AddNumber("Line height", layout.lineHeight, 0.5f, (l, v) => l.lineHeight = v);
+            AddNumber("Block spacing", layout.blockSpacing, 0f, (l, v) => l.blockSpacing = v);
+            AddNumber("List indent", layout.listIndent, 0f, (l, v) => l.listIndent = v);
+            Add(PropertyEditor.Field, "List markers", string.Join(", ", layout.listLevels.ConvertAll(static l => l.marker)), SetListMarkers);
+            rows.Add(new PropertyItem(rows.Count, PropertyEditor.Check, "Read only", isChecked: document.readOnly, toggled: editor.SetReadOnly));
 
-            if (value.preferredWidth <= 0f) value.widthStar = 1f;
-            value.horizontalPosition = 0f;
-            row.AddChild(value);
-            AddChild(row);
+            if (!markdown) return;
+
+            foreach (Frontmatter.Entry entry in Frontmatter.Entries(document.frontmatter))
+                if (!MarkdownFormat.IsProperty(entry.key)) AddUserKey(entry);
+
+            Add(PropertyEditor.Field, "Add property", string.Empty, AddProperty);
         }
 
-        private static LabelControl Caption(string text) => new LabelControl
-        {
-            fontSize = captionSize,
-            role = PaletteRole.Ink,
-            hitTestable = false,
-            text = text
-        };
+        private void Add(PropertyEditor kind, string caption, string text, Func<string, bool>? apply = null) =>
+            rows.Add(new PropertyItem(rows.Count, kind, caption, text, apply: apply));
 
-        // A field that applies on Enter or when the focus leaves it; a value apply refuses is put back.
-        private TextBoxControl Field(string text, Func<string, bool> apply)
-        {
-            TextBoxControl box = new TextBoxControl
-            {
-                text = text,
-                fontSize = captionSize,
-                preferredHeight = rowHeight,
-                role = PaletteRole.Field,
-                padding = new Thickness(fieldInset, 0f),
-                edgeThickness = new Thickness(1f),
-                edgeRole = PaletteRole.Line,
-                cornerRole = CornerRole.Control
-            };
-
-            string shown = text;
-            void Apply(string value)
-            {
-                if (value == shown) return;
-                if (apply(value)) shown = value;
-                else box.text = shown;
-            }
-
-            box.onCommit = value =>
-            {
-                Apply(value);
-                editor.FocusCaret();
-            };
-            box.onCancel = editor.FocusCaret;
-            box.onBlur = () => Apply(box.text);
-            return box;
-        }
-
-        private TextBoxControl Number(float current, float min, Action<DocumentLayout, float> change) =>
-            Field(current.ToString(CultureInfo.InvariantCulture), value =>
+        private void AddNumber(string caption, float current, float min, Action<DocumentLayout, float> change) =>
+            Add(PropertyEditor.Field, caption, current.ToString(CultureInfo.InvariantCulture), value =>
             {
                 if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) || parsed < min)
                     return false;
@@ -177,34 +140,84 @@ namespace ArctisAurora.Core.UI.Notes
                 return true;
             });
 
-        // A user key's value: a box for true/false, a field with Open for a link, a field otherwise.
-        private Control UserValue(Frontmatter.Entry entry)
+        // A box for true or false, a field with Open for a link, a field otherwise; a TOML table is text that stays.
+        private void AddUserKey(in Frontmatter.Entry entry)
         {
             string key = entry.key;
-            if (!entry.editable) return Caption(entry.value);
+            if (!entry.editable)
+            {
+                Add(key.StartsWith('[') ? PropertyEditor.Text : PropertyEditor.UserText, key, entry.value);
+                return;
+            }
 
             if (!entry.list && entry.value is "true" or "false")
             {
-                CheckBoxControl box = new CheckBoxControl
-                {
-                    isChecked = entry.value == "true",
-                    role = PaletteRole.Field,
-                    edgeThickness = new Thickness(1f),
-                    edgeRole = PaletteRole.Line
-                };
-                box.onChanged = value => editor.SetFrontmatterValue(key, value ? "true" : "false");
-                ShowHandOver(box);
-                return box;
+                rows.Add(new PropertyItem(rows.Count, PropertyEditor.UserCheck, key, isChecked: entry.value == "true",
+                    toggled: value => editor.SetFrontmatterValue(key, value ? "true" : "false")));
+                return;
             }
 
-            TextBoxControl field = Field(entry.value, value => { editor.SetFrontmatterValue(key, value); return true; });
-            string link = entry.value.Trim();
-            bool isLink = (link.StartsWith("[[") && link.EndsWith("]]") && link.IndexOf("]]") == link.Length - 2)
-                          || link.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                          || link.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-            if (!isLink || openLink == null) return field;
+            Add(openLink != null && IsLink(entry.value.Trim()) ? PropertyEditor.UserLink : PropertyEditor.UserField, key, entry.value,
+                value => { editor.SetFrontmatterValue(key, value); return true; });
+        }
 
-            return Cell(field, Button(Caption("Open"), 48f, () => openLink(editor.path, link)));
+        private static bool IsLink(string value) =>
+            (value.StartsWith("[[") && value.EndsWith("]]") && value.IndexOf("]]") == value.Length - 2)
+            || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+        private static string Date(string? stamp) =>
+            DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset time)
+                ? $"{DateFormats.Date(time.LocalDateTime)} {DateFormats.Time(time.LocalDateTime)}"
+                : stamp ?? "-";
+        #endregion
+
+        #region ---- editing ----
+        // Points a row's parts at what its item changes.
+        private void Wire(Control row, in PropertyItem item)
+        {
+            Entity? value = row.FindByName("NoteProperties.Value");
+            if (value is DropdownControl palette)
+            {
+                palette.onPicked = picked => editor.SetPalette(picked == noPalette ? null : picked);
+                ShowHandOver(palette);
+            }
+            else if (value is CheckBoxControl box)
+            {
+                box.onChanged = item.toggled;
+                ShowHandOver(box);
+            }
+            else if (value is TextBoxControl field) WireField(field, item.text, item.apply!);
+
+            WireButton(row, "NoteProperties.Open", open);
+            WireButton(row, "NoteProperties.Remove", remove);
+        }
+
+        private static void WireButton(Control row, string part, Func<PointerEvent, bool> pressed)
+        {
+            if (row.FindByName(part) is not ButtonControl button) return;
+
+            button.RegisterOnRelease(pressed);
+            ShowHandOver(button);
+        }
+
+        // Applies on Enter or when the focus leaves the field; a value apply refuses is put back.
+        private void WireField(TextBoxControl field, string shown, Func<string, bool> apply)
+        {
+            void Apply(string value)
+            {
+                if (value == shown) return;
+                if (apply(value)) shown = value;
+                field.text = shown;
+            }
+
+            field.onCommit = value =>
+            {
+                Apply(value);
+                editor.FocusCaret();
+            };
+            field.onCancel = editor.FocusCaret;
+            field.onBlur = () => Apply(field.text);
         }
 
         private bool AddProperty(string key)
@@ -219,20 +232,20 @@ namespace ArctisAurora.Core.UI.Notes
             return true;
         }
 
-        private ButtonControl Remove(string key) => Button(new IconControl
+        private bool Remove(PointerEvent e)
         {
-            setName = "default",
-            iconName = "close",
-            preferredWidth = iconSize,
-            preferredHeight = iconSize,
-            hitTestable = false,
-            horizontalPosition = 0.5f,
-            verticalPosition = 0.5f
-        }, rowHeight, () =>
-        {
-            editor.SetFrontmatterValue(key, null);
+            if (!ItemList.TryItem(e.target, out PropertyItem item)) return true;
+
+            editor.SetFrontmatterValue(item.caption, null);
             Engine.Post(Refresh);
-        });
+            return true;
+        }
+
+        private bool Open(PointerEvent e)
+        {
+            if (ItemList.TryItem(e.target, out PropertyItem item)) openLink?.Invoke(editor.path, item.text.Trim());
+            return true;
+        }
 
         private bool SetListMarkers(string value)
         {
@@ -248,72 +261,41 @@ namespace ArctisAurora.Core.UI.Notes
             editor.SetLayout(layout);
             return true;
         }
+        #endregion
 
-        private static ButtonControl Button(Control face, float width, Action pressed)
-        {
-            ButtonControl button = new ButtonControl
-            {
-                preferredWidth = width,
-                preferredHeight = rowHeight,
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control,
-                edgeThickness = new Thickness(1f),
-                edgeRole = PaletteRole.Line
-            };
-            button.AddChild(face);
-            button.RegisterOnRelease(_ => { pressed(); return true; });
-            ShowHandOver(button);
-            return button;
-        }
+        #region ---- cursor ----
+        private static readonly Func<PointerEvent, bool> showHand = e => ShowCursor(e.target, CursorShape.Hand);
+        private static readonly Func<PointerEvent, bool> showArrow = e => ShowCursor(e.target, CursorShape.Arrow);
 
         // The hand cursor while the pointer is over a pressable part.
         private static void ShowHandOver(ButtonControl control)
         {
-            control.RegisterOnEnter(_ => { UIEngine.WindowOf(control)?.os.ChangeCursor(CursorShape.Hand); return false; });
-            control.RegisterOnExit(_ => { UIEngine.WindowOf(control)?.os.ChangeCursor(CursorShape.Arrow); return false; });
+            control.RegisterOnEnter(showHand);
+            control.RegisterOnExit(showArrow);
         }
 
-        // Several controls side by side in one row's value slot.
-        private static Control Cell(params Control[] parts)
+        private static bool ShowCursor(Control over, CursorShape shape)
         {
-            PropertyRow cell = new PropertyRow
-            {
-                orientation = Orientation.Horizontal,
-                Spacing = 4f,
-                preferredHeight = rowHeight,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                alpha = 0f
-            };
-
-            foreach (Control part in parts)
-            {
-                if (part.preferredWidth <= 0f) part.widthStar = 1f;
-                part.horizontalPosition = 0f;
-                cell.AddChild(part);
-            }
-            return cell;
+            UIEngine.WindowOf(over)?.os.ChangeCursor(shape);
+            return false;
         }
 
-        private static string Date(string? stamp) =>
-            DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset time)
-                ? $"{DateFormats.Date(time.LocalDateTime)} {DateFormats.Time(time.LocalDateTime)}"
-                : stamp ?? "-";
-
-        // A press on a row's gap leaves the caret's note active.
-        private class PropertyRow : StackPanelControl
+        // A row, or the part of one that holds its value. A press on a row's gap leaves the caret's note active.
+        [A_XSDType("PropertyRow", "UI")]
+        public sealed class PropertyRow : StackPanelControl
         {
             public override bool takesActiveControl => false;
 
             // A text cursor over a field, the arrow elsewhere in the row.
             public override bool OnPointerEnter(PointerEvent e)
             {
-                UIEngine.WindowOf(this)?.os.ChangeCursor(IsInField(e.target) ? CursorShape.IBeam : CursorShape.Arrow);
+                ShowCursor(this, IsInField(e.target) ? CursorShape.IBeam : CursorShape.Arrow);
                 return base.OnPointerEnter(e);
             }
 
             public override bool OnPointerExit(PointerEvent e)
             {
-                UIEngine.WindowOf(this)?.os.ChangeCursor(CursorShape.Arrow);
+                ShowCursor(this, CursorShape.Arrow);
                 return base.OnPointerExit(e);
             }
 

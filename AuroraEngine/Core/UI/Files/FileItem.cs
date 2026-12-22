@@ -21,6 +21,8 @@ namespace ArctisAurora.Core.UI.Files
         public bool isLocked { get; init; }
 
         public bool isCurrent { get; init; }
+        public PaletteRole ground => isCurrent ? PaletteRole.SubField : PaletteRole.Clear;
+        public AccentRole accent => isCurrent ? AccentRole.Row : AccentRole.None;
 
         public bool isFolder => file.type == FileObject.FileType.Directory;
         public string chevron => isOpen ? "chevron-down" : "chevron-right";

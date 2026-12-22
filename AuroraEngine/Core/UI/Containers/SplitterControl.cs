@@ -22,10 +22,7 @@ namespace ArctisAurora.Core.UI.Containers
         private float grabTotal;
         private float grabWeight;
 
-        public SplitterControl()
-        {
-            role = PaletteRole.Line;
-        }
+        public SplitterControl() => ControlParts.Build(this);
 
         public override bool OnPointerEnter(PointerEvent e)
         {

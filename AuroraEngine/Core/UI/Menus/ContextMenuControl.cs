@@ -1,24 +1,47 @@
 using ArctisAurora.Core.Animation;
 using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
-using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Menus
 {
-    // One panel of an open context menu, built from its entries. Never authored, so untagged.
-    public class ContextMenuControl : StackPanelControl
+    // What a menu panel shows for one entry.
+    public readonly struct MenuItem : IListItem
     {
-        private const int captionSize = 13;
+        // its place among the entries
+        private readonly int index;
 
+        public readonly string text;
+        public readonly bool isLine;
+        public readonly bool isContent;
+        public readonly bool isSubmenu;
+        public readonly bool isCentered;
+
+        public object Key => index;
+
+        internal MenuItem(ContextMenuEntry entry, int index, bool isCentered)
+        {
+            this.index = index;
+            this.isCentered = isCentered;
+            isLine = entry is ContextMenuLine;
+            isContent = entry is ContextMenuContent;
+            isSubmenu = entry is ContextMenuSubmenu;
+            text = entry is ContextMenuSubmenu submenu ? submenu.text : entry is ContextMenuButton button ? button.text : "";
+        }
+    }
+
+    // One panel of an open context menu, built from its entries.
+    [A_XSDType("MenuPanel", "UI")]
+    public sealed class ContextMenuControl : StackPanelControl
+    {
         // placement — position is in the origin window's design space, even when hosted in its own
         public int depth;
         public Vector2 position;
         public RenderWindow? window;
         public Row? opener;
-        public bool centered;
 
         // 0 hidden above its anchor, 1 fully slid out
         [A_Animatable(typeof(ArrangeData), nameof(ArrangeData.reveal), LayoutChange.Arrange)]
@@ -32,21 +55,20 @@ namespace ArctisAurora.Core.UI.Menus
             }
         }
 
-        public ContextMenuControl(List<ContextMenuEntry> entries, int depth)
+        public ContextMenuControl(List<ContextMenuEntry> entries, int depth, bool isCentered = false)
         {
             this.depth = depth;
-            clip = "menu-open";
-            orientation = Orientation.Vertical;
-            padding = new Thickness(4f);
-            role = PaletteRole.Ground;
-            cornerRole = CornerRole.Popup;
-            edgeThickness = new Thickness(1f);
-            stopsContextMenu = true;
+            ControlParts.Build(this);
 
-            foreach (ContextMenuEntry entry in entries)
-                AddChild(entry is ContextMenuLine ? Line()
-                       : entry is ContextMenuContent hosted ? hosted.content
-                       : new Row(entry));
+            MenuItem[] shown = new MenuItem[entries.Count];
+            for (int i = 0; i < shown.Length; i++) shown[i] = new MenuItem(entries[i], i, isCentered);
+            Fill<MenuItem>(shown);
+
+            for (int i = 0; i < shown.Length; i++)
+            {
+                if (children[i] is Row row) row.entry = entries[i];
+                else if (entries[i] is ContextMenuContent hosted) children[i].AddChild(hosted.content);
+            }
         }
 
         // At its own position and size, whatever box the root offers, slid up by the unrevealed part and cut at its anchor.
@@ -58,47 +80,14 @@ namespace ArctisAurora.Core.UI.Menus
             ClipSubtree(this, new LayoutRect(at.X, at.Y, DesiredSize.X, DesiredSize.Y - offset));
         }
 
-        // The edge takes the palette's Line alongside the panel's own role.
-        protected override void ApplyRole(PaletteDefinition scheme, uint ground)
-        {
-            base.ApplyRole(scheme, ground);
-            visual.edgePaint = Palettes.Surface(scheme, PaletteRole.Line);
-        }
-
-        private static Control Line() => new PanelControl
-        {
-            preferredWidth = 1f,
-            preferredHeight = 1f,
-            horizontalAlignment = HorizontalAlignment.Stretch,
-            margin = new Thickness(4f, 0f, 4f, 0f),
-            role = PaletteRole.Line
-        };
-
-        // A button or submenu entry: its caption, and an arrow flush right when it opens a submenu.
+        // A button or submenu entry: its caption at its HorizontalPos, and a second child flush right.
+        [A_XSDType("MenuRow", "UI")]
         public sealed class Row : ButtonControl
         {
-            private const float arrowGap = 24f;
+            [A_XSDElementProperty("Spacing", "UI", "Least space between the caption and the child at the right end, in pixels.")]
+            public float spacing;
 
-            public readonly ContextMenuEntry entry;
-            private readonly LabelControl caption;
-            private readonly LabelControl? arrow;
-
-            public Row(ContextMenuEntry entry)
-            {
-                this.entry = entry;
-                padding = new Thickness(4f, 10f, 4f, 10f);
-                cornerRadius = new CornerRadii(4f);
-                stateBinding = "menu-row";
-                edgeRole = PaletteRole.Accent;
-
-                string text = entry is ContextMenuSubmenu submenu ? submenu.text : ((ContextMenuButton)entry).text;
-                caption = new LabelControl { text = text, fontSize = captionSize };
-                AddChild(caption);
-
-                if (entry is not ContextMenuSubmenu) return;
-                arrow = new LabelControl { text = "›", fontSize = captionSize };
-                AddChild(arrow);
-            }
+            public ContextMenuEntry entry { get; internal set; } = null!;
 
             public override bool takesActiveControl => false;
 
@@ -112,10 +101,11 @@ namespace ArctisAurora.Core.UI.Menus
 
             protected override Vector2 MeasureCore(Vector2 availableSize)
             {
-                Vector2 c = caption.Measure(availableSize);
+                Control? arrow = children.Count > 1 ? (Control)children[1] : null;
+                Vector2 c = ((Control)children[0]).Measure(availableSize);
                 Vector2 a = arrow?.Measure(availableSize) ?? Vector2.Zero;
 
-                float w = c.X + (arrow != null ? arrowGap + a.X : 0f) + padding.totalHorizontal;
+                float w = c.X + (arrow != null ? spacing + a.X : 0f) + padding.totalHorizontal;
                 float h = MathF.Max(c.Y, a.Y) + padding.totalVertical;
 
                 arrange.desired = new Vector2(w, h);
@@ -128,12 +118,13 @@ namespace ArctisAurora.Core.UI.Menus
                 WriteArranged(finalRect);
                 LayoutRect inner = finalRect.Shrink(padding);
 
+                Control caption = (Control)children[0];
                 Vector2 c = caption.DesiredSize;
-                float cx = ((ContextMenuControl)parent).centered ? inner.x + (inner.width - c.X) * 0.5f : inner.x;
-                caption.Arrange(new LayoutRect(cx, inner.y + (inner.height - c.Y) * 0.5f, c.X, c.Y));
+                caption.Arrange(new LayoutRect(inner.x + (inner.width - c.X) * caption.horizontalPosition, inner.y + (inner.height - c.Y) * 0.5f, c.X, c.Y));
 
-                if (arrow != null)
+                if (children.Count > 1)
                 {
+                    Control arrow = (Control)children[1];
                     Vector2 a = arrow.DesiredSize;
                     arrow.Arrange(new LayoutRect(inner.x + inner.width - a.X, inner.y + (inner.height - a.Y) * 0.5f, a.X, a.Y));
                 }

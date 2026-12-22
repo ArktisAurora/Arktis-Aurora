@@ -31,15 +31,15 @@ namespace ArctisAurora.Core.UI.Containers
         // what its <Template>s say its items look like, and the items shown
         internal ItemList? items;
 
-        // Takes one <Template> for its items.
-        internal void AddTemplate(ItemTemplate template)
+        // Items built after this are scaled too.
+        internal override void ScaleBy(float factor)
         {
-            if (GetType().GetMethod(nameof(AddChild))!.DeclaringType != typeof(ContainerControl))
-                throw new Exception($"{GetType().Name} places its own children, so it cannot hold a <Template>; put one in a <StackPanel>, <WrapPanel> or <Container>.");
-
-            items ??= new ItemList();
-            items.templates = [.. items.templates, template];
+            base.ScaleBy(factor);
+            if (items != null) items.scale *= factor;
         }
+
+        // Takes the <Template>s for its items.
+        internal void SetTemplates(ItemTemplate[] templates) => items = new ItemList { templates = templates };
 
         // Shows one built <Template> per item, in order, after the children written in its XML.
         public void Fill<T>(ReadOnlySpan<T> shown) where T : struct, IListItem
@@ -48,7 +48,7 @@ namespace ArctisAurora.Core.UI.Containers
             if (items is not ItemList<T> list)
             {
                 if (items.GetType() != typeof(ItemList)) throw new Exception($"'{name}' shows another kind of item than {typeof(T).Name}.");
-                items = list = new ItemList<T>(this, items.templates);
+                items = list = new ItemList<T>(this, items);
             }
             list.Fill(shown);
         }

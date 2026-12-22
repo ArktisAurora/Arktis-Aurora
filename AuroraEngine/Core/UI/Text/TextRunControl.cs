@@ -218,7 +218,9 @@ namespace ArctisAurora.Core.UI.Text
         // authored text
         public readonly TextRunData data;
         public List<StyleSpan> spans => data.spans;
+        [A_XSDElementProperty("FontStyle", "UI", "The face the text is set in.")]
         public FontStyle style = FontStyle.Regular;
+        [A_XSDElementProperty("LineHeight", "UI", "Height of a line as a multiple of the font size.")]
         public float lineHeight = 1.5f;
         // every line's descent, px; 0 centres the font in its line box; TeX's \lineskip between fixed-depth lines, px
         public float baselineDepth;

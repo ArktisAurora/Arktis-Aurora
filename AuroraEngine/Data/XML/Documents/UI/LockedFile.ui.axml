@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An encrypted file's tab before it is unlocked: its name, the password and what went wrong with it. -->
+<LockedFile Role="Ground" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+	<StackPanel Orientation="Vertical" Alpha="0" Width="320" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+		<Label Text="[ENCRYPTED]" FontSize="20" Height="26" HorizontalPos="0"/>
+		<Label Name="LockedFile.File" FontSize="13" Height="18" HorizontalPos="0" Role="MutedInk"/>
+		<TextBox Name="LockedFile.Password" Masked="true" Height="30" HorizontalAlignment="Stretch" Role="SubField" FontSize="15" Padding="0,6,0,8"/>
+		<StackPanel Orientation="Horizontal" Alpha="0" Height="20" Spacing="8">
+			<CheckBox Name="LockedFile.Remember"/>
+			<Label Text="Remember password for this session" FontSize="13" Height="18"/>
+		</StackPanel>
+		<Label Name="LockedFile.Error" Text="Wrong password" FontSize="13" Height="18" HorizontalPos="0" Role="Danger"/>
+		<Button Name="LockedFile.Unlock" Height="26" Padding="12,0" Role="Chrome" CornerRole="Control" HorizontalAlignment="Left">
+			<Label Text="Unlock" FontSize="14" Role="MutedInk"/>
+		</Button>
+	</StackPanel>
+</LockedFile>

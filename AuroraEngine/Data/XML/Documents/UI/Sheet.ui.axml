@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One page of a sheet. Each Parts is one kind of thing it draws, a later one over an earlier; the grid places them,
+	 and only what is in view has one. A fill is painted with its cell's colour, over the black written here. -->
+<SheetGrid HeaderWidth="48" HeaderHeight="20" LineWidth="1" OutlineWidth="2" GripSize="4" MinBandSize="8"
+		   GrowWidth="20" GrowGap="4" SpareRows="100" SpareColumns="26">
+
+	<Parts Name="SheetGrid.Fills">
+		<Template><Panel ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.Lines">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.Cells">
+		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+
+	<!-- the selected range, the active cell, and the field over the cell being edited -->
+	<Panel Name="SheetGrid.Selection" Alpha="0.18" Role="Accent" HitTestable="false"/>
+	<Parts Name="SheetGrid.Outline">
+		<Template><Panel Role="Accent"/></Template>
+	</Parts>
+	<TextBox Name="SheetGrid.Field" FontSize="12" Role="Field"/>
+
+	<!-- the edges a fixed sheet grows by, and the + in the middle of each -->
+	<Panel Name="SheetGrid.GrowRows" CornerRole="Control" Role="Chrome" Gradient="sheet-grow" HitTestable="false"/>
+	<Panel Name="SheetGrid.GrowColumns" CornerRole="Control" Role="Chrome" Gradient="sheet-grow" HitTestable="false"/>
+	<Parts Name="SheetGrid.GrowMarks">
+		<Template><Label Text="+" FontSize="12" Role="MutedInk"/></Template>
+	</Parts>
+
+	<!-- column letters and row numbers -->
+	<Parts Name="SheetGrid.HeaderGround">
+		<Template><Panel Role="Chrome"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.HeaderLines">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.HeaderNames">
+		<Template><Label FontSize="12" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+</SheetGrid>

@@ -34,6 +34,7 @@ foreach ($file in $files) {
 
     $names = @{}
     $freq = 1e7
+    $machine = $null
     $frames = 0
     $firstFrame = $null; $lastFrame = $null
     $frameMs = New-Object System.Collections.Generic.List[double]
@@ -68,7 +69,7 @@ foreach ($file in $files) {
             }
             if ($reader.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
             switch ($reader.LocalName) {
-                'FrameCapture' { $freq = [double]$reader.GetAttribute('Frequency') }
+                'FrameCapture' { $freq = [double]$reader.GetAttribute('Frequency'); $machine = $reader.GetAttribute('Machine') }
                 'N' { $names[$reader.GetAttribute('I')] = $reader.GetAttribute('V') }
                 'Batch' { $dropped += [int]$reader.GetAttribute('Dropped') }
                 'F' {
@@ -108,6 +109,7 @@ foreach ($file in $files) {
     $header = "== $lane - $frames frames"
     if ($frames -gt 0) { $header += " (I $firstFrame..$lastFrame)" }
     if ($dropped -gt 0) { $header += ", $dropped dropped" }
+    if ($machine) { $header += ", $machine" }
     if ($truncated) { $header += ", TRUNCATED" }
     Write-Output $header
     if ($frames -eq 0) { continue }

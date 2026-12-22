@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A note's properties, filled with PropertyItem: a caption, then the value its kind shows, named NoteProperties.Value.
+	 The kinds whose name starts with isUser are a Markdown note's own keys, which can be removed. -->
+<NoteProperties NoPalette="App default" Orientation="Vertical" Spacing="4" Padding="0,8" HorizontalAlignment="Stretch" Alpha="0">
+	<Template When="isPalette">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<Dropdown Name="NoteProperties.Value" Width="180" Height="22" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Bind="Options=options, Selected=text"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isField">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<TextBox Name="NoteProperties.Value" WidthStar="1" Height="22" FontSize="13" Padding="6,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Bind="Text=text"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isCheck">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<CheckBox Name="NoteProperties.Value" Role="Field" EdgeRole="Line" EdgeThickness="1" Bind="Checked=isChecked"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isUserText">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<PropertyRow WidthStar="1" Orientation="Horizontal" Spacing="4" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+				<Label WidthStar="1" FontSize="13" HorizontalPos="0" Role="Ink" HitTestable="false" Bind="Text=text"/>
+				<Button Name="NoteProperties.Remove" Width="22" Height="22" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Icon Width="12" Height="12" Icon="close" HitTestable="false"/>
+				</Button>
+			</PropertyRow>
+		</PropertyRow>
+	</Template>
+	<Template When="isUserField">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<PropertyRow WidthStar="1" Orientation="Horizontal" Spacing="4" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+				<TextBox Name="NoteProperties.Value" WidthStar="1" Height="22" FontSize="13" Padding="6,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Bind="Text=text"/>
+				<Button Name="NoteProperties.Remove" Width="22" Height="22" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Icon Width="12" Height="12" Icon="close" HitTestable="false"/>
+				</Button>
+			</PropertyRow>
+		</PropertyRow>
+	</Template>
+	<Template When="isUserLink">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<PropertyRow WidthStar="1" Orientation="Horizontal" Spacing="4" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+				<TextBox Name="NoteProperties.Value" WidthStar="1" Height="22" FontSize="13" Padding="6,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Bind="Text=text"/>
+				<Button Name="NoteProperties.Open" Width="48" Height="22" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Label FontSize="13" Text="Open" Role="Ink" HitTestable="false"/>
+				</Button>
+				<Button Name="NoteProperties.Remove" Width="22" Height="22" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Icon Width="12" Height="12" Icon="close" HitTestable="false"/>
+				</Button>
+			</PropertyRow>
+		</PropertyRow>
+	</Template>
+	<Template When="isUserCheck">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<PropertyRow WidthStar="1" Orientation="Horizontal" Spacing="4" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+				<CheckBox Name="NoteProperties.Value" Role="Field" EdgeRole="Line" EdgeThickness="1" Bind="Checked=isChecked"/>
+				<Button Name="NoteProperties.Remove" Width="22" Height="22" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Icon Width="12" Height="12" Icon="close" HitTestable="false"/>
+				</Button>
+			</PropertyRow>
+		</PropertyRow>
+	</Template>
+	<Template>
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<Label WidthStar="1" FontSize="13" HorizontalPos="0" Role="Ink" HitTestable="false" Bind="Text=text"/>
+		</PropertyRow>
+	</Template>
+</NoteProperties>

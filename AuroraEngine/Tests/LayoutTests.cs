@@ -146,6 +146,41 @@ namespace ArctisAurora.Tests
             t.Check(MathF.Abs(bar.arrange.subtreeBounds.height - 100f) < 0.01f, $"its bounds are the turned box: {bar.arrange.subtreeBounds.height}");
         }
 
+        [A_XSDActionDependency("Layout.HiddenSubtreeChanges", "Test")]
+        private static IEnumerator<int> HiddenSubtreeChanges(TestContext t)
+        {
+            StackPanelControl root = new StackPanelControl
+            {
+                horizontalAlignment = HorizontalAlignment.Stretch,
+                verticalAlignment = VerticalAlignment.Stretch,
+                padding = new Thickness(60f)
+            };
+            StackPanelControl section = new StackPanelControl();
+            WrapPanelControl tiles = new WrapPanelControl();
+            StackPanelControl turned = new StackPanelControl
+            {
+                preferredWidth = 100f,
+                preferredHeight = 20f,
+                rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI * 0.5f)
+            };
+            tiles.AddChild(turned);
+            tiles.AddChild(new StackPanelControl { preferredWidth = 40f, preferredHeight = 20f });
+            section.AddChild(tiles);
+            root.AddChild(section);
+            t.Show(root);
+            yield return 2;
+            t.Check(tiles.arrange.subtreeBounds.height > tiles.arrangedRect.height, "a turned child pokes out of its panel's box");
+
+            turned.Destroy();
+            section.hidden = true;
+            yield return 2;
+
+            section.hidden = false;
+            yield return 2;
+            t.Check(tiles.arrange.subtreeBounds.height == tiles.arrangedRect.height,
+                $"shown again, the panel's bounds lose the child that went while it was hidden: {tiles.arrange.subtreeBounds.height} of {tiles.arrangedRect.height}");
+        }
+
         [A_XSDActionDependency("Layout.ExpanderOpensToContentHeight", "Test")]
         private static IEnumerator<int> ExpanderOpensToContentHeight(TestContext t)
         {

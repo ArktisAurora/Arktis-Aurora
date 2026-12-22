@@ -7,4 +7,5 @@
 	<Test Action="ItemList.WhenPicksTemplate"/>
 	<Test Action="ItemList.ClickFindsItem"/>
 	<Test Action="ItemList.WrongNamesThrow"/>
+	<Test Action="ItemList.PartsAreReused"/>
 </TestSuite>

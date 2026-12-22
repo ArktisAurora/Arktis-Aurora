@@ -1,4 +1,3 @@
-using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
@@ -12,12 +11,7 @@ namespace ArctisAurora.Core.UI.Planner
     // A ticket's fields in a popup; Enter in any box applies them as one step, Esc or an outside click drops them.
     internal sealed class PlannerTicketPopup
     {
-        // popup sizing
-        private const float width = 320f;
-        private const float rowHeight = 26f;
-        private const float captionWidth = 90f;
-        private const int descriptionRows = 3;
-        private const int fontSize = 14;
+        private const string popup = "planner-ticket";
 
         private const string dayFormat = "yyyy-MM-dd";
         private const string timeFormat = "yyyy-MM-dd HH:mm";
@@ -27,13 +21,14 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly PlannerTicket? ticket;
         private readonly PlannerTicket draft;
         private readonly Guid filedUnder;
-        private readonly TextBoxControl name = new TextBoxControl();
-        private readonly RegexTextControl description = new RegexTextControl();
-        private readonly TextBoxControl start = new TextBoxControl();
-        private readonly TextBoxControl end = new TextBoxControl();
-        private readonly TextBoxControl assignees = new TextBoxControl();
-        private readonly TextBoxControl before = new TextBoxControl();
-        private readonly TextBoxControl after = new TextBoxControl();
+        private readonly Control content;
+        private readonly TextBoxControl name;
+        private readonly RegexTextControl description;
+        private readonly TextBoxControl start;
+        private readonly TextBoxControl end;
+        private readonly TextBoxControl assignees;
+        private readonly TextBoxControl before;
+        private readonly TextBoxControl after;
         private bool done;
 
         private const string noTicket = "(none)";
@@ -45,6 +40,15 @@ namespace ArctisAurora.Core.UI.Planner
             this.ticket = ticket;
             draft = ticket?.Clone() ?? NewTicket(editor, time, category);
             filedUnder = draft.categoryId;
+
+            content = Control.ParseXML(popup);
+            name = (TextBoxControl)content.FindByName("Name");
+            description = (RegexTextControl)content.FindByName("Description");
+            start = (TextBoxControl)content.FindByName("Start");
+            end = (TextBoxControl)content.FindByName("End");
+            assignees = (TextBoxControl)content.FindByName("Assignees");
+            before = (TextBoxControl)content.FindByName("Before");
+            after = (TextBoxControl)content.FindByName("After");
         }
 
         // Opens on a ticket, or on a new one over time (else today) when ticket is null.
@@ -71,112 +75,67 @@ namespace ArctisAurora.Core.UI.Planner
 
         private void Show(Vector2 point)
         {
-            StackPanelControl content = new StackPanelControl { alpha = 0f, Spacing = 4f, horizontalAlignment = HorizontalAlignment.Stretch };
-            content.AddChild(Row("Name", Box(name, draft.name)));
+            Box(name, draft.name);
 
             description.text = draft.description;
-            description.fontSize = fontSize;
-            description.role = PaletteRole.Field;
-            description.widthStar = 1f;
-            description.minHeight = rowHeight * descriptionRows;
             description.onCommit = _ => Finish();
             description.onCancel = Cancel;
-            content.AddChild(Row("Description", description));
 
             List<PlannerCategory> categories = editor.document.categories;
-            DropdownControl category = new DropdownControl
-            {
-                preferredHeight = rowHeight,
-                widthStar = 1f,
-                role = PaletteRole.SubField,
-                cornerRole = CornerRole.Control,
-                options = categories.Select(c => c.name).ToList(),
-                selected = editor.document.CategoryOf(draft).name
-            };
-            category.onPicked = picked => draft.categoryId = categories.First(c => c.name == picked).id;
-            content.AddChild(Row("Category", category));
-            content.AddChild(Row("Start", Box(start, Format(draft.time, false))));
-            content.AddChild(Row("End", Box(end, Format(draft.time, true))));
-            content.AddChild(Row("Assignees", Box(assignees, string.Join(", ", draft.assignees.Select(user => user.name)))));
-            content.AddChild(Row("Before", Box(before, FormatAttachments(draft, true))));
-            content.AddChild(Row("After", Box(after, FormatAttachments(draft, false))));
+            string[] categoryNames = new string[categories.Count];
+            for (int i = 0; i < categoryNames.Length; i++)
+                categoryNames[i] = categories[i].name;
+            DropdownControl category = (DropdownControl)content.FindByName("Category");
+            category.options = categoryNames;
+            category.selected = editor.document.CategoryOf(draft).name;
+            category.onPicked = picked => draft.categoryId = categories[Array.IndexOf(categoryNames, picked)].id;
+            Box(start, Format(draft.time, false));
+            Box(end, Format(draft.time, true));
+            string[] people = new string[draft.assignees.Count];
+            for (int i = 0; i < people.Length; i++)
+                people[i] = draft.assignees[i].name;
+            Box(assignees, string.Join(", ", people));
+            Box(before, FormatAttachments(draft, true));
+            Box(after, FormatAttachments(draft, false));
 
             PlannerDocument document = editor.document;
             PlannerTicket self = ticket ?? draft;
-            List<PlannerTicket> leaders = document.tickets.Where(other => !ReferenceEquals(other, self) && !document.Upstream(self, other)).ToList();
-            DropdownControl follows = new DropdownControl
-            {
-                preferredHeight = rowHeight,
-                widthStar = 1f,
-                role = PaletteRole.SubField,
-                cornerRole = CornerRole.Control,
-                options = leaders.Select(t => t.name).Prepend(noTicket).ToList(),
-                selected = draft.follows is Guid id && document.Find(id) is PlannerTicket leader ? leader.name : noTicket
-            };
-            follows.onPicked = picked => draft.follows = picked == noTicket ? null : leaders.First(t => t.name == picked).id;
-            content.AddChild(Row("Follows", follows));
+            List<PlannerTicket> tickets = document.tickets;
+            List<PlannerTicket> leaders = new List<PlannerTicket>(tickets.Count);
+            for (int i = 0; i < tickets.Count; i++)
+                if (!ReferenceEquals(tickets[i], self) && !document.Upstream(self, tickets[i])) leaders.Add(tickets[i]);
+            string[] leaderNames = new string[leaders.Count + 1];
+            leaderNames[0] = noTicket;
+            for (int i = 1; i < leaderNames.Length; i++)
+                leaderNames[i] = leaders[i - 1].name;
+            DropdownControl follows = (DropdownControl)content.FindByName("Follows");
+            follows.options = leaderNames;
+            follows.selected = draft.follows is Guid id && document.Find(id) is PlannerTicket leader ? leader.name : noTicket;
+            follows.onPicked = picked => draft.follows = picked == noTicket ? null : leaders[Array.IndexOf(leaderNames, picked) - 1].id;
 
-            ColorPickerControl picker = new ColorPickerControl { hex = editor.document.ColorOf(draft) };
+            ColorPickerControl picker = (ColorPickerControl)content.FindByName("Colour");
+            picker.hex = editor.document.ColorOf(draft);
             picker.onPicked = hex => draft.colorHex = hex;
-            content.AddChild(Row("Colour", picker));
 
-            content.AddChild(Row("Created by", new LabelControl
-            {
-                text = draft.creator?.name ?? "unknown",
-                fontSize = fontSize,
-                role = PaletteRole.MutedInk,
-                hitTestable = false,
-                verticalPosition = 0.5f
-            }));
+            ((LabelControl)content.FindByName("Creator")).text = draft.creator?.name ?? "unknown";
 
-            ButtonControl apply = new ButtonControl { preferredHeight = rowHeight, padding = new Thickness(12f, 0f), horizontalAlignment = HorizontalAlignment.Right };
-            apply.PaintOr(null, PaletteRole.Accent);
-            apply.AddChild(new LabelControl { text = "Apply", fontSize = fontSize, role = PaletteRole.Ink, hitTestable = false, verticalPosition = 0.5f });
-            apply.RegisterOnPress(e =>
+            content.FindByName("Apply").RegisterOnPress(e =>
             {
                 if (e.button != PointerEvent.leftButton) return false;
                 Finish();
                 return true;
             });
-            content.AddChild(apply);
-            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(content) }, from, point, width, onClosed: Cancel);
+            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(content) }, from, point, onClosed: Cancel);
 
             UIEngine.SetActiveControl(name);
             name.Focus();
         }
 
-        private TextBoxControl Box(TextBoxControl box, string text)
+        private void Box(TextBoxControl box, string text)
         {
             box.text = text;
-            box.preferredHeight = rowHeight;
-            box.fontSize = fontSize;
-            box.role = PaletteRole.Field;
-            box.widthStar = 1f;
             box.onCommit = _ => Finish();
             box.onCancel = Cancel;
-            return box;
-        }
-
-        private static Control Row(string caption, Control field)
-        {
-            StackPanelControl row = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch
-            };
-            row.AddChild(new LabelControl
-            {
-                text = caption,
-                fontSize = fontSize,
-                role = PaletteRole.MutedInk,
-                hitTestable = false,
-                preferredWidth = captionWidth,
-                preferredHeight = rowHeight,
-                verticalPosition = 0.5f
-            });
-            row.AddChild(field);
-            return row;
         }
 
         private void Finish()

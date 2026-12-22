@@ -7,8 +7,9 @@ description: Work out how to make Aurora code faster and in what order — a cos
 
 An optimisation is a prediction, then a measurement that checks it. This skill makes the prediction: what the
 hot path costs, every change that could cut it, what each one saves, and the order to do them in. Measuring is
-`aurora-perf`; writing the code is `aurora-code`, whose rules are cited here by number and not repeated. This
-machine's costs and the math rewrites are in `costs.md` beside this file.
+`aurora-perf`; writing the code is `aurora-code`, whose rules are cited here by number and not repeated. Beside this
+file: `costs.md`, what operations cost on each of our machines and the math rewrites; `bench/`, which times a few lines
+of code on their own.
 
 ## Out of the ranking
 - Threading of any kind — workers, `Jobs.For`, parallel loops, pipelining (`aurora-code`, Scope). A slow system
@@ -24,9 +25,12 @@ From an `aurora-perf` capture of Release+`PROFILE`, 3 runs, steady-state frames 
 - per zone: ms per frame, calls per frame, worst-frame KB; counters (`#name /frame`) for the sizes
 - the limit it must fit: the 3.3 ms frame (`aurora-code`, Scope), the perf test's `<Budget>`, or its row in
   `Internal/DOCUMENTATION/Spec/Engine/frame-budget.md`
+- the CPU, which `summarize.ps1` prints in each thread's header. We have two, and they differ in clock, cache and
+  AVX-512, so a number from one says nothing exact about the other. Use that CPU's section of `costs.md`.
 
-A zone that covers the whole step says nothing about where inside it the time goes. Add zones around the
-candidate regions (`aurora-perf` §6), capture again, and work from those. Never split a zone's time by guessing.
+A zone that covers the whole step says nothing about where inside it the time goes. Never split a zone's time by
+guessing. Sample it first with `dotnet-trace` (`aurora-perf` § Split a zone), which changes no code; then, for the
+regions it points at, add zones (`aurora-perf` §6), capture again, and work from those.
 
 Code that does not exist yet has no measurement: build §2's model alone, label every number **predicted**, and
 measure the first version before ranking changes to it.
@@ -48,9 +52,27 @@ Then the bound: cycles of arithmetic against cycles of memory — bytes over the
 lives in, or misses × latency for random access. The larger one is what a change has to cut. Vectorizing
 memory-bound code saves nothing; shrinking the data of compute-bound code saves nothing.
 
-Check the model against the measurement: its cycles at ~5 GHz (1 ms ≈ 5 M cycles) should land within ~2× of the
+Check the model against the measurement: its cycles at that CPU's clock (`costs.md`) should land within ~2× of the
 zone's ms. If they don't, the model is missing something — the JIT tier (`aurora-perf` §5), a hidden allocation,
 a call that didn't inline — and ranking on it ranks a guess.
+
+### Time a few lines on their own
+When the model needs a cost that `costs.md` doesn't have, or two forms of one loop have to be compared:
+
+```bash
+bash .claude/skills/aurora-optimize/bench/bench.sh "<scratchpad>/<name>"
+```
+
+- The folder holds only your `Program.cs`; the comment at the top of `bench.sh` shows its shape. `--ref <project>`
+  reaches the repository's public types; anything internal is copied in.
+- Each row gives the median ns and cycles of one operation, the lowest and highest sample, and the bytes per call.
+- `--asm <Method>` prints the machine code: whether a call inlined, a branch became a select, a bounds check went, a
+  loop used vectors. It is the answer to "does the JIT already do this", which is never to be guessed.
+- Default is fully optimized code without profile data. `--tiered` runs the JIT as the app does and is the one to quote
+  for virtual calls, which profile data makes much cheaper.
+- Nothing else may be running: a build beside it slows the clock and fills the cache.
+- A small benchmark has the caches and the branch predictor to itself. It ranks two forms of a loop; what the app gains
+  is still measured in the app.
 
 ## 3. List the candidates
 Walk the ladder for each region. It says where to look, in the order each rung usually pays; §4 ranks by
@@ -60,13 +82,17 @@ predicted saving, not by rung.
    not change, reject the cheapest case first (`aurora-code` 40), shrink the data before the costly stage (41).
 2. **Lower the growth.** A better algorithm or structure: sort once and binary-search, prefix sums for range
    queries, a dictionary for keyed lookups (`aurora-code` 10), an incremental update instead of a recompute.
-3. **Rewrite the math.** Fewer and cheaper operations for the same result: `costs.md` § Math rewrites.
-4. **Cut memory traffic.** Flat contiguous arrays (`aurora-code` 8, 9), pool columns read in order, smaller types,
+3. **Use what .NET already has.** Span searches and `SearchValues` use the widest vectors the CPU has; frozen collections
+   and vector math are there too: `costs.md` § Already in .NET. Nothing that needs a package.
+4. **Rewrite the math.** Fewer and cheaper operations for the same result: `costs.md` § Math rewrites.
+5. **Cut memory traffic.** Flat contiguous arrays (`aurora-code` 8, 9), pool columns read in order, smaller types,
    fused passes over the same data, no pointer chasing; allocations removed (`aurora-code` 1–5).
-5. **Cut branches and calls.** Branchless selects, data sorted so a branch runs one way for long stretches,
-   concrete types in data loops (`aurora-code` 34), bounds checks the JIT can drop (`aurora-code` 38).
-6. **SIMD.** Only once the data is contiguous (rung 4): Vector512, Vector256 and Vector128 tiers over a scalar
-   fallback, each tier verified on its own.
+6. **Cut branches and calls.** Masks, data sorted so a branch runs one way for long stretches (`Math.Min` and `?:`
+   still branch: `costs.md` § Branches), concrete types in data loops (`aurora-code` 34), bounds checks the JIT can
+   drop (`aurora-code` 38).
+7. **SIMD by hand.** Only once the data is contiguous (rung 5): Vector512, Vector256 and Vector128 tiers over a scalar
+   fallback, each tier verified on its own. `DOTNET_EnableAVX2=0` in the environment forces the Vector128 tier. The
+   laptop has no AVX-512, so a Vector512 tier is verified and timed on the desktop.
 
 ## 4. Predict and rank
 For each candidate:

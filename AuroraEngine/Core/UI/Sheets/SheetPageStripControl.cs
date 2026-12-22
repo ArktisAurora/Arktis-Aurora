@@ -1,162 +1,139 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
+using ArctisAurora.EngineWork;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Sheets
 {
-    // The page tabs under a sheet: one per page, the shown one lit, a button adding a page, and the layer panel's button.
-    public class SheetPageStripControl : StackPanelControl
+    // One page's tab.
+    public readonly struct PageItem : IListItem
     {
-        public const float stripHeight = 26f;
-        private const int fontSize = 13;
-        private const float tabInset = 12f;
-        private const float menuInset = 4f;
+        public readonly SheetPage page;
+        public readonly int index;
+        public readonly string name;
+        public readonly PaletteRole ground;
+        public readonly PaletteRole ink;
 
-        private readonly SheetEditorControl editor;
-        private readonly StackPanelControl row = new StackPanelControl { orientation = Orientation.Horizontal, Spacing = 1f, alpha = 0f };
+        public object Key => page;
 
-        // the pages and names the tabs were built from
-        private readonly List<(SheetPage page, string name)> built = new List<(SheetPage, string)>();
-        private readonly List<PageTab> tabs = new List<PageTab>();
+        public PageItem(SheetPage page, int index, bool isShown)
+        {
+            this.page = page;
+            this.index = index;
+            name = page.name;
+            ground = isShown ? PaletteRole.Surface : PaletteRole.Chrome;
+            ink = isShown ? PaletteRole.Ink : PaletteRole.MutedInk;
+        }
+    }
+
+    // The page tabs under a sheet: one per page, the shown one lit, a button adding a page, and the layer panel's button.
+    [A_XSDType("SheetPageStrip", "UI")]
+    public sealed class SheetPageStripControl : StackPanelControl
+    {
+        [A_XSDElementProperty("MenuInset", "UI", "How far the layer panel sits inside its menu's edge, in pixels.")]
+        public float menuInset;
+
+        private SheetEditorControl editor = null!;
+        private ContainerControl tabs = null!;
+
+        // what a press and a double click on a tab do
+        private readonly Func<PointerEvent, bool> show;
+        private readonly Func<PointerEvent, bool> rename;
 
         static SheetPageStripControl() => ContextMenus.Register("sheet-page", new ContextMenu
         {
             entries =
             {
-                new ContextMenuButton("Rename", () => TargetTab()?.BeginRename()),
-                new ContextMenuButton("Delete", () => { if (TargetTab() is PageTab tab) tab.strip.editor.DeletePage(tab.index); }),
-                new ContextMenuButton("Export as CSV", () => { if (TargetTab() is PageTab tab) tab.strip.editor.ExportPage(tab.index); })
+                new ContextMenuButton("Rename", () => StripOf(ContextMenus.target)?.BeginRename(ContextMenus.target)),
+                new ContextMenuButton("Delete", () =>
+                {
+                    if (ItemList.TryItem(ContextMenus.target, out PageItem item)) StripOf(ContextMenus.target)?.editor.DeletePage(item.index);
+                }),
+                new ContextMenuButton("Export as CSV", () =>
+                {
+                    if (ItemList.TryItem(ContextMenus.target, out PageItem item)) StripOf(ContextMenus.target)?.editor.ExportPage(item.index);
+                })
             }
         });
 
-        public SheetPageStripControl(SheetEditorControl editor)
+        public SheetPageStripControl()
         {
-            this.editor = editor;
-            orientation = Orientation.Horizontal;
-            Spacing = 1f;
-            preferredHeight = stripHeight;
-            horizontalAlignment = HorizontalAlignment.Stretch;
-            stopsContextMenu = true;
-            PaintOr(null, PaletteRole.Chrome);
+            show = ShowPage;
+            rename = e => e.tapCount == 2 && BeginRename(e.target);
+        }
 
-            ButtonControl add = new ButtonControl { preferredHeight = stripHeight, padding = new Thickness(tabInset, 0f) };
-            add.PaintOr(null, PaletteRole.Chrome);
-            add.AddChild(new LabelControl { text = "+", fontSize = fontSize, role = PaletteRole.MutedInk, hitTestable = false, verticalPosition = 0.5f });
-            add.RegisterOnPress(e =>
+        // Wires the parts to the editor whose pages they show.
+        internal void Attach(SheetEditorControl owner)
+        {
+            editor = owner;
+            tabs = (ContainerControl)FindByName("SheetPageStrip.Tabs");
+            ((Control)FindByName("SheetPageStrip.Add")).RegisterOnPress(e =>
             {
                 if (e.button != PointerEvent.leftButton) return false;
                 editor.AddPage();
                 return true;
             });
 
-            ButtonControl layers = new ButtonControl { preferredHeight = stripHeight, padding = new Thickness(tabInset, 0f) };
-            layers.PaintOr(null, PaletteRole.Chrome);
-            layers.AddChild(new LabelControl { text = "Layers", fontSize = fontSize, role = PaletteRole.MutedInk, hitTestable = false, verticalPosition = 0.5f });
+            Control layers = (Control)FindByName("SheetPageStrip.Layers");
             layers.RegisterOnPress(e =>
             {
                 if (e.button != PointerEvent.leftButton) return false;
                 OpenLayers(layers);
                 return true;
             });
-
-            AddChild(row);
-            AddChild(add);
-            AddChild(new PanelControl { widthStar = 1f, alpha = 0f, hitTestable = false });
-            AddChild(layers);
         }
 
         // The layer panel, opened upward from the button so it stays over the sheet.
-        private void OpenLayers(ButtonControl owner)
+        private void OpenLayers(Control button)
         {
             SheetLayersControl panel = new SheetLayersControl(editor);
-            float height = panel.Measure(new Vector2(SheetLayersControl.panelWidth, float.MaxValue)).Y + menuInset * 2f;
-            float width = SheetLayersControl.panelWidth + menuInset * 2f;
-            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(panel) }, owner,
-                new Vector2(owner.arrangedRect.Right - width, owner.arrangedRect.y - height), width);
+            float height = panel.Measure(new Vector2(panel.preferredWidth, float.MaxValue)).Y + menuInset * 2f;
+            float width = panel.preferredWidth + menuInset * 2f;
+            ContextMenus.Open(new List<ContextMenuEntry> { new ContextMenuContent(panel) }, button,
+                new Vector2(button.arrangedRect.Right - width, button.arrangedRect.y - height));
         }
 
-        // Rebuilds the tabs when pages or names moved; otherwise only relights the shown one.
+        // Shows the document's pages as they are now.
         public void Sync()
         {
             List<SheetPage> pages = editor.document.pages;
-            bool same = built.Count == pages.Count;
-            for (int i = 0; same && i < pages.Count; i++)
-                same = ReferenceEquals(built[i].page, pages[i]) && built[i].name == pages[i].name;
+            PageItem[] items = new PageItem[pages.Count];
+            for (int i = 0; i < items.Length; i++)
+                items[i] = new PageItem(pages[i], i, i == editor.pageIndex);
+            tabs.Fill<PageItem>(items);
 
-            if (!same) Rebuild(pages);
-            for (int i = 0; i < tabs.Count; i++)
-                tabs[i].Light(i == editor.pageIndex);
-        }
-
-        private void Rebuild(List<SheetPage> pages)
-        {
-            foreach (PageTab tab in tabs)
-                tab.Destroy();
-            built.Clear();
-            tabs.Clear();
-
-            for (int i = 0; i < pages.Count; i++)
+            for (int i = 0; i < items.Length; i++)
             {
-                built.Add((pages[i], pages[i].name));
-                PageTab tab = new PageTab(this, i, pages[i].name);
-                tabs.Add(tab);
-                row.AddChild(tab);
+                Control tab = (Control)tabs.children[i];
+                tab.RegisterOnPress(show);
+                tab.RegisterOnTap(rename);
             }
         }
 
-        private static PageTab? TargetTab()
+        private bool ShowPage(PointerEvent e)
         {
-            for (Control? control = ContextMenus.target; control != null; control = control.parent as Control)
-                if (control is PageTab tab) return tab;
+            if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out PageItem item)) return false;
+
+            Engine.Post(() => { if (!destroyed) editor.ShowPage(editor.document.pages.IndexOf(item.page)); });
+            return true;
+        }
+
+        private bool BeginRename(Control? on)
+        {
+            if (!ItemList.TryItem(on, out PageItem item)) return false;
+
+            Control tab = (Control)tabs.children[item.index];
+            ((EditableLabelControl)tab.FindByName("SheetPageStrip.Caption")).BeginEdit(name => editor.RenamePage(item.index, name));
+            return true;
+        }
+
+        private static SheetPageStripControl? StripOf(Control? control)
+        {
+            for (; control != null; control = control.parent as Control)
+                if (control is SheetPageStripControl strip) return strip;
             return null;
-        }
-
-        // One page's tab: a press shows it, a double click or the menu renames it.
-        private sealed class PageTab : ButtonControl
-        {
-            public readonly SheetPageStripControl strip;
-            public readonly int index;
-            private readonly EditableLabelControl caption;
-            private bool? lit;
-
-            public PageTab(SheetPageStripControl strip, int index, string name)
-            {
-                this.strip = strip;
-                this.index = index;
-                contextMenu = "sheet-page";
-                stopsContextMenu = true;
-                preferredHeight = stripHeight;
-                padding = new Thickness(tabInset, 0f);
-
-                caption = new EditableLabelControl { verticalPosition = 0.5f };
-                caption.AddChild(new LabelControl { text = name, fontSize = fontSize });
-                AddChild(caption);
-                RegisterOnTap(e =>
-                {
-                    if (e.tapCount != 2) return false;
-                    BeginRename();
-                    return true;
-                });
-            }
-
-            public void Light(bool on)
-            {
-                if (lit == on) return;
-                lit = on;
-                PaintOr(null, on ? PaletteRole.Surface : PaletteRole.Chrome);
-                caption.label.role = on ? PaletteRole.Ink : PaletteRole.MutedInk;
-            }
-
-            public void BeginRename() => caption.BeginEdit(name => strip.editor.RenamePage(index, name));
-
-            public override bool OnPointerPress(PointerEvent e)
-            {
-                base.OnPointerPress(e);
-                if (e.button == PointerEvent.leftButton) strip.editor.ShowPage(index);
-                return true;
-            }
         }
     }
 }

@@ -7,6 +7,7 @@
 	<Test Action="Input.DragMovesSplitter"/>
 	<Test Action="Input.RepeatJoinsUndoStep"/>
 	<Test Action="Input.DropdownInsidePopup"/>
+	<Test Action="Input.PressSlidesOntoPart"/>
 	<Test Action="Input.SourceSubmenu"/>
 	<Test Action="Input.DropToggles"/>
 </TestSuite>

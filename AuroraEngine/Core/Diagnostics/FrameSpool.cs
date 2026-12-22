@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Xml;
 using ArctisAurora.Core.Registry;
@@ -485,10 +487,27 @@ namespace ArctisAurora.Core.Diagnostics
             Attribute(writer, "Frequency", Stopwatch.Frequency);
             writer.xml.WriteAttributeString("Started", _sessionStarted.ToString("o", CultureInfo.InvariantCulture));
             writer.xml.WriteAttributeString("Mode", _mode);
+            writer.xml.WriteAttributeString("Machine", CpuName());
             if (_requested > 0) Attribute(writer, "Requested", _requested);
 
             _writers[thread] = writer;
             return writer;
+        }
+
+        // The CPU's own name, or its architecture where there is none to read.
+        private static string CpuName()
+        {
+            if (!X86Base.IsSupported) return RuntimeInformation.ProcessArchitecture.ToString();
+            Span<int> name = stackalloc int[12];
+            for (int leaf = 0; leaf < 3; leaf++)
+            {
+                (int eax, int ebx, int ecx, int edx) = X86Base.CpuId(unchecked((int)0x80000002) + leaf, 0);
+                name[leaf * 4] = eax;
+                name[leaf * 4 + 1] = ebx;
+                name[leaf * 4 + 2] = ecx;
+                name[leaf * 4 + 3] = edx;
+            }
+            return Encoding.ASCII.GetString(MemoryMarshal.AsBytes(name)).Trim('\0', ' ');
         }
 
         private static string SessionDirectory()

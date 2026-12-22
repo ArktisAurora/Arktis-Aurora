@@ -3,7 +3,6 @@ using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Text;
 using System.Numerics;
 
 namespace Carbon.Editor.CustomControls
@@ -17,37 +16,38 @@ namespace Carbon.Editor.CustomControls
         #region properties
         // lane metrics
         [A_XSDElementProperty("MaxBars", "UI", "Most bars a lane draws; beyond it one bar covers several frames.")]
-        public int maxBars = 200;
+        public int maxBars;
 
         [A_XSDElementProperty("LaneSpacing", "UI", "Space between lanes in pixels.")]
-        public float laneSpacing = 6f;
+        public float laneSpacing;
 
         [A_XSDElementProperty("LabelWidth", "UI", "Width of the thread name column in pixels.")]
-        public float labelWidth = 64f;
+        public float labelWidth;
 
         [A_XSDElementProperty("BarGap", "UI", "Space between bars in pixels.")]
-        public float barGap = 1f;
-
-        [A_XSDElementProperty("LabelFontSize", "UI", "Font size of a lane's thread name.")]
-        public int labelFontSize = 12;
-
-        // palette
-        [A_XSDElementProperty("BarColorHex", "UI", "Ground of a frame bar.")]
-        public string barColorHex = "#C9C6BC";
-
-        [A_XSDElementProperty("SelectedBarColorHex", "UI", "Ground of the selected frame's bar.")]
-        public string selectedBarColorHex = "#C4622B";
-
-        [A_XSDElementProperty("LabelColorHex", "UI", "Text color of a lane's thread name.")]
-        public string labelColorHex = "#918F87";
+        public float barGap;
         #endregion
 
-        // A thread's row: its bars, and which frame each bar stands for.
+        // What a bar's looks depend on.
+        private readonly struct BarPart
+        {
+            public readonly bool isSelected;
+
+            public BarPart(bool isSelected)
+            {
+                this.isSelected = isSelected;
+            }
+        }
+
+        // what it draws, in FrameStrip.ui.axml
+        private readonly PartsControl bars;
+        private readonly PartsControl laneNames;
+
+        // A thread's row, and which frame each of its bars stands for.
         private sealed class Lane
         {
+            public string name = string.Empty;
             public CapturedThread? thread;
-            public LabelControl label = null!;
-            public PanelControl[] bars = Array.Empty<PanelControl>();
             public int[] frames = Array.Empty<int>();
             public long[] durations = Array.Empty<long>();
             public int columns = 1;
@@ -60,7 +60,6 @@ namespace Carbon.Editor.CustomControls
         // selection
         private CapturedThread? _selectedThread;
         private int _selectedFrame = -1;
-        private PanelControl? _highlighted;
 
         // alignment against the counterpart
         private int _offset;
@@ -72,16 +71,19 @@ namespace Carbon.Editor.CustomControls
 
         public CapturedThread? SelectedThread => _selectedThread;
 
+        public FrameStripControl()
+        {
+            ParseXML("frame-strip", this);
+            bars = (PartsControl)FindByName("FrameStrip.Bars");
+            laneNames = (PartsControl)FindByName("FrameStrip.LaneNames");
+        }
+
         // Replaces every lane. A counterpart lines lanes and frame columns up with the strip it is compared against.
         public void SetSession(CaptureSession? session, CaptureSession? counterpart = null)
         {
-            foreach (Entity child in children.ToArray())
-                child.Destroy();
-
             _lanes.Clear();
             _selectedThread = null;
             _selectedFrame = -1;
-            _highlighted = null;
             Session = session;
 
             if (session != null)
@@ -111,45 +113,29 @@ namespace Carbon.Editor.CustomControls
 
             Lane lane = new Lane
             {
+                name = name,
                 thread = thread,
                 columns = columns,
-                bars = new PanelControl[count],
                 frames = new int[count],
-                durations = new long[count],
-                label = new LabelControl
-                {
-                    text = name,
-                    fontSize = labelFontSize,
-                    colorHex = labelColorHex,
-                    horizontalPosition = 0f,
-                    hitTestable = false
-                }
+                durations = new long[count]
             };
-
-            for (int bar = 0; bar < count; bar++)
-            {
-                PanelControl panel = new PanelControl { colorHex = barColorHex, hitTestable = false };
-                lane.bars[bar] = panel;
-                AddChild(panel);
-            }
 
             if (other != null)
                 foreach (CapturedFrame frame in other.frames)
                     if (frame.duration > lane.reference) lane.reference = frame.duration;
 
-            AddChild(lane.label);
             Bucket(lane);
             return lane;
         }
 
-        private int From(Lane lane, int bar) => (int)((long)bar * lane.columns / lane.bars.Length) - _offset;
+        private int From(Lane lane, int bar) => (int)((long)bar * lane.columns / lane.frames.Length) - _offset;
 
         // one bucket per bar, standing for its longest frame
         private void Bucket(Lane lane)
         {
             lane.longest = 1;
 
-            for (int bar = 0; bar < lane.bars.Length; bar++)
+            for (int bar = 0; bar < lane.frames.Length; bar++)
             {
                 int from = From(lane, bar);
                 int to = From(lane, bar + 1);
@@ -173,7 +159,6 @@ namespace Carbon.Editor.CustomControls
             foreach (Lane lane in _lanes)
                 Bucket(lane);
 
-            Highlight();
             InvalidateLayout();
         }
 
@@ -212,25 +197,11 @@ namespace Carbon.Editor.CustomControls
         {
             _selectedThread = thread;
             _selectedFrame = frame;
-            Highlight();
+            InvalidateArrange();
         }
 
-        private void Highlight()
-        {
-            if (_highlighted != null) _highlighted.colorHex = barColorHex;
-            _highlighted = null;
-
-            Lane? lane = _selectedThread != null ? _lanes.Find(l => l.thread == _selectedThread) : null;
-            if (lane == null) return;
-
-            for (int bar = 0; bar < lane.bars.Length; bar++)
-                if (_selectedFrame >= From(lane, bar) && _selectedFrame < From(lane, bar + 1))
-                {
-                    _highlighted = lane.bars[bar];
-                    _highlighted.colorHex = selectedBarColorHex;
-                    return;
-                }
-        }
+        private bool IsSelected(Lane lane, int bar) =>
+            _selectedThread != null && lane.thread == _selectedThread && _selectedFrame >= From(lane, bar) && _selectedFrame < From(lane, bar + 1);
 
         // The bars are not hit-testable, so the strip maps the point itself.
         public override bool OnPointerPress(PointerEvent e)
@@ -248,8 +219,8 @@ namespace Carbon.Editor.CustomControls
             float plotX = inner.x + labelWidth;
             float plotWidth = MathF.Max(1, inner.Right - plotX);
 
-            int bar = (int)((e.point.X - plotX) / plotWidth * lane.bars.Length);
-            Select(lane, lane.frames[Math.Clamp(bar, 0, lane.bars.Length - 1)]);
+            int bar = (int)((e.point.X - plotX) / plotWidth * lane.frames.Length);
+            Select(lane, lane.frames[Math.Clamp(bar, 0, lane.frames.Length - 1)]);
             return true;
         }
 
@@ -268,7 +239,9 @@ namespace Carbon.Editor.CustomControls
 
         protected override void ArrangeCore(LayoutRect finalRect)
         {
-            base.ArrangeCore(finalRect);
+            WriteArranged(finalRect);
+            bars.Arrange(finalRect);
+            laneNames.Arrange(finalRect);
 
             LayoutRect inner = finalRect.Shrink(padding);
             float laneHeight = LaneHeight(inner);
@@ -280,26 +253,25 @@ namespace Carbon.Editor.CustomControls
                 Lane lane = _lanes[i];
                 float top = inner.y + i * (laneHeight + laneSpacing);
 
-                lane.label.Arrange(new LayoutRect(inner.x, top, labelWidth, labelFontSize + 2));
+                PartsControl.PlaceTop(laneNames.Next(new TextPart(lane.name)), new LayoutRect(inner.x, top, labelWidth, laneHeight));
 
                 float longest = lane.reference > 0 ? lane.longest + (lane.reference - lane.longest) * _referenceScale : lane.longest;
-                float slot = plotWidth / lane.bars.Length;
-                for (int bar = 0; bar < lane.bars.Length; bar++)
+                float slot = plotWidth / lane.frames.Length;
+                for (int bar = 0; bar < lane.frames.Length; bar++)
                 {
-                    if (lane.frames[bar] < 0)
-                    {
-                        lane.bars[bar].Arrange(LayoutRect.Empty);
-                        continue;
-                    }
+                    if (lane.frames[bar] < 0) continue;
 
                     float height = MathF.Min(laneHeight, MathF.Max(1, laneHeight * lane.durations[bar] / longest));
-                    lane.bars[bar].Arrange(new LayoutRect(
+                    bars.Next(new BarPart(IsSelected(lane, bar))).Arrange(new LayoutRect(
                         plotX + bar * slot,
                         top + laneHeight - height,
                         MathF.Max(1, slot - barGap),
                         height));
                 }
             }
+
+            bars.Settle(finalRect);
+            laneNames.Settle(finalRect);
         }
     }
 }

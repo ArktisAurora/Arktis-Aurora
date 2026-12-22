@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One category's column on the board: its heading, which the board writes, over its cards, filled with CardItem. -->
+<PlannerColumn Spacing="8" Padding="8" VerticalAlignment="Top" CornerRole="Control" Role="Chrome"
+			   ContextMenu="planner-category" StopsContextMenu="true">
+	<Template>
+		<PlannerCard/>
+	</Template>
+</PlannerColumn>

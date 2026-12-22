@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A planner's tools on the tab row. The views, spans and zooms are pick-one tracks, each filled with ChoiceItem. -->
+<TabTools>
+	<StackPanel Name="PlannerTools.Views" Orientation="Horizontal" Spacing="2" Padding="2" VerticalAlignment="Center" Role="Field" CornerRole="Control">
+		<Template>
+			<Button Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Control" Bind="Role=ground">
+				<Label FontSize="13" HitTestable="false" Bind="Text=text, Role=ink"/>
+			</Button>
+		</Template>
+	</StackPanel>
+	<Button Name="PlannerTools.AddTicket" Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Tab" Role="Clear">
+		<Label Text="+ Ticket" FontSize="13" Role="MutedInk" HitTestable="false"/>
+	</Button>
+	<Button Name="PlannerTools.AddCategory" Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Tab" Role="Clear">
+		<Label Text="+ Category" FontSize="13" Role="MutedInk" HitTestable="false"/>
+	</Button>
+	<ToolLine/>
+	<Button Name="PlannerTools.Back" Width="20" Height="20" VerticalAlignment="Center" CornerRole="Tab" Role="Clear">
+		<Icon Icon="chevron-left-outline" Width="12" Height="12" Role="MutedInk" HitTestable="false"/>
+	</Button>
+	<Button Name="PlannerTools.Today" Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Tab" Role="Clear">
+		<Label Text="Today" FontSize="13" Role="MutedInk" HitTestable="false"/>
+	</Button>
+	<Button Name="PlannerTools.Forward" Width="20" Height="20" VerticalAlignment="Center" CornerRole="Tab" Role="Clear">
+		<Icon Icon="chevron-right-outline" Width="12" Height="12" Role="MutedInk" HitTestable="false"/>
+	</Button>
+	<StackPanel Name="PlannerTools.Spans" Orientation="Horizontal" Spacing="2" Padding="2" VerticalAlignment="Center" Role="Field" CornerRole="Control">
+		<Template>
+			<Button Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Control" Bind="Role=ground">
+				<Label FontSize="13" HitTestable="false" Bind="Text=text, Role=ink"/>
+			</Button>
+		</Template>
+	</StackPanel>
+	<StackPanel Name="PlannerTools.Zooms" Orientation="Horizontal" Spacing="2" Padding="2" VerticalAlignment="Center" Role="Field" CornerRole="Control">
+		<Template>
+			<Button Height="20" Padding="8,0" VerticalAlignment="Center" CornerRole="Control" Bind="Role=ground">
+				<Label FontSize="13" HitTestable="false" Bind="Text=text, Role=ink"/>
+			</Button>
+		</Template>
+	</StackPanel>
+</TabTools>

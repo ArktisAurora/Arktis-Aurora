@@ -4,7 +4,6 @@ using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
-using ArctisAurora.Core.UI.Text;
 using System.Numerics;
 
 namespace Carbon.Editor.CustomControls
@@ -31,113 +30,92 @@ namespace Carbon.Editor.CustomControls
 
         // metrics
         [A_XSDElementProperty("RowHeight", "UI", "Height of one nesting level in pixels.")]
-        public float rowHeight = 20f;
+        public float rowHeight;
 
         [A_XSDElementProperty("RowGap", "UI", "Space between rows in pixels.")]
-        public float rowGap = 2f;
+        public float rowGap;
 
         [A_XSDElementProperty("LaneSpacing", "UI", "Space between threads in pixels.")]
-        public float laneSpacing = 10f;
+        public float laneSpacing;
 
         [A_XSDElementProperty("LabelWidth", "UI", "Width of the thread name column in pixels.")]
-        public float labelWidth = 64f;
-
-        [A_XSDElementProperty("LabelFontSize", "UI", "Font size of a span's name.")]
-        public int labelFontSize = 11;
+        public float labelWidth;
 
         // budgets — a span too narrow to read is not built at all
         [A_XSDElementProperty("MaxRects", "UI", "Most span rectangles built for one window.")]
-        public int maxRects = 2000;
+        public int maxRects;
 
         [A_XSDElementProperty("MaxLabels", "UI", "Most span names built for one window.")]
-        public int maxLabels = 150;
+        public int maxLabels;
 
         [A_XSDElementProperty("MinSpanWidth", "UI", "Narrowest span drawn, in pixels.")]
-        public float minSpanWidth = 1.5f;
+        public float minSpanWidth;
 
         [A_XSDElementProperty("LabelMinWidth", "UI", "Narrowest span that gets a name, in pixels.")]
-        public float labelMinWidth = 70f;
-
-        [A_XSDElementProperty("RulerHeight", "UI", "Height of the time ruler above the lanes, in pixels.")]
-        public float rulerHeight = 18f;
+        public float labelMinWidth;
 
         [A_XSDElementProperty("DefaultWindowFrames", "UI", "Frames of the densest thread a Timeline opens on; the whole capture is too wide to read a span in.")]
-        public int defaultWindowFrames = 10;
+        public int defaultWindowFrames;
 
-        // palette
-        [A_XSDElementProperty("FrameColorHex", "UI", "Ground of the bar standing for a whole frame.")]
-        public string frameColorHex = "#E3E1D9";
+        // ruler
+        [A_XSDElementProperty("RulerHeight", "UI", "Height of the time ruler above the lanes, in pixels.")]
+        public float rulerHeight;
 
-        [A_XSDElementProperty("DepthColorsHex", "UI", "Comma separated grounds, one per nesting level, cycled.")]
-        public string depthColorsHex = "#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098";
+        [A_XSDElementProperty("TickSpacing", "UI", "Least space between two ruler marks, in pixels.")]
+        public float tickSpacing;
 
-        [A_XSDElementProperty("SpanLabelColorHex", "UI", "Text color of a span's name.")]
-        public string spanLabelColorHex = "#2C2B26";
-
-        [A_XSDElementProperty("LaneLabelColorHex", "UI", "Text color of a thread's name.")]
-        public string laneLabelColorHex = "#918F87";
-
-        [A_XSDElementProperty("TickColorHex", "UI", "Ground of a ruler tick mark.")]
-        public string tickColorHex = "#C9C6BC";
-
-        [A_XSDElementProperty("RulerLabelColorHex", "UI", "Text color of a ruler time label.")]
-        public string rulerLabelColorHex = "#918F87";
+        [A_XSDElementProperty("MaxTicks", "UI", "Most ruler marks built for one window.")]
+        public int maxTicks;
 
         // bottom scroll bar
         [A_XSDElementProperty("ScrollBarHeight", "UI", "Height of the scroll bar along the bottom edge, in pixels.")]
-        public float scrollBarHeight = 8f;
+        public float scrollBarHeight;
 
-        [A_XSDElementProperty("TrackColorHex", "UI", "Ground of the scroll bar's track.")]
-        public string trackColorHex { get => field; set { field = value; if (_track != null) _track.colorHex = value; } } = "#EBEAE5";
-
-        [A_XSDElementProperty("ThumbColorHex", "UI", "Ground of the scroll thumb at rest.")]
-        public string thumbColorHex { get => field; set { field = value; if (_thumb != null) _thumb.colorHex = value; } } = "#D7D5CD";
-
-        [A_XSDElementProperty("ThumbHoverColorHex", "UI", "Ground of a hovered scroll thumb.")]
-        public string thumbHoverColorHex { get => field; set { field = value; if (_thumb != null) _thumb.hoverColorHex = value; } } = "#C9C6BC";
-
-        [A_XSDElementProperty("ThumbPressColorHex", "UI", "Ground of a held scroll thumb.")]
-        public string thumbPressColorHex { get => field; set { field = value; if (_thumb != null) _thumb.pressColorHex = value; } } = "#BAB7AC";
+        [A_XSDElementProperty("MinThumbWidth", "UI", "Narrowest the scroll thumb gets, in pixels.")]
+        public float minThumbWidth;
         #endregion
 
-        // ruler shape — marks any closer together than this have no room for their own label
-        private const float tickMinSpacing = 80f;
-        private const float tickMarkHeight = 5f;
-        private const int maxTicks = 32;
-
-        // the narrowest a thumb gets, however far the capture is zoomed out of
-        private const float minThumbWidth = 24f;
-
-        // one rectangle to draw, in absolute ticks
+        // one bar to draw, in absolute ticks
         private struct Placed
         {
             public int lane;
             public int row;
             public long begin;
             public long end;
-            public long bytes;
-            public string name;
         }
 
+        // What a bar stands for: a whole frame, or a span by its depth.
+        private readonly struct BarPart
+        {
+            private readonly int row;
+
+            public bool isFrame => row == 0;
+            public int depth => row - 1;
+
+            public BarPart(int row)
+            {
+                this.row = row;
+            }
+        }
+
+        // what it draws, in SpanChart.ui.axml
+        private readonly Control track;
+        private readonly Control thumb;
+        private readonly PartsControl bars;
+        private readonly PartsControl names;
+        private readonly PartsControl laneNames;
+        private readonly PartsControl ticks;
+        private readonly PartsControl tickNames;
+
+        // the window's bars, and the names in some of them in the same order
         private readonly List<Placed> _placed = new List<Placed>();
-        private readonly List<PanelControl> _rects = new List<PanelControl>();
-        private readonly List<LabelControl> _labels = new List<LabelControl>();
-        private readonly List<LabelControl> _laneLabels = new List<LabelControl>();
+        private readonly List<(int bar, string text)> captions = new List<(int bar, string text)>();
         private readonly List<CapturedThread> _lanes = new List<CapturedThread>();
         private readonly List<int> _laneRows = new List<int>();
-        private readonly List<int> _labelled = new List<int>();
 
         // ruler marks, in ticks from the capture's start so panning slides them rather than renumbering
-        private readonly List<long> _tickOffsets = new List<long>();
-        private readonly List<PanelControl> _ticks = new List<PanelControl>();
-        private readonly List<LabelControl> _tickLabels = new List<LabelControl>();
+        private readonly List<(long offset, string text)> marks = new List<(long offset, string text)>();
         private long _tickStep;
-
-        // the bottom scroll bar — where the window sits in the whole capture
-        private readonly PanelControl _track;
-        private readonly ChartScrollThumbControl _thumb;
-
-        private string[] _depthColors = Array.Empty<string>();
 
         private CaptureSession? _session;
         private CapturedThread? _frameThread;
@@ -155,16 +133,14 @@ namespace Carbon.Editor.CustomControls
 
         public SpanChartControl()
         {
-            _track = new PanelControl { colorHex = trackColorHex, hitTestable = false };
-            _thumb = new ChartScrollThumbControl(this)
-            {
-                colorHex = thumbColorHex,
-                hoverColorHex = thumbHoverColorHex,
-                pressColorHex = thumbPressColorHex
-            };
-
-            AddChild(_track);
-            AddChild(_thumb);
+            ParseXML("span-chart", this);
+            track = FindByName("SpanChart.Track");
+            thumb = FindByName("SpanChart.Thumb");
+            bars = (PartsControl)FindByName("SpanChart.Bars");
+            names = (PartsControl)FindByName("SpanChart.Names");
+            laneNames = (PartsControl)FindByName("SpanChart.LaneNames");
+            ticks = (PartsControl)FindByName("SpanChart.Ticks");
+            tickNames = (PartsControl)FindByName("SpanChart.TickNames");
         }
 
         // Every thread of a capture, and in Timeline mode the whole of it becomes the window.
@@ -238,12 +214,11 @@ namespace Carbon.Editor.CustomControls
         }
 
         #region ---- building ----
-        // Collects what falls inside the window, then sizes the control pools to it. Never called
-        // from Arrange — adding a child invalidates layout, and layout is what would be calling.
+        // Collects what falls inside the window.
         private void Rebuild()
         {
             _placed.Clear();
-            _labelled.Clear();
+            captions.Clear();
             _lanes.Clear();
             _laneRows.Clear();
 
@@ -293,18 +268,17 @@ namespace Carbon.Editor.CustomControls
             }
 
             Ticks();
-            Fit();
-            InvalidateLayout();
+            InvalidateArrange();
         }
 
         // Marks on a 1/2/5 step, spaced far enough apart to carry their own label. Offsets are from
         // the capture's start rather than the window's, so panning slides them instead of renumbering.
         private void Ticks()
         {
-            _tickOffsets.Clear();
+            marks.Clear();
 
             double perTickMs = 1000.0 / Math.Max(1, _frequency);
-            double minimumMs = _windowSpan * perTickMs * tickMinSpacing / PlotWidth();
+            double minimumMs = _windowSpan * perTickMs * tickSpacing / PlotWidth();
 
             long step = (long)(NiceStep(minimumMs) * _frequency / 1000.0);
             _tickStep = step;
@@ -312,9 +286,9 @@ namespace Carbon.Editor.CustomControls
 
             long from = _windowStart - _boundsStart;
             for (long at = (from + step - 1) / step * step;
-                 at - from <= _windowSpan && _tickOffsets.Count < maxTicks;
+                 at - from <= _windowSpan && marks.Count < maxTicks;
                  at += step)
-                _tickOffsets.Add(at);
+                marks.Add((at, Stamp(at)));
         }
 
         private static double NiceStep(double minimum)
@@ -357,122 +331,13 @@ namespace Carbon.Editor.CustomControls
         {
             if (end - begin < minTicks) return false;
 
-            if (end - begin >= labelTicks && _labelled.Count < maxLabels) _labelled.Add(_placed.Count);
+            if (end - begin >= labelTicks && captions.Count < maxLabels)
+                captions.Add((_placed.Count, bytes != 0
+                    ? $"{name}  {Duration(end - begin)}  {CapturedThread.Bytes(bytes)}"
+                    : $"{name}  {Duration(end - begin)}"));
 
-            _placed.Add(new Placed { lane = lane, row = row, begin = begin, end = end, bytes = bytes, name = name });
+            _placed.Add(new Placed { lane = lane, row = row, begin = begin, end = end });
             return true;
-        }
-
-        // Grows the pools to what was collected and parks the surplus out of the draw.
-        private void Fit()
-        {
-            _depthColors = depthColorsHex.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (_depthColors.Length == 0) _depthColors = new[] { "#B8A48C" };
-
-            while (_rects.Count < _placed.Count)
-            {
-                PanelControl rect = new PanelControl { hitTestable = false };
-                _rects.Add(rect);
-                AddChild(rect);
-            }
-
-            for (int i = 0; i < _placed.Count; i++)
-            {
-                PanelControl rect = _rects[i];
-                if (rect.hidden) rect.Show();
-                rect.colorHex = _placed[i].row == 0
-                    ? frameColorHex
-                    : _depthColors[(_placed[i].row - 1) % _depthColors.Length];
-            }
-
-            for (int i = _placed.Count; i < _rects.Count; i++)
-                if (!_rects[i].hidden) _rects[i].Hide();
-
-            while (_labels.Count < _labelled.Count)
-            {
-                LabelControl label = new LabelControl
-                {
-                    fontSize = labelFontSize,
-                    colorHex = spanLabelColorHex,
-                    horizontalPosition = 0f,
-                    hitTestable = false,
-                    // to its own span, not to the chart, or a long name runs over the next one
-                    clipOutOfBounds = true
-                };
-                _labels.Add(label);
-                AddChild(label);
-            }
-
-            for (int i = 0; i < _labelled.Count; i++)
-            {
-                LabelControl label = _labels[i];
-                if (label.hidden) label.Show();
-
-                Placed placed = _placed[_labelled[i]];
-                string caption = placed.bytes != 0
-                    ? $"{placed.name}  {Duration(placed.end - placed.begin)}  {CapturedThread.Bytes(placed.bytes)}"
-                    : $"{placed.name}  {Duration(placed.end - placed.begin)}";
-                if (label.text != caption) label.text = caption;
-            }
-
-            for (int i = _labelled.Count; i < _labels.Count; i++)
-                if (!_labels[i].hidden) _labels[i].Hide();
-
-            while (_laneLabels.Count < _lanes.Count)
-            {
-                LabelControl label = new LabelControl
-                {
-                    fontSize = labelFontSize,
-                    colorHex = laneLabelColorHex,
-                    horizontalPosition = 0f,
-                    hitTestable = false
-                };
-                _laneLabels.Add(label);
-                AddChild(label);
-            }
-
-            for (int i = 0; i < _lanes.Count; i++)
-            {
-                LabelControl label = _laneLabels[i];
-                if (label.hidden) label.Show();
-                if (label.text != _lanes[i].thread) label.text = _lanes[i].thread;
-            }
-
-            for (int i = _lanes.Count; i < _laneLabels.Count; i++)
-                if (!_laneLabels[i].hidden) _laneLabels[i].Hide();
-
-            while (_ticks.Count < _tickOffsets.Count)
-            {
-                PanelControl mark = new PanelControl { hitTestable = false };
-                LabelControl stamp = new LabelControl
-                {
-                    fontSize = labelFontSize,
-                    colorHex = rulerLabelColorHex,
-                    horizontalPosition = 0f,
-                    hitTestable = false
-                };
-                _ticks.Add(mark);
-                _tickLabels.Add(stamp);
-                AddChild(mark);
-                AddChild(stamp);
-            }
-
-            for (int i = 0; i < _tickOffsets.Count; i++)
-            {
-                if (_ticks[i].hidden) _ticks[i].Show();
-                if (_tickLabels[i].hidden) _tickLabels[i].Show();
-
-                _ticks[i].colorHex = tickColorHex;
-
-                string stamp = Stamp(_tickOffsets[i]);
-                if (_tickLabels[i].text != stamp) _tickLabels[i].text = stamp;
-            }
-
-            for (int i = _tickOffsets.Count; i < _ticks.Count; i++)
-            {
-                if (!_ticks[i].hidden) _ticks[i].Hide();
-                if (!_tickLabels[i].hidden) _tickLabels[i].Hide();
-            }
         }
         #endregion
 
@@ -555,7 +420,9 @@ namespace Carbon.Editor.CustomControls
 
         protected override void ArrangeCore(LayoutRect finalRect)
         {
-            base.ArrangeCore(finalRect);
+            WriteArranged(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Arrange(finalRect);
 
             LayoutRect inner = finalRect.Shrink(padding);
             float plotX = inner.x + labelWidth;
@@ -564,12 +431,14 @@ namespace Carbon.Editor.CustomControls
 
             // the ruler owns the top strip; lanes start below it
             float offset = _windowStart - _boundsStart;
-            for (int i = 0; i < _tickOffsets.Count; i++)
+            for (int i = 0; i < marks.Count; i++)
             {
-                float x = plotX + (_tickOffsets[i] - offset) / _windowSpan * plotWidth;
+                float x = plotX + (marks[i].offset - offset) / _windowSpan * plotWidth;
 
-                _ticks[i].Arrange(new LayoutRect(x, inner.y + rulerHeight - tickMarkHeight, 1, tickMarkHeight));
-                _tickLabels[i].Arrange(new LayoutRect(x + 3, inner.y, tickMinSpacing, labelFontSize + 2));
+                Control tick = ticks.Next();
+                Vector2 size = tick.DesiredSize;
+                tick.Arrange(new LayoutRect(x, inner.y + rulerHeight - size.Y, size.X, size.Y));
+                PartsControl.PlaceTop(tickNames.Next(new TextPart(marks[i].text)), new LayoutRect(x, inner.y, tickSpacing, rulerHeight));
             }
 
             // lane tops, from each lane's own depth
@@ -578,10 +447,11 @@ namespace Carbon.Editor.CustomControls
             for (int lane = 0; lane < _lanes.Count; lane++)
             {
                 tops[lane] = cursor;
-                _laneLabels[lane].Arrange(new LayoutRect(inner.x, cursor, labelWidth, labelFontSize + 2));
+                PartsControl.PlaceTop(laneNames.Next(new TextPart(_lanes[lane].thread)), new LayoutRect(inner.x, cursor, labelWidth, rowHeight));
                 cursor += (lane < _laneRows.Count ? _laneRows[lane] : 1) * row + laneSpacing;
             }
 
+            int caption = 0;
             for (int i = 0; i < _placed.Count; i++)
             {
                 Placed placed = _placed[i];
@@ -593,17 +463,15 @@ namespace Carbon.Editor.CustomControls
                 float right = MathF.Min(x + width, plotX + plotWidth);
                 if (right <= left) right = left + 1;
 
-                _rects[i].Arrange(new LayoutRect(left, tops[placed.lane] + placed.row * row, right - left, rowHeight));
-            }
-
-            for (int i = 0; i < _labelled.Count; i++)
-            {
-                LayoutRect rect = _rects[_labelled[i]].arrangedRect;
-                _labels[i].Arrange(new LayoutRect(rect.x + 4, rect.y + (rowHeight - labelFontSize) * 0.5f,
-                    MathF.Max(1, rect.width - 8), labelFontSize + 2));
+                LayoutRect bar = new LayoutRect(left, tops[placed.lane] + placed.row * row, right - left, rowHeight);
+                bars.Next(new BarPart(placed.row)).Arrange(bar);
+                if (caption < captions.Count && captions[caption].bar == i)
+                    PartsControl.PlaceTop(names.Next(new TextPart(captions[caption++].text)), bar);
             }
 
             ArrangeScrollBar(inner, plotX, plotWidth);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Settle(finalRect);
         }
 
         // Frame mode has nothing to scroll — its window is the frame the strip picked — so the bar
@@ -613,40 +481,35 @@ namespace Carbon.Editor.CustomControls
             if (mode != SpanChartMode.Timeline || ScrollRange <= 0)
             {
                 ThumbTravel = 0f;
-                _track.Arrange(LayoutRect.Empty);
-                _thumb.Arrange(LayoutRect.Empty);
+                track.Arrange(LayoutRect.Empty);
+                thumb.Arrange(LayoutRect.Empty);
                 return;
             }
 
             float top = inner.Bottom - scrollBarHeight;
-            _track.Arrange(new LayoutRect(plotX, top, plotWidth, scrollBarHeight));
+            track.Arrange(new LayoutRect(plotX, top, plotWidth, scrollBarHeight));
 
             float width = MathF.Min(plotWidth, MathF.Max(minThumbWidth, (float)_windowSpan / _boundsSpan * plotWidth));
             ThumbTravel = plotWidth - width;
 
-            _thumb.Arrange(new LayoutRect(
+            thumb.Arrange(new LayoutRect(
                 plotX + (float)(_windowStart - _boundsStart) / ScrollRange * ThumbTravel,
                 top, width, scrollBarHeight));
         }
         #endregion
     }
 
-    // The bottom scroll bar's thumb. Built and positioned by the chart, never authored in XML.
-    internal sealed class ChartScrollThumbControl : ButtonControl
+    // The bottom scroll bar's thumb, a child of its chart, which places it.
+    [A_XSDType("ChartScrollThumb", "UI")]
+    public sealed class ChartScrollThumbControl : ButtonControl
     {
-        private readonly SpanChartControl chart;
         private float grab;
         private long grabStart;
-
-        public ChartScrollThumbControl(SpanChartControl chart)
-        {
-            this.chart = chart;
-        }
 
         public override bool OnPointerPress(PointerEvent e)
         {
             grab = e.point.X;
-            grabStart = chart.WindowStart;
+            grabStart = ((SpanChartControl)parent).WindowStart;
             StartDrag();
             return base.OnPointerPress(e);
         }
@@ -654,6 +517,7 @@ namespace Carbon.Editor.CustomControls
         // Pointer travel along the track maps onto the capture by the ratio between the two.
         public override void OnDrag(PointerEvent e)
         {
+            SpanChartControl chart = (SpanChartControl)parent;
             float travel = chart.ThumbTravel;
             if (travel > 0f)
             {

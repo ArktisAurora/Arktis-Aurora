@@ -133,6 +133,40 @@ namespace ArctisAurora.Tests
             t.Check(closed, "closing the menu closes the popup");
         }
 
+        [A_XSDActionDependency("Input.PressSlidesOntoPart", "Test")]
+        private static IEnumerator<int> PressSlidesOntoPart(TestContext t)
+        {
+            DropdownControl dropdown = new DropdownControl { options = new[] { "One", "Two" }, selected = "One", preferredWidth = 220f, preferredHeight = 40f };
+            KeyCaptureControl capture = new KeyCaptureControl { preferredWidth = 220f, preferredHeight = 40f };
+            capture.SetCombo(Keys.B, []);
+            StackPanelControl ground = new StackPanelControl();
+            ground.AddChild(dropdown);
+            ground.AddChild(capture);
+            t.Show(ground);
+            yield return 2;
+
+            yield return t.Drag(dropdown, TopOf(dropdown), MiddleOf(dropdown), 4);
+            yield return 20;
+            bool isListed = false;
+            foreach (ContextMenuControl.Row row in Rows(ground))
+                isListed |= row.entry is ContextMenuButton { text: "Two" };
+            t.Check(isListed, "a press on a dropdown's edge released on its caption opens the list");
+            ContextMenus.Close();
+            yield return 2;
+
+            yield return t.Drag(capture, TopOf(capture), MiddleOf(capture), 4);
+            yield return 2;
+            t.Check(InputHandler.isCapturing, "a press on a key capture's edge released on its combo listens for a key");
+            InputHandler.CancelCapture();
+            yield return t.MoveTo(Engine.primary, new Vector2(600f, 400f));
+        }
+
+        private static Vector2 TopOf(Control control) =>
+            new Vector2(control.arrangedRect.x + control.arrangedRect.width * 0.5f, control.arrangedRect.y + 2f);
+
+        private static Vector2 MiddleOf(Control control) =>
+            new Vector2(control.arrangedRect.x + control.arrangedRect.width * 0.5f, control.arrangedRect.y + control.arrangedRect.height * 0.5f);
+
         [A_XSDActionDependency("Input.SourceSubmenu", "Test")]
         private static IEnumerator<int> SourceSubmenu(TestContext t)
         {

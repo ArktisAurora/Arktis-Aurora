@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open sheet: the active cell's address and text, the grid's viewport, and the pages. The tabs are filled with PageItem. -->
+<SheetEditor HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Surface">
+	<StackPanel Orientation="Horizontal" Spacing="6" Height="24" HorizontalAlignment="Stretch" Padding="3,6,3,6" EdgeRole="Line" EdgeThickness="0,0,1,0">
+		<Label Name="SheetEditor.Cell" Width="44" FontSize="12" Role="Ink"/>
+		<Label Text="fx" FontSize="12" Role="MutedInk"/>
+		<TextBox Name="SheetEditor.Formula" WidthStar="1" FontSize="12" Padding="6,0" Role="SubField" CornerRole="Control"/>
+	</StackPanel>
+	<SheetScroll Name="SheetEditor.Scroll" ScrollDirection="Both" HeightStar="1" HorizontalAlignment="Stretch" Role="Surface"/>
+	<SheetPageStrip Name="SheetEditor.Pages" MenuInset="4" Orientation="Horizontal" Spacing="1" Height="26" HorizontalAlignment="Stretch" StopsContextMenu="true" Role="Chrome">
+		<StackPanel Name="SheetPageStrip.Tabs" Orientation="Horizontal" Spacing="1" Alpha="0">
+			<Template>
+				<Button Name="SheetPageStrip.Tab" ContextMenu="sheet-page" StopsContextMenu="true" Height="26" Padding="12,0" Bind="Role=ground">
+					<EditableLabel Name="SheetPageStrip.Caption">
+						<Label FontSize="13" Bind="Text=name, Role=ink"/>
+					</EditableLabel>
+				</Button>
+			</Template>
+		</StackPanel>
+		<Button Name="SheetPageStrip.Add" Height="26" Padding="12,0" Role="Chrome">
+			<Label Text="+" FontSize="13" Role="MutedInk" HitTestable="false"/>
+		</Button>
+		<Panel WidthStar="1" Alpha="0" HitTestable="false"/>
+		<Button Name="SheetPageStrip.Layers" Height="26" Padding="12,0" Role="Chrome">
+			<Label Text="Layers" FontSize="13" Role="MutedInk" HitTestable="false"/>
+		</Button>
+	</SheetPageStrip>
+</SheetEditor>

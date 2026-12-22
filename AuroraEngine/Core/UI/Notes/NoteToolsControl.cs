@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
@@ -7,6 +8,7 @@ namespace ArctisAurora.Core.UI.Notes
 {
     // A note's tab-row tools: bold, italic, underline, left alignment, bullets and Paste link. Each acts on
     // its own note, which takes the caret first if another note had it.
+    [A_XSDType("NoteTools", "UI")]
     internal sealed class NoteToolsControl : TabToolsControl
     {
         private readonly DocumentEditorControl editor;

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PlannerTicketPopup: a ticket's fields. The width is the popup's, less the menu's padding of 4 a side. -->
+<StackPanel Width="312" Spacing="4" HorizontalAlignment="Stretch">
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Name" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Name" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Description" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<RegexText Name="Description" FontSize="14" Role="Field" WidthStar="1" MinHeight="78"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Category" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<Dropdown Name="Category" Height="26" WidthStar="1" Role="SubField" CornerRole="Control"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Start" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Start" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="End" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="End" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Assignees" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Assignees" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Before" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Before" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="After" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="After" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Follows" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<Dropdown Name="Follows" Height="26" WidthStar="1" Role="SubField" CornerRole="Control"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Colour" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<ColorPicker Name="Colour"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Created by" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
+		<Label Name="Creator" FontSize="14" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
+	</StackPanel>
+	<Button Name="Apply" Height="26" Padding="12,0" HorizontalAlignment="Right" Role="Accent">
+		<Label Text="Apply" FontSize="14" Role="Ink" HitTestable="false" VerticalPos="0.5"/>
+	</Button>
+</StackPanel>

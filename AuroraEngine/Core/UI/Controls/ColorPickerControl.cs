@@ -74,6 +74,7 @@ namespace ArctisAurora.Core.UI.Controls
                      : null;
             if (dragging == null) return false;
 
+            Sync();
             PickAt(e.point);
             StartDrag();
             return true;
@@ -96,6 +97,7 @@ namespace ArctisAurora.Core.UI.Controls
 
         private void PickAt(Vector2 point)
         {
+            (float h, float s, float v) = (hue, saturation, brightness);
             if (dragging != null)
             {
                 LayoutRect rect = dragging.arrangedRect;
@@ -108,7 +110,7 @@ namespace ArctisAurora.Core.UI.Controls
                 else hue = down * 360f % 360f;
             }
 
-            Sync();
+            if (hue != h || saturation != s || brightness != v) Sync();
         }
 
         private void CommitHex(string value)

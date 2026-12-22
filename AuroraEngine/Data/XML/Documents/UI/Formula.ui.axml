@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FormulaPopup: one formula's source. The width is the popup's, less the menu's padding of 4 a side. -->
+<TextBox Width="312" Height="26" FontSize="14" Role="Field"/>

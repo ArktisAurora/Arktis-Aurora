@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SheetGrowPopup: columns and rows to add to a fixed sheet. The width is the popup's, less the menu's padding of 4 a
+	 side. -->
+<StackPanel Width="232" HorizontalAlignment="Stretch">
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Add horizontal" FontSize="14" Role="MutedInk" HitTestable="false" Width="110" VerticalPos="0.5"/>
+		<TextBox Name="Horizontal" Text="0" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Add vertical" FontSize="14" Role="MutedInk" HitTestable="false" Width="110" VerticalPos="0.5"/>
+		<TextBox Name="Vertical" Text="0" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+</StackPanel>

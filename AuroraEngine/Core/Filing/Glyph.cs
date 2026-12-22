@@ -1,8 +1,10 @@
 ﻿using ArctisAurora.Core.Filing.Serialization;
+using ArctisAurora.Core.Registry;
 using System.Numerics;
 
 namespace ArctisAurora.Core.Filing
 {
+    [A_XSDType("FontStyle", "UI")]
     public enum FontStyle
     {
         Regular,

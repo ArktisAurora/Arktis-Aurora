@@ -8,7 +8,7 @@ namespace ArctisAurora.Core.UI.Text
     // A <Label> that becomes a one-line field for the length of an edit and goes back to a label after
     // it. Both live here for the whole life of the control; only one of them is ever shown.
     [A_XSDType("EditableLabel", "UI", minChildren: 1, maxChildren: 1)]
-    public class EditableLabelControl : ContainerControl
+    public sealed class EditableLabelControl : ContainerControl
     {
         // field sizing
         [A_XSDElementProperty("EditWidth", "UI", "The least width of the field, in pixels.")]

@@ -1,10 +1,9 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
-using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Menus;
-using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using Silk.NET.GLFW;
 using System.Globalization;
@@ -15,53 +14,52 @@ namespace ArctisAurora.Core.UI.Planner
     public enum PlannerZoom { Hour, Day, Week, Month }
 
     // A planner's tickets as bars on a time axis, a row each under their category; only rows and units in the viewport have controls.
+    [A_XSDType("GanttChart", "UI")]
     public class GanttChartControl : ContainerControl
     {
-        // Parts its owner lays out one by one.
-        private sealed class ChartParts : ContainerControl
-        {
-            public ChartParts() => hitTestable = false;
-
-            protected override Vector2 MeasureCore(Vector2 availableSize)
-            {
-                foreach (Entity child in children)
-                    if (child is Control control) control.Measure(unbounded);
-                arrange.desired = availableSize;
-                return availableSize;
-            }
-
-            protected override void ArrangeCore(LayoutRect finalRect) => WriteArranged(finalRect);
-
-            // Arranges again once its children are placed, so its bounds hold this frame's.
-            internal void Settle(LayoutRect rect)
-            {
-                SetFlag(ArrangeFlags.ArrangeDirty, true);
-                Arrange(rect);
-            }
-        }
-
         private enum Unit { Hour, Day, Week, Month, Year }
 
         private enum Grip { Move, Start, End }
 
-        // geometry, design pixels
-        public const float minNameWidth = 80f;
-        public const float maxNameWidth = 600f;
-        private const float nameGrab = 3f;
-        public const float bandHeight = 22f;
-        public const float headerHeight = bandHeight * 2f;
-        public const float rowHeight = 28f;
-        private const float barInset = 5f;
-        private const float textInset = 8f;
-        private const float ticketIndent = 16f;
-        private const float lineWidth = 1f;
-        private const float todayWidth = 2f;
-        private const float outlineWidth = 2f;
-        private const float grabWidth = 6f;
-        private const float elbowWidth = 8f;
-        private const float attachmentAlpha = 0.4f;
-        private const float rowGlowAlpha = 0.15f;
-        private const int fontSize = 13;
+        #region ---- written sizes ----
+        // rows and header, at 100% content zoom
+        [A_XSDElementProperty("BandHeight", "UI", "Height of each of the date header's two bands in pixels.")]
+        public float bandHeight;
+        [A_XSDElementProperty("RowHeight", "UI", "Height of a category's or a ticket's row in pixels.")]
+        public float rowHeight;
+        [A_XSDElementProperty("BarInset", "UI", "Space over and under a bar in its row, in pixels.")]
+        public float barInset;
+        [A_XSDElementProperty("ElbowWidth", "UI", "How far a link runs right of its first ticket before it turns, in pixels.")]
+        public float elbowWidth;
+
+        // line widths, the same at every content zoom
+        [A_XSDElementProperty("LineWidth", "UI", "Width of the grid's lines and the links in pixels.")]
+        public float lineWidth;
+        [A_XSDElementProperty("TodayWidth", "UI", "Width of the line at the current time in pixels.")]
+        public float todayWidth;
+        [A_XSDElementProperty("OutlineWidth", "UI", "Width of the outline round the selected bar in pixels.")]
+        public float outlineWidth;
+
+        // how wide a day is
+        [A_XSDElementProperty("HourZoomDay", "UI", "Width of a day on the Hour zoom in pixels.")]
+        public float hourZoomDay;
+        [A_XSDElementProperty("DayZoomDay", "UI", "Width of a day on the Day zoom in pixels.")]
+        public float dayZoomDay;
+        [A_XSDElementProperty("WeekZoomDay", "UI", "Width of a day on the Week zoom in pixels.")]
+        public float weekZoomDay;
+        [A_XSDElementProperty("MonthZoomDay", "UI", "Width of a day on the Month zoom in pixels.")]
+        public float monthZoomDay;
+
+        // what the pointer drags
+        [A_XSDElementProperty("MinNameWidth", "UI", "Narrowest the name column can be dragged, in pixels.")]
+        public float minNameWidth;
+        [A_XSDElementProperty("MaxNameWidth", "UI", "Widest the name column can be dragged, in pixels.")]
+        public float maxNameWidth;
+        [A_XSDElementProperty("NameGripSize", "UI", "How far from the name column's edge a press still takes it, in pixels.")]
+        public float nameGripSize;
+        [A_XSDElementProperty("GripSize", "UI", "How far from a bar's end a press still resizes it, in pixels.")]
+        public float gripSize;
+        #endregion
 
         private static readonly Vector2 unbounded = new Vector2(float.MaxValue, float.MaxValue);
 
@@ -78,40 +76,40 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly Dictionary<Guid, PlannerTicket> ticketById = new Dictionary<Guid, PlannerTicket>();
         private readonly List<List<(PlannerTicket ticket, int index)>> filed = new List<List<(PlannerTicket, int)>>();
 
-        // the expanded ticket's row, the height its description adds, and the width that was wrapped to
+        // the expanded ticket's row, its description's lines and the height they add, and the width they were wrapped to
         private int expandedRow = -1;
+        private string[] expandedText = Array.Empty<string>();
         private float expandedExtra;
-        private int expandedLines;
+        private float expandedSides;
         private float wrappedWidth;
         private bool rewrapPending;
-        private readonly List<WrappingLabel> descriptionLines = new List<WrappingLabel>();
 
         // the time span drawn, rebuilt with the rows
         public DateTime origin { get; private set; }
         public DateTime end { get; private set; }
 
-        // parts, in draw order
-        private readonly ChartParts bands = new ChartParts();
-        private readonly PanelControl rowGlow = new PanelControl { hitTestable = false };
-        private readonly ChartParts grid = new ChartParts();
-        private readonly ChartParts bars = new ChartParts();
-        private readonly PanelControl[] outline = new PanelControl[4];
-        private readonly PanelControl today = new PanelControl { hitTestable = false };
-        private readonly ChartParts names = new ChartParts();
-        private readonly ChartParts headers = new ChartParts();
+        // what it draws, in Gantt.ui.axml
+        private readonly PartsControl categoryRows;
+        private readonly Control rowGlow;
+        private readonly PartsControl lines;
+        private readonly PartsControl linkLines;
+        private readonly PartsControl bars;
+        private readonly PartsControl attachments;
+        private readonly PartsControl description;
+        private readonly PartsControl outline;
+        private readonly Control today;
+        private readonly Control nameGround;
+        private readonly Control nameEdge;
+        private readonly Control nameGlow;
+        private readonly PartsControl categoryNames;
+        private readonly PartsControl ticketNames;
+        private readonly Control headerGround;
+        private readonly PartsControl headerLines;
+        private readonly PartsControl unitNames;
+        private readonly PartsControl upperNames;
 
-        // pooled parts
-        private readonly List<PanelControl> bandParts = new List<PanelControl>();
-        private readonly List<PanelControl> lines = new List<PanelControl>();
-        private readonly List<PanelControl> barParts = new List<PanelControl>();
-        private readonly List<PanelControl> attachmentParts = new List<PanelControl>();
-        private readonly List<PanelControl> linkParts = new List<PanelControl>();
-        private readonly List<PanelControl> nameParts = new List<PanelControl>();
-        private readonly List<LabelControl> categoryNames = new List<LabelControl>();
-        private readonly List<LabelControl> ticketNames = new List<LabelControl>();
-        private readonly List<PanelControl> headerParts = new List<PanelControl>();
-        private readonly List<LabelControl> unitNames = new List<LabelControl>();
-        private readonly List<LabelControl> upperNames = new List<LabelControl>();
+        // the content zoom the parts are at
+        private float shownZoom = 1f;
 
         // the bar being dragged, as it was at the press
         private PlannerTicket? dragged;
@@ -145,28 +143,31 @@ namespace ArctisAurora.Core.UI.Planner
         public GanttChartControl(PlannerEditorControl editor)
         {
             this.editor = editor;
-            contextMenu = "planner";
-            stopsContextMenu = true;
-            today.PaintOr(null, PaletteRole.Danger);
-            rowGlow.PaintOr(null, PaletteRole.Accent);
-            rowGlow.alpha = rowGlowAlpha;
+            ParseXML("gantt", this);
+            categoryRows = Parts("Gantt.CategoryRows");
+            rowGlow = FindByName("Gantt.RowGlow");
+            lines = Parts("Gantt.Lines");
+            linkLines = Parts("Gantt.Links");
+            bars = Parts("Gantt.Bars");
+            attachments = Parts("Gantt.Attachments");
+            description = Parts("Gantt.Description");
+            outline = Parts("Gantt.Outline");
+            today = FindByName("Gantt.Today");
+            nameGround = FindByName("Gantt.NameGround");
+            nameEdge = FindByName("Gantt.NameEdge");
+            nameGlow = FindByName("Gantt.NameGlow");
+            categoryNames = Parts("Gantt.CategoryNames");
+            ticketNames = Parts("Gantt.TicketNames");
+            headerGround = FindByName("Gantt.HeaderGround");
+            headerLines = Parts("Gantt.HeaderLines");
+            unitNames = Parts("Gantt.UnitNames");
+            upperNames = Parts("Gantt.UpperNames");
 
-            AddChild(bands);
-            AddChild(rowGlow);
-            AddChild(grid);
-            AddChild(bars);
-            for (int i = 0; i < outline.Length; i++)
-            {
-                outline[i] = new PanelControl { hitTestable = false };
-                outline[i].PaintOr(null, PaletteRole.Ink);
-                AddChild(outline[i]);
-            }
-            AddChild(today);
-            AddChild(names);
-            AddChild(headers);
-
+            Rezoom();
             SetTicking(true);
         }
+
+        private PartsControl Parts(string part) => (PartsControl)FindByName(part);
 
         // Redraws when the minute turns, and asks for a frame then.
         public override void OnTick()
@@ -192,9 +193,8 @@ namespace ArctisAurora.Core.UI.Planner
         // Re-lays the chart at the editor's content zoom.
         internal void Rezoom()
         {
-            int size = FontSize;
-            foreach (LabelControl label in categoryNames.Concat(ticketNames).Concat(unitNames).Concat(upperNames).Concat(descriptionLines))
-                label.fontSize = size;
+            ScaleBy(Zoom / shownZoom);
+            shownZoom = Zoom;
             RowsChanged();
         }
 
@@ -202,22 +202,19 @@ namespace ArctisAurora.Core.UI.Planner
         // sizes at the content zoom
         private float Zoom => editor.contentZoom;
         private float BandSize => bandHeight * Zoom;
-        private float HeaderSize => headerHeight * Zoom;
+        private float HeaderSize => bandHeight * 2f * Zoom;
         private float RowSize => rowHeight * Zoom;
         private float BarInset => barInset * Zoom;
-        private float TextInset => textInset * Zoom;
-        private float Indent => ticketIndent * Zoom;
         private float Elbow => elbowWidth * Zoom;
-        private int FontSize => Math.Max(1, (int)MathF.Round(fontSize * Zoom));
 
         public float nameWidth => editor.document.nameWidth * Zoom;
 
         private float DayWidth => Zoom * (editor.zoom switch
         {
-            PlannerZoom.Hour => 768f,
-            PlannerZoom.Day => 32f,
-            PlannerZoom.Week => 10f,
-            _ => 3f
+            PlannerZoom.Hour => hourZoomDay,
+            PlannerZoom.Day => dayZoomDay,
+            PlannerZoom.Week => weekZoomDay,
+            _ => monthZoomDay
         });
 
         private Unit Lower => (Unit)editor.zoom;
@@ -249,7 +246,7 @@ namespace ArctisAurora.Core.UI.Planner
             return (int)MathF.Floor(offset / RowSize);
         }
 
-        private float DescriptionWidth => MathF.Max(0f, Viewport().width - nameWidth - TextInset * 2f);
+        private float DescriptionWidth => MathF.Max(0f, Viewport().width - nameWidth - expandedSides);
 
         public int RowOf(PlannerTicket ticket) => rowOf.TryGetValue(ticket, out int row) ? row : -1;
 
@@ -386,39 +383,31 @@ namespace ArctisAurora.Core.UI.Planner
         // The expanded ticket's row, and its description wrapped across the viewport's body, a label per line.
         private void MeasureDescription()
         {
+            description.Restart();
             expandedRow = editor.expanded is PlannerTicket open ? RowOf(open) : -1;
             expandedExtra = 0f;
-            expandedLines = 0;
             if (expandedRow < 0) return;
 
-            string[] lines = editor.expanded!.description.Split('\n');
-            while (descriptionLines.Count < lines.Length)
+            expandedText = editor.expanded!.description.Split('\n');
+            for (int i = 0; i < expandedText.Length; i++)
             {
-                WrappingLabel label = new WrappingLabel { hitTestable = false, fontSize = FontSize };
-                label.PaintOr(null, PaletteRole.Ink);
-                Adopt(bars, label);
-                descriptionLines.Add(label);
+                Control line = description.Next(new TextPart(expandedText[i]));
+                if (i == 0)
+                {
+                    expandedSides = line.margin.totalHorizontal;
+                    expandedExtra = line.margin.bottom;
+                    wrappedWidth = DescriptionWidth;
+                }
+                expandedExtra += line.Measure(new Vector2(wrappedWidth, float.MaxValue)).Y;
             }
-
-            wrappedWidth = DescriptionWidth;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                descriptionLines[i].text = lines[i];
-                expandedExtra += descriptionLines[i].Measure(new Vector2(wrappedWidth, float.MaxValue)).Y;
-            }
-            expandedLines = lines.Length;
-            expandedExtra += TextInset;
         }
 
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             Profiling.Zone.Start("Gantt.Arrange");
             WriteArranged(finalRect);
-            bands.Arrange(finalRect);
-            grid.Arrange(finalRect);
-            bars.Arrange(finalRect);
-            names.Arrange(finalRect);
-            headers.Arrange(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Arrange(finalRect);
 
             LayoutRect view = Viewport();
             float bodyTop = view.y + HeaderSize;
@@ -429,7 +418,8 @@ namespace ArctisAurora.Core.UI.Planner
             if (from < origin) from = origin;
             if (to > end) to = end;
 
-            ArrangeUnits(view, from, to, ArrangeRows(view, firstRow, lastRow));
+            ArrangeRows(view, firstRow, lastRow);
+            ArrangeUnits(view, from, to);
             ArrangeLinks(firstRow, lastRow);
             ArrangeBars(firstRow, lastRow);
             ArrangeDescription(view, firstRow, lastRow);
@@ -437,35 +427,26 @@ namespace ArctisAurora.Core.UI.Planner
             ArrangeToday(view);
             ArrangeNames(view, firstRow, lastRow);
             ArrangeHeader(view, from, to);
-            bands.Settle(finalRect);
-            grid.Settle(finalRect);
-            bars.Settle(finalRect);
-            names.Settle(finalRect);
-            headers.Settle(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Settle(finalRect);
             Profiling.Zone.End("Gantt.Arrange");
         }
 
         // Category rows shaded, a line under every row.
-        private int ArrangeRows(LayoutRect view, int firstRow, int lastRow)
+        private void ArrangeRows(LayoutRect view, int firstRow, int lastRow)
         {
-            int band = 0;
-            int line = 0;
             float hairline = UIScaling.Hairline(this, lineWidth);
             for (int r = firstRow; r <= lastRow; r++)
             {
                 float top = RowTop(r);
-                if (rows[r].ticket == null)
-                    Pooled(bandParts, bands, band++, PaletteRole.Chrome).Arrange(new LayoutRect(view.x, top, view.width, RowSize));
+                if (rows[r].ticket == null) categoryRows.Next().Arrange(new LayoutRect(view.x, top, view.width, RowSize));
                 float bottom = UIScaling.Snap(this, top + RowHeight(r));
-                Pooled(lines, grid, line++, PaletteRole.Line).Arrange(new LayoutRect(view.x, bottom - hairline, view.width, hairline));
+                lines.Next().Arrange(new LayoutRect(view.x, bottom - hairline, view.width, hairline));
             }
-            for (int i = band; i < bandParts.Count; i++)
-                bandParts[i].Arrange(Hidden);
-            return line;
         }
 
-        // A line at the start of every lower unit in view, down to the last row; row lines took the first ones.
-        private void ArrangeUnits(LayoutRect view, DateTime from, DateTime to, int line)
+        // A line at the start of every lower unit in view, down to the last row.
+        private void ArrangeUnits(LayoutRect view, DateTime from, DateTime to)
         {
             Unit lower = Lower;
             float height = MathF.Max(0f, MathF.Min(view.Bottom, RowTop(rows.Count)) - view.y);
@@ -474,27 +455,20 @@ namespace ArctisAurora.Core.UI.Planner
             {
                 float x = UIScaling.Snap(this, X(t));
                 if (x < view.x + nameWidth) continue;
-                Pooled(lines, grid, line++, PaletteRole.Line).Arrange(new LayoutRect(x, view.y, hairline, height));
+                lines.Next().Arrange(new LayoutRect(x, view.y, hairline, height));
             }
-            for (int i = line; i < lines.Count; i++)
-                lines[i].Arrange(Hidden);
         }
 
         // Bars, with their attachments faint on either side.
         private void ArrangeBars(int firstRow, int lastRow)
         {
             PlannerDocument document = editor.document;
-            int bar = 0;
-            int attached = 0;
             for (int r = firstRow; r <= lastRow; r++)
             {
                 if (rows[r].ticket is not PlannerTicket ticket) continue;
-                PanelControl part = Pooled(barParts, bars, bar++, PaletteRole.Accent);
                 string color = document.ColorOf(ticket);
-                if (part.colorHex != color) part.PaintOr(color, PaletteRole.Accent);
-                part.cornerRole = CornerRole.Control;
                 LayoutRect rect = BarRect(ticket);
-                part.Arrange(rect);
+                bars.Next(new ColorPart(color)).Arrange(rect);
 
                 DateTime before = ticket.OuterStart;
                 DateTime after = ticket.time.end;
@@ -503,35 +477,26 @@ namespace ArctisAurora.Core.UI.Planner
                     ref DateTime cursor = ref attachment.before ? ref before : ref after;
                     float left = X(cursor);
                     cursor += attachment.duration;
-                    PanelControl block = Pooled(attachmentParts, bars, attached++, PaletteRole.Accent);
-                    if (block.alpha != attachmentAlpha) block.alpha = attachmentAlpha;
                     string kindColor = PlannerAttachmentKinds.Find(attachment.kind)?.colorHex ?? color;
-                    if (block.colorHex != kindColor) block.PaintOr(kindColor, PaletteRole.Accent);
-                    block.Arrange(new LayoutRect(left, rect.y, X(cursor) - left, rect.height));
+                    attachments.Next(new ColorPart(kindColor)).Arrange(new LayoutRect(left, rect.y, X(cursor) - left, rect.height));
                 }
             }
-            for (int i = bar; i < barParts.Count; i++)
-                barParts[i].Arrange(Hidden);
-            for (int i = attached; i < attachmentParts.Count; i++)
-                attachmentParts[i].Arrange(Hidden);
         }
 
         // The expanded ticket's description under its bar, pinned to the viewport's body; a width change re-wraps it next frame.
         private void ArrangeDescription(LayoutRect view, int firstRow, int lastRow)
         {
-            int shown = 0;
+            description.Restart();
             if (expandedRow >= firstRow && expandedRow <= lastRow)
             {
                 float y = RowTop(expandedRow) + RowSize;
-                for (; shown < expandedLines; shown++)
+                for (int i = 0; i < expandedText.Length; i++)
                 {
-                    WrappingLabel line = descriptionLines[shown];
-                    line.Arrange(new LayoutRect(view.x + nameWidth + TextInset, y, wrappedWidth, line.DesiredSize.Y));
+                    Control line = description.Next(new TextPart(expandedText[i]));
+                    line.Arrange(new LayoutRect(view.x + nameWidth + line.margin.left, y, wrappedWidth, line.DesiredSize.Y));
                     y += line.DesiredSize.Y;
                 }
             }
-            for (int i = shown; i < descriptionLines.Count; i++)
-                descriptionLines[i].Arrange(Hidden);
 
             if (expandedRow < 0 || rewrapPending || MathF.Abs(DescriptionWidth - wrappedWidth) < 0.5f) return;
             rewrapPending = true;
@@ -545,7 +510,6 @@ namespace ArctisAurora.Core.UI.Planner
         // An elbow from each leader's end to its follower's start, when either row is in view.
         private void ArrangeLinks(int firstRow, int lastRow)
         {
-            int link = 0;
             float hairline = UIScaling.Hairline(this, lineWidth);
             foreach ((PlannerTicket leader, PlannerTicket follower, int from, int to) in links)
             {
@@ -556,12 +520,10 @@ namespace ArctisAurora.Core.UI.Planner
                 float endX = UIScaling.Snap(this, X(follower.time.start));
                 float fromY = UIScaling.Snap(this, RowTop(from) + RowSize * 0.5f);
                 float toY = UIScaling.Snap(this, RowTop(to) + RowSize * 0.5f);
-                Pooled(linkParts, grid, link++, PaletteRole.MutedInk).Arrange(new LayoutRect(startX, fromY, bendX - startX, hairline));
-                Pooled(linkParts, grid, link++, PaletteRole.MutedInk).Arrange(new LayoutRect(bendX, MathF.Min(fromY, toY), hairline, MathF.Abs(toY - fromY) + hairline));
-                Pooled(linkParts, grid, link++, PaletteRole.MutedInk).Arrange(new LayoutRect(MathF.Min(bendX, endX), toY, MathF.Abs(endX - bendX), hairline));
+                linkLines.Next().Arrange(new LayoutRect(startX, fromY, bendX - startX, hairline));
+                linkLines.Next().Arrange(new LayoutRect(bendX, MathF.Min(fromY, toY), hairline, MathF.Abs(toY - fromY) + hairline));
+                linkLines.Next().Arrange(new LayoutRect(MathF.Min(bendX, endX), toY, MathF.Abs(endX - bendX), hairline));
             }
-            for (int i = link; i < linkParts.Count; i++)
-                linkParts[i].Arrange(Hidden);
         }
 
         // An outline around the selected ticket's bar.
@@ -572,8 +534,6 @@ namespace ArctisAurora.Core.UI.Planner
             if (ticket == null || row < 0)
             {
                 rowGlow.Arrange(Hidden);
-                foreach (PanelControl edge in outline)
-                    edge.Arrange(Hidden);
                 return;
             }
 
@@ -584,11 +544,7 @@ namespace ArctisAurora.Core.UI.Planner
             float left = UIScaling.Snap(this, bar.x - outlineWidth);
             float top = UIScaling.Snap(this, bar.y - outlineWidth);
             LayoutRect ring = new LayoutRect(left, top, UIScaling.Snap(this, bar.Right + outlineWidth) - left, UIScaling.Snap(this, bar.Bottom + outlineWidth) - top);
-            float thickness = UIScaling.Hairline(this, outlineWidth);
-            outline[0].Arrange(new LayoutRect(ring.x, ring.y, ring.width, thickness));
-            outline[1].Arrange(new LayoutRect(ring.x, ring.Bottom - thickness, ring.width, thickness));
-            outline[2].Arrange(new LayoutRect(ring.x, ring.y, thickness, ring.height));
-            outline[3].Arrange(new LayoutRect(ring.Right - thickness, ring.y, thickness, ring.height));
+            outline.PlaceOutline(ring, UIScaling.Hairline(this, outlineWidth));
         }
 
         private void ArrangeToday(LayoutRect view)
@@ -597,125 +553,55 @@ namespace ArctisAurora.Core.UI.Planner
             float bottom = MathF.Min(view.Bottom, RowTop(rows.Count));
             bool shown = x >= view.x + nameWidth && x <= view.Right;
             float width = UIScaling.Hairline(this, todayWidth);
-            today.Arrange(shown ? new LayoutRect(UIScaling.Snap(this, x - width * 0.5f), view.y, width,MathF.Max(0f, bottom - view.y)) : Hidden);
+            today.Arrange(shown ? new LayoutRect(UIScaling.Snap(this, x - width * 0.5f), view.y, width, MathF.Max(0f, bottom - view.y)) : Hidden);
         }
 
         // The name column, pinned to the viewport's left edge.
         private void ArrangeNames(LayoutRect view, int firstRow, int lastRow)
         {
-            Pooled(nameParts, names, 0, PaletteRole.Surface).Arrange(new LayoutRect(view.x, view.y, nameWidth, view.height));
+            nameGround.Arrange(new LayoutRect(view.x, view.y, nameWidth, view.height));
             float hairline = UIScaling.Hairline(this, lineWidth);
-            Pooled(nameParts, names, 1, PaletteRole.Line).Arrange(new LayoutRect(UIScaling.Snap(this, view.x + nameWidth) - hairline, view.y, hairline, view.height));
+            nameEdge.Arrange(new LayoutRect(UIScaling.Snap(this, view.x + nameWidth) - hairline, view.y, hairline, view.height));
 
-            PanelControl nameGlow = Pooled(nameParts, names, 2, PaletteRole.Accent);
-            nameGlow.alpha = rowGlowAlpha;
             int selectedRow = editor.selected == null ? -1 : RowOf(editor.selected);
             nameGlow.Arrange(selectedRow < 0 ? Hidden : new LayoutRect(view.x, RowTop(selectedRow), nameWidth, RowHeight(selectedRow)));
 
-            int category = 0;
-            int ticket = 0;
             for (int r = firstRow; r <= lastRow; r++)
             {
-                LayoutRect cell = new LayoutRect(view.x, RowTop(r), nameWidth, RowSize);
-                if (rows[r].ticket is PlannerTicket shown)
-                    PlaceText(Label(ticketNames, names, ticket++, PaletteRole.Ink, FontStyle.Regular), shown.name, cell, Indent);
-                else
-                    PlaceText(Label(categoryNames, names, category++, PaletteRole.Ink, FontStyle.Bold), rows[r].category.name, cell, 0f);
+                Control name = rows[r].ticket is PlannerTicket shown
+                    ? ticketNames.Next(new TextPart(shown.name))
+                    : categoryNames.Next(new TextPart(rows[r].category.name));
+                PartsControl.PlaceStart(name, new LayoutRect(view.x, RowTop(r), nameWidth, RowSize));
             }
-            for (int i = ticket; i < ticketNames.Count; i++)
-                ticketNames[i].Arrange(Hidden);
-            for (int i = category; i < categoryNames.Count; i++)
-                categoryNames[i].Arrange(Hidden);
         }
 
         // Two bands pinned to the viewport's top: the larger unit above, the zoom's unit below.
         private void ArrangeHeader(LayoutRect view, DateTime from, DateTime to)
         {
-            Pooled(headerParts, headers, 0, PaletteRole.Chrome).Arrange(new LayoutRect(view.x, view.y, view.width, HeaderSize));
+            headerGround.Arrange(new LayoutRect(view.x, view.y, view.width, HeaderSize));
             float hairline = UIScaling.Hairline(this, lineWidth);
-            float nameEdge = UIScaling.Snap(this, view.x + nameWidth);
-            Pooled(headerParts, headers, 1, PaletteRole.Line).Arrange(new LayoutRect(view.x + nameWidth, UIScaling.Snap(this, view.y + BandSize) - hairline, view.width - nameWidth, hairline));
-            Pooled(headerParts, headers, 2, PaletteRole.Line).Arrange(new LayoutRect(view.x, UIScaling.Snap(this, view.y + HeaderSize) - hairline, view.width, hairline));
-            Pooled(headerParts, headers, 3, PaletteRole.Line).Arrange(new LayoutRect(nameEdge - hairline, view.y, hairline, HeaderSize));
+            headerLines.Next().Arrange(new LayoutRect(view.x + nameWidth, UIScaling.Snap(this, view.y + BandSize) - hairline, view.width - nameWidth, hairline));
+            headerLines.Next().Arrange(new LayoutRect(view.x, UIScaling.Snap(this, view.y + HeaderSize) - hairline, view.width, hairline));
+            headerLines.Next().Arrange(new LayoutRect(UIScaling.Snap(this, view.x + nameWidth) - hairline, view.y, hairline, HeaderSize));
 
             float left = view.x + nameWidth;
             Unit lower = Lower;
-            int unit = 0;
             for (DateTime t = Floor(from, lower); t <= to; t = Next(t, lower))
             {
                 float x = X(t);
                 float width = X(Next(t, lower)) - x;
                 if (x < left) continue;
-                PlaceCentred(Label(unitNames, headers, unit++, PaletteRole.MutedInk, FontStyle.Regular), Name(t, lower),
-                    new LayoutRect(x, view.y + BandSize, width, BandSize));
+                PartsControl.PlaceCentred(unitNames.Next(new TextPart(Name(t, lower))), new LayoutRect(x, view.y + BandSize, width, BandSize));
             }
-            for (int i = unit; i < unitNames.Count; i++)
-                unitNames[i].Arrange(Hidden);
 
             Unit upper = Upper;
-            int name = 0;
             for (DateTime t = Floor(from, upper); t <= to; t = Next(t, upper))
             {
                 float start = MathF.Max(left, X(t));
                 float stop = MathF.Min(view.Right, X(Next(t, upper)));
                 if (stop <= start) continue;
-                PlaceText(Label(upperNames, headers, name++, PaletteRole.Ink, FontStyle.Regular), UpperName(t, upper),
-                    new LayoutRect(start, view.y, stop - start, BandSize), 0f);
+                PartsControl.PlaceStart(upperNames.Next(new TextPart(UpperName(t, upper))), new LayoutRect(start, view.y, stop - start, BandSize));
             }
-            for (int i = name; i < upperNames.Count; i++)
-                upperNames[i].Arrange(Hidden);
-        }
-
-        private void PlaceText(LabelControl label, string text, LayoutRect cell, float indent)
-        {
-            label.text = text;
-            label.Measure(unbounded);
-
-            float room = MathF.Max(0f, cell.width - TextInset * 2f - indent);
-            Vector2 size = label.DesiredSize;
-            label.Arrange(new LayoutRect(cell.x + TextInset + indent, cell.y + (cell.height - size.Y) * 0.5f, MathF.Min(size.X, room), size.Y));
-        }
-
-        private static void PlaceCentred(LabelControl label, string text, LayoutRect band)
-        {
-            label.text = text;
-            label.Measure(unbounded);
-
-            Vector2 size = label.DesiredSize;
-            float width = MathF.Min(size.X, band.width);
-            label.Arrange(new LayoutRect(band.x + (band.width - width) * 0.5f, band.y + (band.height - size.Y) * 0.5f, width, size.Y));
-        }
-
-        private PanelControl Pooled(List<PanelControl> pool, ChartParts layer, int index, PaletteRole role)
-        {
-            while (pool.Count <= index)
-            {
-                PanelControl part = new PanelControl { hitTestable = false };
-                part.PaintOr(null, role);
-                Adopt(layer, part);
-                pool.Add(part);
-            }
-            return pool[index];
-        }
-
-        private LabelControl Label(List<LabelControl> pool, ChartParts layer, int index, PaletteRole role, FontStyle style)
-        {
-            while (pool.Count <= index)
-            {
-                LabelControl label = new LabelControl { hitTestable = false, fontSize = FontSize, style = style };
-                label.PaintOr(null, role);
-                Adopt(layer, label);
-                pool.Add(label);
-            }
-            return pool[index];
-        }
-
-        private void Adopt(ChartParts layer, Control part)
-        {
-            part.parent = layer;
-            layer.children.Add(part);
-            MarkTreeOrderDirty();
-            part.Measure(unbounded);
         }
         #endregion
 
@@ -733,7 +619,7 @@ namespace ArctisAurora.Core.UI.Planner
             return row >= 0 && row < rows.Count ? row : null;
         }
 
-        private bool OnNameEdge(Vector2 point) => MathF.Abs(point.X - (Viewport().x + nameWidth)) <= nameGrab;
+        private bool OnNameEdge(Vector2 point) => MathF.Abs(point.X - (Viewport().x + nameWidth)) <= nameGripSize;
 
         // The bar under a point and which part of it: an edge resizes, the middle moves.
         private bool GripAt(Vector2 point, out PlannerTicket ticket, out Grip at)
@@ -743,9 +629,9 @@ namespace ArctisAurora.Core.UI.Planner
             if (point.X < Viewport().x + nameWidth || TicketAt(point) is not PlannerTicket hit) return false;
 
             LayoutRect bar = BarRect(hit);
-            if (point.X < bar.x - grabWidth || point.X > bar.Right + grabWidth || point.Y < bar.y || point.Y > bar.Bottom) return false;
+            if (point.X < bar.x - gripSize || point.X > bar.Right + gripSize || point.Y < bar.y || point.Y > bar.Bottom) return false;
 
-            float inside = MathF.Min(grabWidth, bar.width / 3f);
+            float inside = MathF.Min(gripSize, bar.width / 3f);
             ticket = hit;
             at = point.X <= bar.x + inside ? Grip.Start : point.X >= bar.Right - inside ? Grip.End : Grip.Move;
             return true;

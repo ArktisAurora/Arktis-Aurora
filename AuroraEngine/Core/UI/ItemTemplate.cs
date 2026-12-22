@@ -38,13 +38,16 @@ namespace ArctisAurora.Core.UI
         private static readonly ParameterExpression bound = Expression.Parameter(typeof(Control[]));
         private static readonly ParameterExpression first = Expression.Parameter(typeof(int));
         private static readonly MethodInfo addChild = typeof(Entity).GetMethod(nameof(Entity.AddChild))!;
-        private static readonly MethodInfo addTemplate = typeof(ContainerControl).GetMethod(nameof(ContainerControl.AddTemplate), BindingFlags.NonPublic | BindingFlags.Instance)!;
+        private static readonly MethodInfo setTemplates = typeof(ContainerControl).GetMethod(nameof(ContainerControl.SetTemplates), BindingFlags.NonPublic | BindingFlags.Instance)!;
         private static readonly MethodInfo combine = typeof(Delegate).GetMethod(nameof(Delegate.Combine), new[] { typeof(Delegate), typeof(Delegate) })!;
 
         private readonly List<Binding> bindings = new List<Binding>(4);
 
         [A_XSDElementProperty("When", "UI", "The item's bool member that picks this template. Left out, it takes every item no template before it took.")]
         public string? When { get; }
+
+        [A_XSDElementProperty("Like", "UI", "The Name of the container in this document whose templates this container shares. An empty Template, alone in its container.")]
+        public string? Like { get; }
 
         // Makes one item, leaves its bound controls in the array from the index on, and returns its root.
         internal Func<Control[], int, Control> Build { get; }
@@ -57,6 +60,51 @@ namespace ArctisAurora.Core.UI
 
         // a control's parts may hold templates, an item may not
         private readonly bool isParts;
+
+        // The <Template>s directly inside a type's element, compiled on the first ask and kept on the element.
+        internal static ItemTemplate[] Of(XElement element, Type type)
+        {
+            ItemTemplate[]? known = element.Annotation<ItemTemplate[]>();
+            if (known != null) return known;
+
+            if (!typeof(ContainerControl).IsAssignableFrom(type))
+                throw new Exception($"{type.Name} cannot hold a <Template>; put it in a <StackPanel>, <WrapPanel> or <Container>.");
+            if (type.GetMethod(nameof(ContainerControl.AddChild))!.DeclaringType != typeof(ContainerControl))
+                throw new Exception($"{type.Name} places its own children, so it cannot hold a <Template>; put one in a <StackPanel>, <WrapPanel> or <Container>.");
+
+            int count = 0;
+            foreach (XElement child in element.Elements())
+            {
+                if (!IsTemplate(child)) continue;
+                if ((string?)child.Attribute(nameof(Like)) is string named)
+                {
+                    ItemTemplate[] shared = Of(Named(element, named), type);
+                    element.AddAnnotation(shared);
+                    return shared;
+                }
+                count++;
+            }
+
+            ItemTemplate[] compiled = new ItemTemplate[count];
+            int next = 0;
+            foreach (XElement child in element.Elements())
+                if (IsTemplate(child)) compiled[next++] = new ItemTemplate(child);
+            element.AddAnnotation(compiled);
+            return compiled;
+        }
+
+        private static bool IsTemplate(XElement element) => AnyXMLType.FindType(element.Name.LocalName) == typeof(ItemTemplate);
+
+        // The element of this name in the document an element is in.
+        private static XElement Named(XElement element, string name)
+        {
+            XElement root = element;
+            while (root.Parent != null) root = root.Parent;
+            foreach (XElement other in root.DescendantsAndSelf())
+                if ((string?)other.Attribute("Name") == name) return other;
+
+            throw new Exception($"<Template Like=\"{name}\"> names no element of its document.");
+        }
 
         private ItemTemplate()
         {
@@ -92,7 +140,7 @@ namespace ArctisAurora.Core.UI
             List<Expression> steps = new List<Expression>(32) { Expression.Assign(root, Expression.Convert(control, type)) };
 
             reader.SetAttributes(element, root, steps);
-            foreach (XElement child in element.Elements()) reader.Add(child, root, parts, steps);
+            reader.AddInside(element, root, parts, steps);
             if (reader.BoundCount > 0) throw new Exception($"Bind on a part of <{element.Name.LocalName}> is outside a <Template>.");
 
             return Expression.Lambda<Action<Control>>(Expression.Block(typeof(void), parts, steps), control).Compile();
@@ -102,12 +150,7 @@ namespace ArctisAurora.Core.UI
         private void Add(XElement element, ParameterExpression? owner, List<ParameterExpression> parts, List<Expression> steps)
         {
             Type type = AnyXMLType.FindType(element.Name.LocalName) ?? throw new Exception($"<{element.Name.LocalName}> in a <Template> is no known element.");
-            if (type == typeof(ItemTemplate))
-            {
-                if (!isParts) throw new Exception("A <Template> cannot hold another <Template>.");
-                steps.Add(Expression.Call(owner!, addTemplate, Expression.Constant(new ItemTemplate(element))));
-                return;
-            }
+            if (type == typeof(ItemTemplate)) throw new Exception("A <Template> cannot hold another <Template>.");
 
             ParameterExpression part = Expression.Variable(type);
             parts.Add(part);
@@ -115,7 +158,23 @@ namespace ArctisAurora.Core.UI
             SetAttributes(element, part, steps);
 
             if (owner != null) steps.Add(Attach(owner, part));
-            foreach (XElement child in element.Elements()) Add(child, part, parts, steps);
+            AddInside(element, part, parts, steps);
+        }
+
+        // Adds the steps that make an element's children and hand it its <Template>s.
+        private void AddInside(XElement element, ParameterExpression owner, List<ParameterExpression> parts, List<Expression> steps)
+        {
+            bool hasTemplates = false;
+            foreach (XElement child in element.Elements())
+            {
+                if (!isParts || !IsTemplate(child))
+                {
+                    Add(child, owner, parts, steps);
+                    continue;
+                }
+                if (!hasTemplates) steps.Add(Expression.Call(owner, setTemplates, Expression.Constant(Of(element, owner.Type))));
+                hasTemplates = true;
+            }
         }
 
         private void SetAttributes(XElement element, ParameterExpression part, List<Expression> steps)

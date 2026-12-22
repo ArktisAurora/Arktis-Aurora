@@ -11,9 +11,73 @@ using ArctisAurora.EngineWork.Rendering;
 using Silk.NET.Vulkan;
 using System.ComponentModel;
 using System.Reflection;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Windows
 {
+    // One category button of the settings screen.
+    public readonly struct SettingsCategory : IListItem
+    {
+        public readonly string name;
+
+        public object Key => name;
+
+        public SettingsCategory(string name) => this.name = name;
+    }
+
+    // Which editor a settings row shows.
+    public enum SettingEditor : byte
+    {
+        Text, Check, Switch, Pick, Keys, Locked, Claim, Claimed
+    }
+
+    // One row of the settings screen: a setting's value, a keybind or a file type.
+    public readonly struct SettingRow : IListItem
+    {
+        private readonly string category;
+        private readonly int index;
+        public readonly SettingEditor editor;
+
+        // what the row shows
+        public readonly string caption;
+        public readonly string text;
+        public readonly string options;
+        public readonly int selected;
+        public readonly bool isChecked;
+
+        // what its editor changes
+        public readonly Setting? setting;
+        public readonly MemberInfo? member;
+        public readonly KeybindDefinition? bind;
+        public readonly Action? claim;
+
+        public object Key => (category, index);
+        public bool isCheck => editor == SettingEditor.Check;
+        public bool isSwitch => editor == SettingEditor.Switch;
+        public bool isPick => editor == SettingEditor.Pick;
+        public bool isKeys => editor == SettingEditor.Keys;
+        public bool isLocked => editor == SettingEditor.Locked;
+        public bool isClaim => editor == SettingEditor.Claim;
+        public bool isClaimed => editor == SettingEditor.Claimed;
+
+        public SettingRow(string category, int index, SettingEditor editor, string caption, string text = "", string options = "", int selected = 0,
+            bool isChecked = false, Setting? setting = null, MemberInfo? member = null, KeybindDefinition? bind = null, Action? claim = null)
+        {
+            this.category = category;
+            this.index = index;
+            this.editor = editor;
+            this.caption = caption;
+            this.text = text;
+            this.options = options;
+            this.selected = selected;
+            this.isChecked = isChecked;
+            this.setting = setting;
+            this.member = member;
+            this.bind = bind;
+            this.claim = claim;
+        }
+    }
+
     // Every settings group the registry knows, plus the active keybinds, as one screen. The shell is
     // Settings.ui.axml — frame, title bar and star sizing come from there; only the rows are reflected,
     // because a new setting has to appear without anyone authoring it. Built per open and closed by
@@ -24,20 +88,16 @@ namespace ArctisAurora.Core.UI.Windows
 
         private const string windowName = "settings";
         private const string document = "settings";
-        private const uint windowWidth = 720;
-        private const uint windowHeight = 480;
         internal const string keybindsCategory = "Keybinds";
         internal const string fileTypesCategory = "File types";
-
-        // layout
-        private const int rowHeight = 26;
-        private const int labelWidth = 170;
-        private const int editorWidth = 220;
-        private const int categoryWidth = 144;
 
         private static StackPanelControl _rows = null!;
         private static ButtonControl? _apply;
         private static bool _keybindsMoved;
+
+        // the rows of the category shown, and a bind's modifier keys
+        private static readonly List<SettingRow> shown = new List<SettingRow>(64);
+        private static readonly List<Keys> modifierKeys = new List<Keys>(4);
 
         public static unsafe void Open(RenderWindow source)
         {
@@ -51,16 +111,16 @@ namespace ArctisAurora.Core.UI.Windows
                 return;
             }
 
-            Diagnostics.Profiling.Zone.Start("Settings.CreateWindow");
-            uint width = UIScaling.ToPixels(source, windowWidth);
-            uint height = UIScaling.ToPixels(source, windowHeight);
-            RenderWindow window = Engine.OpenMenuWindow(windowName, width, height, true);
-            Diagnostics.Profiling.Zone.End("Settings.CreateWindow");
-
             Diagnostics.Profiling.Zone.Start("Settings.Parse");
             WindowRoot root = (WindowRoot)Control.ParseXML(document);
-            window.ui.uiRoot = root;
             Diagnostics.Profiling.Zone.End("Settings.Parse");
+
+            Diagnostics.Profiling.Zone.Start("Settings.CreateWindow");
+            uint width = UIScaling.ToPixels(source, (uint)root.preferredWidth);
+            uint height = UIScaling.ToPixels(source, (uint)root.preferredHeight);
+            RenderWindow window = Engine.OpenMenuWindow(windowName, width, height, true);
+            window.ui.uiRoot = root;
+            Diagnostics.Profiling.Zone.End("Settings.CreateWindow");
 
             StackPanelControl categories = (StackPanelControl)root.FindByName("Categories");
             _rows = (StackPanelControl)root.FindByName("Rows");
@@ -68,13 +128,10 @@ namespace ArctisAurora.Core.UI.Windows
             RefreshApply();
 
             Diagnostics.Profiling.Zone.Start("Settings.Categories");
+            List<SettingsCategory> named = new List<SettingsCategory>(16);
             foreach (string category in Categories())
-            {
-                string named = category;
-                ButtonControl button = Button(named, () => ShowCategory(named), categoryWidth);
-                button.horizontalPosition = 0f;
-                categories.AddChild(button);
-            }
+                named.Add(new SettingsCategory(category));
+            categories.Fill<SettingsCategory>(CollectionsMarshal.AsSpan(named));
             Diagnostics.Profiling.Zone.End("Settings.Categories");
 
             root.FitTo(window.os.windowSize);
@@ -110,6 +167,12 @@ namespace ArctisAurora.Core.UI.Windows
         [A_XSDActionDependency("Settings.Apply", "UI", "Applies and writes the settings screen, keeping it open")]
         public static void Apply() => Commit();
 
+        [A_XSDActionDependency("Settings.ShowCategory", "UI", "Shows the settings category that was clicked")]
+        public static void ShowCategory()
+        {
+            if (ItemList.TryItem(UIEngine.pressTarget, out SettingsCategory category)) ShowSoon(category.name);
+        }
+
         private static void Commit()
         {
             SettingsRegistry.Commit();
@@ -139,21 +202,28 @@ namespace ArctisAurora.Core.UI.Windows
         private static string NameOf(Type type) =>
             type.GetCustomAttribute<A_XSDTypeAttribute>(false)?.Name ?? type.Name;
 
+        // Shows a category after the click that asked for it, unless the screen has closed.
+        private static void ShowSoon(string category) =>
+            Engine.Post(() => { if (!_rows.destroyed) ShowCategory(category); });
+
         internal static void ShowCategory(string category)
         {
-            foreach (Entity child in _rows.children.ToArray())
-                child.Destroy();
+            shown.Clear();
+            if (category == keybindsCategory) CollectKeybinds();
+            else if (category == fileTypesCategory) CollectFileTypes();
+            else CollectSettings(category);
 
-            if (category == keybindsCategory) FillKeybinds();
-            else if (category == fileTypesCategory) FillFileTypes();
-            else FillSettings(category);
+            ReadOnlySpan<SettingRow> items = CollectionsMarshal.AsSpan(shown);
+            _rows.Fill<SettingRow>(items);
 
-            _rows.InvalidateLayout();
+            List<Entity> rows = _rows.children;
+            for (int i = 0; i < items.Length; i++)
+                Wire(((Control)rows[i]).FindByName("Editor"), in items[i]);
         }
 
         // An App-scoped setting is the build's decision, so it is not shown at all rather than shown
         // and refused.
-        private static void FillSettings(string category)
+        private static void CollectSettings(string category)
         {
             foreach (ISettingsGroup group in SettingsRegistry.Groups.Values)
             {
@@ -164,14 +234,15 @@ namespace ArctisAurora.Core.UI.Windows
                     if (setting.scope == SettingScope.App) continue;
 
                     foreach (MemberInfo member in Setting.ValueMembers(setting.GetType()))
-                        _rows.AddChild(Row(
+                        shown.Add(Row(category,
                             $"{SettingCategory.NameOf(setting)} {member.GetCustomAttribute<A_XSDElementPropertyAttribute>().Name}",
-                            Editor(setting, member)));
+                            setting, member));
                 }
             }
         }
 
-        private static void FillKeybinds()
+        // A locked bind is the build's, so it reads as text with nothing to press.
+        private static void CollectKeybinds()
         {
             InputHandler handler = Engine.inputHandler;
             if (handler == null) return;
@@ -179,85 +250,42 @@ namespace ArctisAurora.Core.UI.Windows
             foreach (KeybindDefinition bind in handler.gestureMatcher.ActiveBinds)
             {
                 if (bind.actionName.Length == 0) continue;
-                _rows.AddChild(Row(bind.actionName, KeybindEditor(bind)));
+                if (bind.access == KeybindAccess.Locked)
+                {
+                    ReadModifiers(bind);
+                    shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Locked, bind.actionName,
+                        text: KeyCaptureControl.Describe(bind.trigger, CollectionsMarshal.AsSpan(modifierKeys))));
+                }
+                else shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Keys, bind.actionName, bind: bind));
             }
         }
 
-        private static void FillFileTypes()
+        // A claim row per registered type, then one for all of them.
+        private static void CollectFileTypes()
         {
             bool allDefault = true;
             foreach (FileType type in FileAssociations.Registered)
             {
                 bool isDefault = FileAssociations.IsDefault(type);
                 allDefault &= isDefault;
-                _rows.AddChild(Row($"{type.description} ({type.suffix})", DefaultEditor("Make default", () => FileAssociations.Claim(type), isDefault)));
+                shown.Add(new SettingRow(fileTypesCategory, shown.Count, isDefault ? SettingEditor.Claimed : SettingEditor.Claim,
+                    $"{type.description} ({type.suffix})", text: "Make default", claim: () => FileAssociations.Claim(type)));
             }
 
-            _rows.AddChild(Row("All types", DefaultEditor("Make default for all", FileAssociations.ClaimAll, allDefault)));
+            shown.Add(new SettingRow(fileTypesCategory, shown.Count, allDefault ? SettingEditor.Claimed : SettingEditor.Claim,
+                "All types", text: "Make default for all", claim: FileAssociations.ClaimAll));
         }
 
-        // A claim button, greyed with a "Default" label beside it once the claim already holds.
-        private static Control DefaultEditor(string caption, Action claim, bool isDefault)
-        {
-            StackPanelControl editor = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                Spacing = 10
-            };
-
-            ButtonControl button = Button(caption, () => { claim(); ShowCategory(fileTypesCategory); }, 150);
-            button.enabled = !isDefault;
-            editor.AddChild(button);
-            if (isDefault) editor.AddChild(new LabelControl { text = "Default", fontSize = 14, role = PaletteRole.MutedInk });
-            return editor;
-        }
-
-        private static Control Row(string caption, Control editor)
-        {
-            StackPanelControl row = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = rowHeight,
-                Spacing = 10
-            };
-
-            row.AddChild(new LabelControl
-            {
-                text = caption,
-                fontSize = 14,
-                preferredWidth = labelWidth,
-                horizontalPosition = 0f
-            });
-            row.AddChild(editor);
-
-            return row;
-        }
-        #endregion
-
-        #region ---- editors ----
         // The editor a member's type asks for. An enum restricted by [A_XSDDomain] offers the
         // domain's variants, which is the same set the loader would accept.
-        private static Control Editor(Setting setting, MemberInfo member)
+        private static SettingRow Row(string category, string caption, Setting setting, MemberInfo member)
         {
             Type memberType = XmlReflection.MemberType(member);
             object current = XmlReflection.GetMember(member, setting);
+            int index = shown.Count;
 
             if (memberType == typeof(bool))
-            {
-                CheckBoxControl box = new CheckBoxControl
-                {
-                    role = PaletteRole.SubField,
-                    isChecked = (bool)current
-                };
-                box.onChanged = value =>
-                {
-                    XmlReflection.SetMember(member, setting, value);
-                    RefreshApply();
-                };
-                return box;
-            }
+                return new SettingRow(category, index, SettingEditor.Check, caption, isChecked: (bool)current, setting: setting, member: member);
 
             if (memberType.IsEnum)
             {
@@ -266,80 +294,22 @@ namespace ArctisAurora.Core.UI.Windows
                 string[] names = Enum.GetNames(domain);
                 if (names.Length >= 2 && names.Length <= 4)
                 {
-                    SwitchControl choice = new SwitchControl
-                    {
-                        options = names.Select(Words).ToArray(),
-                        selected = Array.IndexOf(names, current?.ToString())
-                    };
-                    choice.onChanged = index =>
-                    {
-                        XmlReflection.SetMember(member, setting, Enum.Parse(memberType, names[index]));
-                        RefreshApply();
-                    };
-                    return choice;
+                    string[] words = new string[names.Length];
+                    for (int i = 0; i < names.Length; i++)
+                        words[i] = Words(names[i]);
+                    return new SettingRow(category, index, SettingEditor.Switch, caption, options: string.Join(",", words),
+                        selected: Array.IndexOf(names, current?.ToString()), setting: setting, member: member);
                 }
 
-                DropdownControl dropdown = new DropdownControl
-                {
-                    preferredWidth = editorWidth,
-                    preferredHeight = rowHeight,
-                    role = PaletteRole.SubField,
-                    cornerRole = CornerRole.Control,
-                    options = Enum.GetNames(domain),
-                    selected = current?.ToString() ?? ""
-                };
-                dropdown.onPicked = value =>
-                {
-                    XmlReflection.SetMember(member, setting, Enum.Parse(memberType, value));
-                    RefreshApply();
-                };
-                return dropdown;
+                return new SettingRow(category, index, SettingEditor.Pick, caption, current?.ToString() ?? "", string.Join(",", names),
+                    setting: setting, member: member);
             }
 
             if (setting is PaletteSetting paletteSetting)
-            {
-                DropdownControl dropdown = new DropdownControl
-                {
-                    preferredWidth = editorWidth,
-                    preferredHeight = rowHeight,
-                    role = PaletteRole.SubField,
-                    cornerRole = CornerRole.Control,
-                    options = Palettes.Names,
-                    selected = paletteSetting.name
-                };
-                dropdown.onPicked = value =>
-                {
-                    paletteSetting.name = value;
-                    RefreshApply();
-                    Palettes.Switch(Palettes.Get(value)!);
-                };
-                return dropdown;
-            }
+                return new SettingRow(category, index, SettingEditor.Pick, caption, paletteSetting.name, string.Join(",", Palettes.Names),
+                    setting: setting, member: member);
 
-            TextBoxControl field = new TextBoxControl
-            {
-                preferredWidth = editorWidth,
-                preferredHeight = rowHeight,
-                role = PaletteRole.SubField,
-                fontSize = 14,
-                padding = new Thickness(0, 6, 0, 8),
-                text = current?.ToString() ?? ""
-            };
-            field.onCommit = text =>
-            {
-                try
-                {
-                    XmlReflection.SetMember(member, setting,
-                        TypeDescriptor.GetConverter(memberType).ConvertFromInvariantString(text));
-                }
-                catch (Exception)
-                {
-                    Log.Warn($"'{text}' is not a valid {memberType.Name} — keeping {XmlReflection.GetMember(member, setting)}.");
-                    field.text = XmlReflection.GetMember(member, setting)?.ToString() ?? "";
-                }
-                RefreshApply();
-            };
-            return field;
+            return new SettingRow(category, index, SettingEditor.Text, caption, current?.ToString() ?? "", setting: setting, member: member);
         }
 
         // "LastVault" -> "Last vault".
@@ -354,56 +324,114 @@ namespace ArctisAurora.Core.UI.Windows
             return words.ToString();
         }
 
-        // A locked bind is the build's, so it reads as text with nothing to press.
-        private static Control KeybindEditor(KeybindDefinition bind)
+        // Puts a bind's modifier keys in modifierKeys.
+        private static void ReadModifiers(KeybindDefinition bind)
         {
-            List<Keys> modifiers = bind.modifiers.Select(m => m.key).ToList();
-
-            if (bind.access == KeybindAccess.Locked)
-                return new LabelControl
-                {
-                    text = KeyCaptureControl.Describe(bind.trigger, modifiers),
-                    fontSize = 14,
-                    role = PaletteRole.MutedInk,
-                    preferredWidth = editorWidth,
-                    horizontalPosition = 0f
-                };
-
-            KeyCaptureControl capture = new KeyCaptureControl
-            {
-                preferredWidth = editorWidth,
-                preferredHeight = rowHeight,
-                role = PaletteRole.SubField,
-                cornerRole = CornerRole.Control
-            };
-            capture.SetCombo(bind.trigger, modifiers);
-            capture.onCaptured = (trigger, held) =>
-            {
-                List<KeybindModifier> bound = held.Select(k => new KeybindModifier { key = k }).ToList();
-                if (!Engine.inputHandler.gestureMatcher.Rebind(bind.actionName, trigger, bound))
-                {
-                    capture.SetCombo(bind.trigger, bind.modifiers.Select(m => m.key));
-                    return;
-                }
-                SettingsRegistry.Get<InputBindings>().Remember(bind.actionName, trigger, bound);
-                _keybindsMoved = true;
-                RefreshApply();
-            };
-            return capture;
+            modifierKeys.Clear();
+            List<KeybindModifier> held = bind.modifiers;
+            for (int i = 0; i < held.Count; i++)
+                modifierKeys.Add(held[i].key);
         }
+        #endregion
 
-        private static ButtonControl Button(string caption, Action action, int width = 90)
+        #region ---- editors ----
+        // Points a row's editor at what it changes.
+        private static void Wire(Control editor, in SettingRow row)
         {
-            ButtonControl button = new ButtonControl
+            Setting? setting = row.setting;
+            MemberInfo? member = row.member;
+
+            switch (row.editor)
             {
-                preferredWidth = width,
-                preferredHeight = 26,
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            button.AddChild(new LabelControl { text = caption, fontSize = 14, role = PaletteRole.MutedInk });
-            button.RegisterOnRelease(_ => { action(); return true; });
-            return button;
+                case SettingEditor.Check:
+                    ((CheckBoxControl)editor).onChanged = value =>
+                    {
+                        XmlReflection.SetMember(member!, setting!, value);
+                        RefreshApply();
+                    };
+                    break;
+
+                case SettingEditor.Switch:
+                    Type switched = XmlReflection.MemberType(member!);
+                    string[] names = Enum.GetNames(A_XSDDomainAttribute.DomainOf(member!) ?? switched);
+                    ((SwitchControl)editor).onChanged = index =>
+                    {
+                        XmlReflection.SetMember(member!, setting!, Enum.Parse(switched, names[index]));
+                        RefreshApply();
+                    };
+                    break;
+
+                case SettingEditor.Pick:
+                    Type picked = XmlReflection.MemberType(member!);
+                    if (picked.IsEnum)
+                        ((DropdownControl)editor).onPicked = value =>
+                        {
+                            XmlReflection.SetMember(member!, setting!, Enum.Parse(picked, value));
+                            RefreshApply();
+                        };
+                    else
+                    {
+                        PaletteSetting paletteSetting = (PaletteSetting)setting!;
+                        ((DropdownControl)editor).onPicked = value =>
+                        {
+                            paletteSetting.name = value;
+                            RefreshApply();
+                            Palettes.Switch(Palettes.Get(value)!);
+                        };
+                    }
+                    break;
+
+                case SettingEditor.Text:
+                    TextBoxControl field = (TextBoxControl)editor;
+                    Type typed = XmlReflection.MemberType(member!);
+                    field.onCommit = text =>
+                    {
+                        try
+                        {
+                            XmlReflection.SetMember(member!, setting!,
+                                TypeDescriptor.GetConverter(typed).ConvertFromInvariantString(text));
+                        }
+                        catch (Exception)
+                        {
+                            Log.Warn($"'{text}' is not a valid {typed.Name} — keeping {XmlReflection.GetMember(member!, setting!)}.");
+                            field.text = XmlReflection.GetMember(member!, setting!)?.ToString() ?? "";
+                        }
+                        RefreshApply();
+                    };
+                    break;
+
+                case SettingEditor.Keys:
+                    KeybindDefinition bind = row.bind!;
+                    KeyCaptureControl capture = (KeyCaptureControl)editor;
+                    ReadModifiers(bind);
+                    capture.SetCombo(bind.trigger, CollectionsMarshal.AsSpan(modifierKeys));
+                    capture.onCaptured = (trigger, held) =>
+                    {
+                        List<KeybindModifier> bound = new List<KeybindModifier>(held.Count);
+                        for (int i = 0; i < held.Count; i++)
+                            bound.Add(new KeybindModifier { key = held[i] });
+                        if (!Engine.inputHandler.gestureMatcher.Rebind(bind.actionName, trigger, bound))
+                        {
+                            ReadModifiers(bind);
+                            capture.SetCombo(bind.trigger, CollectionsMarshal.AsSpan(modifierKeys));
+                            return;
+                        }
+                        SettingsRegistry.Get<InputBindings>().Remember(bind.actionName, trigger, bound);
+                        _keybindsMoved = true;
+                        RefreshApply();
+                    };
+                    break;
+
+                case SettingEditor.Claim:
+                    Action claim = row.claim!;
+                    editor.RegisterOnRelease(_ =>
+                    {
+                        claim();
+                        ShowSoon(fileTypesCategory);
+                        return true;
+                    });
+                    break;
+            }
         }
         #endregion
     }

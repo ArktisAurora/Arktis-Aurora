@@ -15,6 +15,9 @@ namespace ArctisAurora.Core.UI
     {
         internal ItemTemplate[] templates = Array.Empty<ItemTemplate>();
 
+        // what a new item's written sizes are multiplied by
+        internal float scale = 1f;
+
         internal ItemList() { }
 
         // The item whose controls hold control.
@@ -34,6 +37,7 @@ namespace ArctisAurora.Core.UI
         private struct Slot
         {
             public T item;
+            public object key;
             public Control root;
             public int template;
             public bool kept;
@@ -61,10 +65,11 @@ namespace ArctisAurora.Core.UI
         private readonly HashSet<Entity> staying = new HashSet<Entity>();
         private readonly Predicate<Entity> isStaying;
 
-        internal ItemList(ContainerControl container, ItemTemplate[] templates)
+        internal ItemList(ContainerControl container, ItemList written)
         {
             this.container = container;
-            this.templates = templates;
+            templates = written.templates;
+            scale = written.scale;
             isStaying = staying.Contains;
 
             writes = new ItemWrite<T>[templates.Length];
@@ -88,8 +93,10 @@ namespace ArctisAurora.Core.UI
             nextIndexOf.Clear();
             for (int i = 0; i < items.Length; i++)
             {
-                nextIndexOf.Add(items[i].Key, i);
-                nextSlots[i].template = TemplateFor(in items[i]);
+                ref Slot slot = ref nextSlots[i];
+                slot.key = items[i].Key;
+                nextIndexOf.Add(slot.key, i);
+                slot.template = TemplateFor(in items[i]);
             }
 
             bool hasChanged = items.Length != count;
@@ -97,7 +104,7 @@ namespace ArctisAurora.Core.UI
             {
                 ref Slot slot = ref nextSlots[i];
                 slot.item = items[i];
-                if (indexOf.TryGetValue(items[i].Key, out int was) && slots[was].template == slot.template && IsHeld(slots[was].root))
+                if (indexOf.TryGetValue(slot.key, out int was) && slots[was].template == slot.template && IsHeld(slots[was].root))
                 {
                     slots[was].kept = true;
                     slot.root = slots[was].root;
@@ -107,6 +114,7 @@ namespace ArctisAurora.Core.UI
                 else
                 {
                     slot.root = templates[slot.template].Build(nextBound, i * stride);
+                    if (scale != 1f) slot.root.ScaleBy(scale);
                     hasChanged = true;
                 }
                 writes[slot.template](nextBound, i * stride, in items[i]);
@@ -160,6 +168,7 @@ namespace ArctisAurora.Core.UI
         // The first template that takes the item.
         private int TemplateFor(in T item)
         {
+            ItemTest<T>?[] tests = this.tests;
             for (int i = 0; i < tests.Length; i++)
                 if (tests[i] is not ItemTest<T> takes || takes(in item)) return i;
 

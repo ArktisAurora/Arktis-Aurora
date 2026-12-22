@@ -27,9 +27,12 @@
           <xs:enumeration value="Window.MaximizeRestore" />
           <xs:enumeration value="Window.TogglePin" />
           <xs:enumeration value="Window.Close" />
+          <xs:enumeration value="Confirm.Answer" />
           <xs:enumeration value="Settings.Open" />
           <xs:enumeration value="Settings.Save" />
           <xs:enumeration value="Settings.Apply" />
+          <xs:enumeration value="Settings.ShowCategory" />
+          <xs:enumeration value="LinkSuggest.Take" />
           <xs:enumeration value="Toc.Show" />
           <xs:enumeration value="Files.OpenRow" />
           <xs:enumeration value="Workspace.NewGeneral" />
@@ -241,6 +244,7 @@
           <xs:enumeration value="Input.DragMovesSplitter" />
           <xs:enumeration value="Input.RepeatJoinsUndoStep" />
           <xs:enumeration value="Input.DropdownInsidePopup" />
+          <xs:enumeration value="Input.PressSlidesOntoPart" />
           <xs:enumeration value="Input.SourceSubmenu" />
           <xs:enumeration value="Input.DropToggles" />
           <xs:enumeration value="ItemList.FillsTheRightChild" />
@@ -248,11 +252,13 @@
           <xs:enumeration value="ItemList.WhenPicksTemplate" />
           <xs:enumeration value="ItemList.ClickFindsItem" />
           <xs:enumeration value="ItemList.WrongNamesThrow" />
+          <xs:enumeration value="ItemList.PartsAreReused" />
           <xs:enumeration value="Layout.StackPanelArranges" />
           <xs:enumeration value="Layout.WrapPanelWraps" />
           <xs:enumeration value="Layout.StarChildCrossSize" />
           <xs:enumeration value="Layout.GridAutoRowWrapsAtColumn" />
           <xs:enumeration value="Layout.RotatedHitTest" />
+          <xs:enumeration value="Layout.HiddenSubtreeChanges" />
           <xs:enumeration value="Layout.ExpanderOpensToContentHeight" />
           <xs:enumeration value="Layout.RewrapMatchesFresh" />
           <xs:enumeration value="Layout.LabelShortens" />
@@ -509,6 +515,7 @@
           <xs:enumeration value="Vault.ConvertResumes" />
           <xs:enumeration value="Vault.HelloSlot" />
           <xs:enumeration value="Visual.PanelAndLabel" />
+          <xs:enumeration value="Visual.PaletteName" />
           <xs:enumeration value="Visual.TabStrip" />
           <xs:enumeration value="Visual.Expander" />
           <xs:enumeration value="Visual.ImageScaled" />

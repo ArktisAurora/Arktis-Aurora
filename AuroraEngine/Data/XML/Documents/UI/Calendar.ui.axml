@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A planner's calendar. Each Parts is one kind of thing it draws, a later one over an earlier; the calendar places
+	 them, and only what is in view has one. A block is painted with its ticket's colour, over the black written here. -->
+<Calendar ContextMenu="planner" StopsContextMenu="true"
+		  GutterWidth="56" HeaderHeight="24" LaneHeight="22" HourHeight="48" CellHeader="20" ChipHeight="18" LabelHeight="18"
+		  BlockInset="2" MinBlockHeight="4" LineWidth="1" NowWidth="2" DotSize="8" OutlineWidth="2" GripSize="6"
+		  SlideRate="0.25" SnapSeconds="0.15" LaneSeconds="0.08">
+
+	<!-- the grid -->
+	<Parts Name="Calendar.Lines">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="Calendar.WeekStarts">
+		<Template><Panel Alpha="0.35" Role="Line"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Today">
+		<Template><Panel Alpha="0.12" Role="Accent"/></Template>
+	</Parts>
+	<!-- its padding is the room round the day's number -->
+	<Parts Name="Calendar.TodayDot">
+		<Template><Panel Padding="2" CornerRole="Control" Role="Accent"/></Template>
+	</Parts>
+
+	<!-- the tickets -->
+	<Parts Name="Calendar.Blocks">
+		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Attachments">
+		<Template><Panel Alpha="0.4" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.BlockNames">
+		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Numbers">
+		<Template><Label FontSize="12" Margin="4,0" Bind="Text=text, Role=ink"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Now">
+		<Template><Panel CornerRole="Control" Role="Danger"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Hours">
+		<Template><Label FontSize="12" Margin="4,0" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+
+	<!-- the pinned header and all-day strip; the pill's padding is the room round today's name -->
+	<Panel Name="Calendar.HeaderGround" Role="Chrome" HitTestable="false"/>
+	<Parts Name="Calendar.TodayPill">
+		<Template><Panel Padding="8,2" CornerRole="Control" Role="Accent"/></Template>
+	</Parts>
+	<Parts Name="Calendar.DayNames">
+		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Bind="Text=text, Role=ink"/></Template>
+		<Template><Label FontSize="12" Bind="Text=text, Role=ink"/></Template>
+	</Parts>
+	<Parts Name="Calendar.StripBlocks">
+		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.StripNames">
+		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+
+	<!-- the expanded ticket; the card's padding is the room under its description -->
+	<Parts Name="Calendar.Card">
+		<Template><Panel Padding="0,0,4,0" CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.CardName">
+		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Calendar.CardTexts">
+		<Template><WrappingLabel FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Outline">
+		<Template><Panel Role="Ink"/></Template>
+	</Parts>
+</Calendar>

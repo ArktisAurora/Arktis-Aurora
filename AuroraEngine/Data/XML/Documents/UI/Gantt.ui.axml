@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A planner's Gantt chart. Each Parts is one kind of thing it draws, a later one over an earlier; the chart places
+	 them, and only what is in view has one. A bar is painted with its ticket's colour, over the black written here. -->
+<GanttChart ContextMenu="planner" StopsContextMenu="true"
+			BandHeight="22" RowHeight="28" BarInset="5" LineWidth="1" TodayWidth="2" OutlineWidth="2" ElbowWidth="8"
+			HourZoomDay="768" DayZoomDay="32" WeekZoomDay="10" MonthZoomDay="3"
+			MinNameWidth="80" MaxNameWidth="600" NameGripSize="3" GripSize="6">
+
+	<Parts Name="Gantt.CategoryRows">
+		<Template><Panel Role="Chrome"/></Template>
+	</Parts>
+	<Panel Name="Gantt.RowGlow" Alpha="0.15" Role="Accent" HitTestable="false"/>
+	<Parts Name="Gantt.Lines">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="Gantt.Links">
+		<Template><Panel Role="MutedInk"/></Template>
+	</Parts>
+
+	<Parts Name="Gantt.Bars">
+		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Gantt.Attachments">
+		<Template><Panel Alpha="0.4" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<!-- the bottom margin is the room under the last line -->
+	<Parts Name="Gantt.Description">
+		<Template><WrappingLabel FontSize="13" Margin="0,8,8,8" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Gantt.Outline">
+		<Template><Panel Role="Ink"/></Template>
+	</Parts>
+	<Panel Name="Gantt.Today" Role="Danger" HitTestable="false"/>
+
+	<!-- the name column -->
+	<Panel Name="Gantt.NameGround" Role="Surface" HitTestable="false"/>
+	<Panel Name="Gantt.NameEdge" Role="Line" HitTestable="false"/>
+	<Panel Name="Gantt.NameGlow" Alpha="0.15" Role="Accent" HitTestable="false"/>
+	<Parts Name="Gantt.CategoryNames">
+		<Template><Label FontSize="13" FontStyle="Bold" Margin="8,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Gantt.TicketNames">
+		<Template><Label FontSize="13" Margin="0,8,0,24" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+
+	<!-- the date header -->
+	<Panel Name="Gantt.HeaderGround" Role="Chrome" HitTestable="false"/>
+	<Parts Name="Gantt.HeaderLines">
+		<Template><Panel Role="Line"/></Template>
+	</Parts>
+	<Parts Name="Gantt.UnitNames">
+		<Template><Label FontSize="13" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="Gantt.UpperNames">
+		<Template><Label FontSize="13" Margin="8,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+</GanttChart>

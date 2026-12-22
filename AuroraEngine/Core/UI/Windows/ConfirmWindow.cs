@@ -1,26 +1,48 @@
-using ArctisAurora.Core.ECS.EngineEntity;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
-using Silk.NET.Vulkan;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Windows
 {
+    // One answer button of the open question.
+    public readonly struct ConfirmAnswer : IListItem
+    {
+        public readonly int index;
+        public readonly string caption;
+        public readonly bool enabled;
+
+        public object Key => index;
+
+        public ConfirmAnswer(int index, string caption, bool enabled)
+        {
+            this.index = index;
+            this.caption = caption;
+            this.enabled = enabled;
+        }
+    }
+
     // Asks a question with a row of answers and an optional check line. One window per process,
     // built on the first ask and hidden between them, the same shape as NoteNameWindow.
     public static class ConfirmWindow
     {
         private const string windowName = "confirm";
-        private const uint windowWidth = 260;
-        private const uint windowHeight = 82;
+        private const string document = "confirm";
 
         private static RenderWindow _window = null!;
         private static RenderWindow? _source;
         private static StackPanelControl _column = null!;
-        private static CheckBoxControl? _check;
+        private static LabelControl messageLabel = null!;
+        private static StackPanelControl checkLine = null!;
+        private static CheckBoxControl checkBox = null!;
+        private static LabelControl checkLabel = null!;
+        private static StackPanelControl answerRow = null!;
+
+        // the open question's answers
+        private static (string caption, Action<bool>? answer)[] asked = Array.Empty<(string, Action<bool>?)>();
 
         public static bool isOpen { get; private set; }
 
@@ -39,8 +61,9 @@ namespace ArctisAurora.Core.UI.Windows
             _source = source;
             Fill(message, check, answers);
 
-            Vector2 size = _column.Measure(new Vector2(windowWidth, float.MaxValue));
-            uint width = UIScaling.ToPixels(source, Math.Max(windowWidth, (uint)MathF.Ceiling(size.X)));
+            float least = _window.ui.uiRoot.preferredWidth;
+            Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
+            uint width = UIScaling.ToPixels(source, Math.Max((uint)least, (uint)MathF.Ceiling(size.X)));
             uint height = UIScaling.ToPixels(source, (uint)MathF.Ceiling(size.Y));
             _window.os.Resize(width, height);
             UIScaling.Apply(_window);
@@ -56,9 +79,13 @@ namespace ArctisAurora.Core.UI.Windows
             isOpen = true;
         }
 
-        private static void Answer(Action<bool> answer)
+        [A_XSDActionDependency("Confirm.Answer", "UI", "Answers the open question with the answer that was clicked")]
+        public static void Answer()
         {
-            bool isChecked = _check?.isChecked ?? false;
+            if (!isOpen || !ItemList.TryItem(UIEngine.pressTarget, out ConfirmAnswer item)) return;
+
+            Action<bool> answer = asked[item.index].answer!;
+            bool isChecked = checkBox.isChecked;
             Hide();
             answer(isChecked);
         }
@@ -80,100 +107,38 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (_window != null) return;
 
-            _window = Engine.OpenMenuWindow(windowName, windowWidth, windowHeight);
-
-            WindowRoot root = new WindowRoot();
-            root.AddChild(Content());
+            WindowRoot root = (WindowRoot)Control.ParseXML(document);
+            _window = Engine.OpenMenuWindow(windowName, (uint)root.preferredWidth, (uint)root.preferredHeight);
             _window.ui.uiRoot = root;
+
+            _column = (StackPanelControl)root.FindByName("Column");
+            messageLabel = (LabelControl)root.FindByName("Message");
+            checkLine = (StackPanelControl)root.FindByName("CheckLine");
+            checkBox = (CheckBoxControl)root.FindByName("Check");
+            checkLabel = (LabelControl)root.FindByName("CheckText");
+            answerRow = (StackPanelControl)root.FindByName("Answers");
         }
 
-        private static Control Content()
-        {
-            PanelControl ground = new PanelControl
-            {
-                role = PaletteRole.Surface,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch
-            };
-
-            _column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch,
-                padding = new Thickness(14),
-                Spacing = 10
-            };
-
-            ground.AddChild(_column);
-            return ground;
-        }
-
-        // Rebuilds the message, check line and answers for one ask.
+        // Writes the message, check line and answers for one ask.
         private static void Fill(string message, string? check, (string caption, Action<bool>? answer)[] answers)
         {
-            foreach (Entity child in _column.children.ToArray())
-                child.Destroy();
+            messageLabel.text = message ?? string.Empty;
 
-            _column.AddChild(new LabelControl
-            {
-                text = message ?? string.Empty,
-                fontSize = 15,
-                preferredHeight = 20,
-                horizontalPosition = 0f
-            });
-
-            _check = null;
+            checkBox.isChecked = false;
             if (check != null)
             {
-                StackPanelControl line = new StackPanelControl
-                {
-                    orientation = StackPanelControl.Orientation.Horizontal,
-                    alpha = 0f,
-                    preferredHeight = 22,
-                    Spacing = 8
-                };
-                _check = new CheckBoxControl { role = PaletteRole.SubField };
-                line.AddChild(_check);
-                line.AddChild(new LabelControl { text = check, fontSize = 14, role = PaletteRole.MutedInk, widthStar = 1, horizontalPosition = 0f });
-                _column.AddChild(line);
+                checkLabel.text = check;
+                checkLine.Show();
             }
+            else checkLine.Hide();
 
-            StackPanelControl buttons = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 24,
-                Spacing = 8
-            };
-
-            // The row fills the column, so the buttons are pushed right by a star child rather than
-            // by aligning the row itself.
-            buttons.AddChild(new PanelControl { widthStar = 1, alpha = 0f });
-            foreach ((string caption, Action<bool>? answer) in answers)
-            {
-                ButtonControl button = Button(caption, () => Answer(answer!));
-                button.enabled = answer != null;
-                buttons.AddChild(button);
-            }
-            _column.AddChild(buttons);
+            asked = answers;
+            ConfirmAnswer[] items = new ConfirmAnswer[answers.Length];
+            for (int i = 0; i < items.Length; i++)
+                items[i] = new ConfirmAnswer(i, answers[i].caption, answers[i].answer != null);
+            answerRow.Fill<ConfirmAnswer>(items);
 
             _column.InvalidateLayout();
-        }
-
-        private static ButtonControl Button(string caption, Action action)
-        {
-            ButtonControl button = new ButtonControl
-            {
-                preferredHeight = 24,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            button.AddChild(new LabelControl { text = caption, fontSize = 14, role = PaletteRole.MutedInk });
-            button.RegisterOnRelease(_ => { action(); return true; });
-            return button;
         }
     }
 }

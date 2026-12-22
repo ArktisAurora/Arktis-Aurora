@@ -46,7 +46,7 @@ buffers), Logging, Threading, XSD. The evidence and measurements behind the rule
 18. Rows are reached through `GetSpan<T>()`, `GetRef<T>(handle)` and `Write<T>(handle, in value)`, keyed by `ColumnKey<T>` — never a `Dictionary<Type, …>` lookup in a loop.
 19. Every write is marked. `Write<T>` marks for you; a write through `GetRef` or a span is followed by `MarkContentDirty(handle)` or `MarkRangeDirty(from, to)`, or no consumer sees it.
 20. A span is never stored in a field or held across frames. Fetch it at the top of the step, and again after any call that can add rows to that pool — a row appended after the fetch lies outside it.
-21. A row `ref` survives appends but not a capacity grow. Hold one only where nothing in between can grow the pool; layout's ref across child calls is the one accepted exception.
+21. A row `ref` survives appends but not a capacity grow. After any call that can add rows to that pool — every child measure or arrange can — take it again before using it: `a = ref pool.GetSpan<T>()[row]`. No exceptions.
 22. Dense indices move at every frame edge. Keep a `DataHandle` across frames, never a dense index, and check `Alive` or `DenseOf` before using a handle that may be stale.
 23. Structural change happens only in the pool's `FrameEdge`: frees drain, rows compact, an `Ordered` pool resequences. Never shift rows yourself; an order change is `MarkOrderDirty()`.
 24. A step touches only the columns its `<Step>` declares in `Frame.frame.axml` — `Reads=`, `Writes=`, as `Pool` or `Pool.Column`. New access means a new entry there; `AssertAccess` throws in DEBUG otherwise.

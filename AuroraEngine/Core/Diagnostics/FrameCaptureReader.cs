@@ -54,6 +54,7 @@ namespace ArctisAurora.Core.Diagnostics
         public long frequency;
         public DateTime started;
         public string mode = string.Empty;
+        public string machine = string.Empty;
         public int requested;
         public int dropped;
         public bool truncated;
@@ -282,6 +283,7 @@ namespace ArctisAurora.Core.Diagnostics
             thread.thread = reader.GetAttribute("Thread") ?? thread.thread;
             thread.frequency = Long(reader, "Frequency");
             thread.mode = reader.GetAttribute("Mode") ?? string.Empty;
+            thread.machine = reader.GetAttribute("Machine") ?? string.Empty;
             thread.requested = Int(reader, "Requested");
 
             string? started = reader.GetAttribute("Started");

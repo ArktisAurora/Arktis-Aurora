@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RecoveryKeyWindow: a new vault recovery key, shown once. The root's size is the least the window takes. -->
+<WindowRoot Width="460" Height="220">
+	<Panel Role="Surface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<StackPanel Name="Column" Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="14" Spacing="10">
+			<Label Text="Your recovery key" FontSize="15" Height="20" HorizontalPos="0"/>
+			<Label Text="It opens the vault if the password is lost. It is shown only now." FontSize="13" Height="18" HorizontalPos="0" Role="MutedInk"/>
+			<Label Name="Key" FontSize="15" Height="22" HorizontalPos="0"/>
+			<StackPanel Orientation="Horizontal" Height="20" Spacing="8">
+				<CheckBox Name="Saved"/>
+				<Label Text="I have saved this recovery key" FontSize="13" Height="18"/>
+			</StackPanel>
+			<Label Name="Hint" Text="Save the key first" FontSize="13" Height="18" HorizontalPos="0" Role="Danger"/>
+			<StackPanel Orientation="Horizontal" Height="24" Spacing="8">
+				<Button Name="Copy" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
+					<Label Text="Copy" FontSize="14" Role="MutedInk"/>
+				</Button>
+				<Panel WidthStar="1"/>
+				<Button Name="Cancel" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
+					<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
+				</Button>
+				<Button Name="Confirm" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
+					<Label Text="Lock vault" FontSize="14" Role="MutedInk"/>
+				</Button>
+			</StackPanel>
+		</StackPanel>
+	</Panel>
+</WindowRoot>

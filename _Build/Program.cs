@@ -19,6 +19,7 @@ namespace _Build
                 return built ? 0 : 1;
             }
             if (args.Length >= 2 && args[0] == "codedocs") return CodeDocs.Run(args);
+            if (args.Length == 3 && args[0] == "review") return ReviewScan.Run(args);
             return 0;
         }
     }

@@ -1,23 +1,19 @@
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
-using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI.Notes
 {
     // A locked sealed run in a note: one [ENCRYPTED] button that asks for its password.
-    public class SealedControl : ButtonControl
+    [A_XSDType("Sealed", "UI")]
+    public sealed class SealedControl : ButtonControl
     {
         public readonly NoteSealed note;
 
         public SealedControl(NoteSealed note)
         {
             this.note = note;
-            preferredHeight = 28;
-            horizontalAlignment = HorizontalAlignment.Left;
-            padding = new Thickness(12f, 0f);
-            role = PaletteRole.Chrome;
-            cornerRole = CornerRole.Control;
-            AddChild(new LabelControl { text = "[ENCRYPTED]", fontSize = 14, role = PaletteRole.MutedInk });
+            ControlParts.Build(this);
             RegisterOnRelease(_ =>
             {
                 for (Control? c = parent as Control; c != null; c = c.parent as Control)

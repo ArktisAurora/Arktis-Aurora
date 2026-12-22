@@ -13,6 +13,7 @@ using System.Text.RegularExpressions;
 namespace ArctisAurora.Core.UI.Text
 {
     // An editable field a pattern cuts into segments, each a wrapping run, stacked top to bottom.
+    [A_XSDType("RegexText", "UI")]
     public sealed class RegexTextControl : ContainerControl, IContext, IClipboardTarget, ITextField
     {
         // Parts the field places one by one.
@@ -109,6 +110,7 @@ namespace ArctisAurora.Core.UI.Text
             }
         }
 
+        [A_XSDElementProperty("FontSize", "UI", "Font size in pixels.")]
         public int fontSize
         {
             get => size;

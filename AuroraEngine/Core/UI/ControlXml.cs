@@ -20,7 +20,20 @@ namespace ArctisAurora.Core.UI
         public static Control ParseXML(string document)
         {
             UIDocumentAsset asset = AssetRegistries.GetAsset<UIDocumentAsset>(document);
-            return Parse(DataFiles.LoadXml(asset.path));
+            return Parse(asset.Root);
+        }
+
+        // Gives a new control the attributes and children of a document whose root is its element, compiled on first use.
+        public static void ParseXML(string document, Control into)
+        {
+            XElement root = AssetRegistries.GetAsset<UIDocumentAsset>(document).Root;
+            Action<Control>? fill = root.Annotation<Action<Control>>();
+            if (fill == null)
+            {
+                fill = ItemTemplate.PartsOf(root, into.GetType());
+                root.AddAnnotation(fill);
+            }
+            fill(into);
         }
 
         // Builds a tree from a document's root element, which names its own type.
@@ -51,13 +64,17 @@ namespace ArctisAurora.Core.UI
 
         private static void RecursiveParse(XElement root, object owner)
         {
+            bool hasTemplates = false;
             foreach (XElement element in root.Elements())
             {
                 Type type = AnyXMLType.FindType(element.Name.LocalName);
                 if (type == typeof(ItemTemplate))
                 {
-                    if (owner is not ContainerControl container) throw new Exception($"{owner.GetType().Name} cannot hold a <Template>; put it in a <StackPanel>, <WrapPanel> or <Container>.");
-                    container.AddTemplate(new ItemTemplate(element));
+                    if (hasTemplates) continue;
+
+                    ItemTemplate[] templates = ItemTemplate.Of(root, owner.GetType());
+                    ((ContainerControl)owner).SetTemplates(templates);
+                    hasTemplates = true;
                     continue;
                 }
                 object control = Activator.CreateInstance(type);
@@ -109,19 +126,33 @@ namespace ArctisAurora.Core.UI
             return true;
         }
 
+        // each type's members by the XML attribute that sets them, found on the type's first use
+        private static readonly Dictionary<Type, Dictionary<string, MemberInfo>> membersOf = new Dictionary<Type, Dictionary<string, MemberInfo>>(64);
+
         // The member of a type that an XML attribute of this name sets.
         internal static MemberInfo? MemberFor(Type type, string attribute)
         {
+            if (!membersOf.TryGetValue(type, out Dictionary<string, MemberInfo>? known))
+            {
+                known = MembersOf(type);
+                membersOf.Add(type, known);
+            }
+            return known.GetValueOrDefault(attribute);
+        }
+
+        private static Dictionary<string, MemberInfo> MembersOf(Type type)
+        {
             MemberInfo[] members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance);
+            Dictionary<string, MemberInfo> found = new Dictionary<string, MemberInfo>(64, StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < members.Length; i++)
             {
                 // Attribute.GetCustomAttribute, not MemberInfo's — the latter ignores `inherit`
                 // on a property, so an override reads as unannotated and its attribute is
                 // dropped without a word.
-                if (Attribute.GetCustomAttribute(members[i], typeof(A_XSDElementPropertyAttribute), true) is A_XSDElementPropertyAttribute known
-                    && string.Equals(known.Name, attribute, StringComparison.OrdinalIgnoreCase)) return members[i];
+                if (Attribute.GetCustomAttribute(members[i], typeof(A_XSDElementPropertyAttribute), true) is A_XSDElementPropertyAttribute known)
+                    found.TryAdd(known.Name, members[i]);
             }
-            return null;
+            return found;
         }
 
         // The List<> an owner holds an element that is not a control in.

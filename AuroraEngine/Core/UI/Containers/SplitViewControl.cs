@@ -14,14 +14,13 @@ namespace ArctisAurora.Core.UI.Containers
             Left, Right, Top, Bottom
         }
 
-        // grip thickness and the floor a dragged pane stops at
-        private const float gripThickness = 3f;
-        private const float paneMinimum = 120f;
+        [A_XSDElementProperty("GripSize", "UI", "Thickness in pixels of the grip a split puts between its panes.")]
+        public float gripSize;
 
-        public SplitViewControl()
-        {
-            alpha = 0f;
-        }
+        [A_XSDElementProperty("PaneMinimum", "UI", "Size in pixels a dragged pane of a split stops at.")]
+        public float paneMinimum;
+
+        public SplitViewControl() => ControlParts.Build(this);
 
         // Puts a split where the source sits, the source on one side of the grip and a new view on
         // the other.
@@ -32,9 +31,6 @@ namespace ArctisAurora.Core.UI.Containers
             bool vertical = edge is SplitEdge.Top or SplitEdge.Bottom;
             bool sourceFirst = edge is SplitEdge.Right or SplitEdge.Bottom;
             int slot = host.children.IndexOf(source);
-
-            float main = vertical ? source.arrangedRect.height : source.arrangedRect.width;
-            float half = MathF.Max(paneMinimum, (main - gripThickness) * 0.5f);
 
             SplitViewControl split = new SplitViewControl
             {
@@ -47,6 +43,9 @@ namespace ArctisAurora.Core.UI.Containers
                 minHeight = source.minHeight
             };
 
+            float main = vertical ? source.arrangedRect.height : source.arrangedRect.width;
+            float half = MathF.Max(split.paneMinimum, (main - split.gripSize) * 0.5f);
+
             TabViewControl fresh = NewPane(source);
             Control first = sourceFirst ? source : fresh;
             Control second = sourceFirst ? fresh : source;
@@ -54,12 +53,12 @@ namespace ArctisAurora.Core.UI.Containers
             // the source leaves the host before the split arrives, so a single-child host is never
             // asked to hold both at once
             first.SetParent(split);
-            split.AddChild(NewGrip(vertical, source));
+            split.AddChild(split.NewGrip(vertical));
             second.SetParent(split);
             split.SetParent(host);
 
-            SizePane(first, vertical, half);
-            SizePane(second, vertical, 0);
+            split.SizePane(first, vertical, half);
+            split.SizePane(second, vertical, 0);
 
             host.children.Remove(split);
             host.children.Insert(slot, split);
@@ -118,17 +117,10 @@ namespace ArctisAurora.Core.UI.Containers
             pane.tabHeight = source.tabHeight;
             pane.tabWidth = source.tabWidth;
             pane.minTabWidth = source.minTabWidth;
+            pane.splitBand = source.splitBand;
             pane.CopyPaint(source);
-            pane.tabColorHex = source.tabColorHex;
-            pane.activeTabColorHex = source.activeTabColorHex;
-            pane.tabHoverColorHex = source.tabHoverColorHex;
-            pane.tabInkColorHex = source.tabInkColorHex;
-            pane.gripColorHex = source.gripColorHex;
-            pane.gripHoverColorHex = source.gripHoverColorHex;
-            pane.gripPressColorHex = source.gripPressColorHex;
             pane.tearOffDocument = source.tearOffDocument;
             pane.stickyDocument = source.stickyDocument;
-            pane.tabContextMenu = source.tabContextMenu;
             pane.newButton = source.newButton;
             pane.contextMenu = source.contextMenu;
 
@@ -137,22 +129,17 @@ namespace ArctisAurora.Core.UI.Containers
 
         // Only the main axis is pinned; the cross axis stretches, and a thickness on it would leave
         // the grip a five pixel square.
-        private static SplitterControl NewGrip(bool vertical, TabViewControl source)
+        private SplitterControl NewGrip(bool vertical)
         {
-            SplitterControl grip = new SplitterControl
-            {
-                hoverColorHex = source.gripHoverColorHex,
-                pressColorHex = source.gripPressColorHex
-            };
-            grip.PaintOr(source.gripColorHex, PaletteRole.Line);
-            if (vertical) grip.preferredHeight = gripThickness;
-            else grip.preferredWidth = gripThickness;
+            SplitterControl grip = new SplitterControl();
+            if (vertical) grip.preferredHeight = gripSize;
+            else grip.preferredWidth = gripSize;
             return grip;
         }
 
         // The pane before the grip carries a size and the one after it carries the star, which is the
         // shape SplitterControl resizes.
-        private static void SizePane(Control pane, bool vertical, float fixedMain)
+        private void SizePane(Control pane, bool vertical, float fixedMain)
         {
             pane.widthStar = 0f;
             pane.heightStar = 0f;

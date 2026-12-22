@@ -1,68 +1,53 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using ArctisAurora.Core.Diagnostics;
-using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI;
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Text;
 
 namespace Carbon.Editor.CustomControls
 {
+    public enum ZoneItemKind { Heading, Separator, Gone, Pool, Zone, Compared }
+
+    // One row of the zone table, known by its place; its kind says which of its texts it has.
+    public readonly struct ZoneItem : IListItem
+    {
+        private readonly int place;
+        private readonly ZoneItemKind kind;
+        public readonly string name;
+        public readonly string total;
+        public readonly string detail;
+        public readonly int depth;
+
+        // the change against the baseline, in the one of these that fits it
+        public string slower { get; init; } = string.Empty;
+        public string faster { get; init; } = string.Empty;
+        public string unchanged { get; init; } = string.Empty;
+
+        public bool isHeading => kind == ZoneItemKind.Heading;
+        public bool isSeparator => kind == ZoneItemKind.Separator;
+        public bool isGone => kind == ZoneItemKind.Gone;
+        public bool isPool => kind == ZoneItemKind.Pool;
+        public bool isCompared => kind == ZoneItemKind.Compared;
+        public object Key => place;
+
+        public ZoneItem(int place, ZoneItemKind kind, string name = "", string total = "", string detail = "", int depth = 0)
+        {
+            this.place = place;
+            this.kind = kind;
+            this.name = name;
+            this.total = total;
+            this.detail = detail;
+            this.depth = depth;
+        }
+    }
+
     // Every zone of a capture, per thread, longest first — the numbers the one-second report prints,
     // but over the whole file. Rolled up from the span stream, which records every instance, so a
     // zone that re-enters itself totals more here than the report's outermost-only rule gives it.
     [A_XSDType("ZoneTable", "UI")]
     public class ZoneTableControl : ScrollableControl
     {
-        #region properties
-        [A_XSDElementProperty("RowSpacing", "UI", "Space between rows in pixels.")]
-        public float rowSpacing = 2f;
-
-        [A_XSDElementProperty("ZoneFontSize", "UI", "Font size of a zone's name and total.")]
-        public int zoneFontSize = 13;
-
-        [A_XSDElementProperty("DetailFontSize", "UI", "Font size of a zone's counts line.")]
-        public int detailFontSize = 11;
-
-        // column widths
-        [A_XSDElementProperty("NameWidth", "UI", "Width of the zone name column in pixels.")]
-        public float nameWidth = 210f;
-
-        [A_XSDElementProperty("TotalWidth", "UI", "Width of the total-milliseconds column in pixels.")]
-        public float totalWidth = 74f;
-
-        [A_XSDElementProperty("Indent", "UI", "Left offset a zone gains per level of nesting, in pixels.")]
-        public float indent = 14f;
-
-        [A_XSDElementProperty("SwatchWidth", "UI", "Width of the depth colour bar ahead of a zone's name, in pixels.")]
-        public float swatchWidth = 3f;
-
-        [A_XSDElementProperty("DeltaWidth", "UI", "Width of the change-against-baseline column in pixels.")]
-        public float deltaWidth = 100f;
-
-        // palette
-        [A_XSDElementProperty("DepthColorsHex", "UI", "Comma separated colours, one per nesting level, cycled. Matches the span chart.")]
-        public string depthColorsHex = "#B8A48C,#C4A882,#A8B49C,#B0A8BC,#C0B098";
-
-        [A_XSDElementProperty("SeparatorColorHex", "UI", "Rule drawn between one thread and the next.")]
-        public string separatorColorHex = "#DCDAD3";
-
-        [A_XSDElementProperty("HeaderColorHex", "UI", "Text color of a thread's heading.")]
-        public string headerColorHex = "#3A3833";
-
-        [A_XSDElementProperty("ZoneColorHex", "UI", "Text color of a zone's name and total.")]
-        public string zoneColorHex = "#23221E";
-
-        [A_XSDElementProperty("DetailColorHex", "UI", "Text color of a zone's counts line.")]
-        public string detailColorHex = "#918F87";
-
-        [A_XSDElementProperty("SlowerColorHex", "UI", "Text color of a zone's change when it got slower than the baseline.")]
-        public string slowerColorHex = "#B0452E";
-
-        [A_XSDElementProperty("FasterColorHex", "UI", "Text color of a zone's change when it got faster than the baseline.")]
-        public string fasterColorHex = "#5B7F45";
-        #endregion
-
         // one zone over a whole capture, plus where it sits in the nesting
         private struct Rolled
         {
@@ -85,38 +70,29 @@ namespace Carbon.Editor.CustomControls
             public long bytes;
         }
 
-        private readonly StackPanelControl rows = new StackPanelControl();
-        private string[] _depthColors = Array.Empty<string>();
+        // the rows, in ZoneTable.ui.axml, and what they show
+        private readonly ContainerControl rows;
+        private readonly List<ZoneItem> items = new List<ZoneItem>(64);
         private CaptureSession? _session;
         private CaptureSession? _baseline;
 
         public ZoneTableControl()
         {
-            scrollDirection = ScrollDirection.Vertical;
-
-            rows.alpha = 0f;
-            rows.orientation = StackPanelControl.Orientation.Vertical;
-            AddChild(rows);
+            ParseXML("zone-table", this);
+            rows = (ContainerControl)FindByName("ZoneTable.Rows");
         }
 
         public void SetSession(CaptureSession session)
         {
             _session = session;
+            items.Clear();
 
-            foreach (Entity row in rows.children.ToArray())
-                row.Destroy();
-
-            rows.Spacing = rowSpacing;
-
-            _depthColors = depthColorsHex.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (_depthColors.Length == 0) _depthColors = new[] { "#B8A48C" };
-
-            if (_baseline != null) rows.AddChild(Header($"compared with {_baseline.name}"));
+            if (_baseline != null) Add(ZoneItemKind.Heading, $"compared with {_baseline.name}");
 
             bool first = true;
             foreach (CapturedThread thread in session.threads)
             {
-                if (!first) rows.AddChild(Separator());
+                if (!first) Add(ZoneItemKind.Separator);
                 first = false;
                 Fill(thread, _baseline?.threads.Find(t => t.thread == thread.thread));
                 Pools(thread);
@@ -126,12 +102,15 @@ namespace Carbon.Editor.CustomControls
                 foreach (CapturedThread gone in _baseline.threads)
                     if (!session.threads.Exists(t => t.thread == gone.thread))
                     {
-                        rows.AddChild(Separator());
-                        rows.AddChild(Header($"{gone.thread} — only in baseline"));
+                        Add(ZoneItemKind.Separator);
+                        Add(ZoneItemKind.Heading, $"{gone.thread} — only in baseline");
                     }
 
-            InvalidateLayout();
+            rows.Fill<ZoneItem>(CollectionsMarshal.AsSpan(items));
         }
+
+        private void Add(ZoneItemKind kind, string name = "", string total = "", string detail = "") =>
+            items.Add(new ZoneItem(items.Count, kind, name, total, detail));
 
         // Compares every session shown after this against the baseline, or stops comparing on null.
         public void SetBaseline(CaptureSession? baseline)
@@ -139,24 +118,6 @@ namespace Carbon.Editor.CustomControls
             _baseline = baseline;
             if (_session != null) SetSession(_session);
         }
-
-        private Control Header(string text) => new LabelControl
-        {
-            text = text,
-            fontSize = zoneFontSize,
-            colorHex = headerColorHex,
-            preferredHeight = 22,
-            horizontalPosition = 0f
-        };
-
-        private Control Separator() => new PanelControl
-        {
-            preferredHeight = 1,
-            horizontalAlignment = HorizontalAlignment.Stretch,
-            colorHex = separatorColorHex,
-            margin = new Thickness(6, 0, 6, 0),
-            hitTestable = false
-        };
 
         private void Fill(CapturedThread thread, CapturedThread? baseThread)
         {
@@ -167,7 +128,7 @@ namespace Carbon.Editor.CustomControls
                 : null;
 
             string compared = _baseline == null ? "" : baseThread != null ? $" vs {baseThread.frames.Count}" : ", not in baseline";
-            rows.AddChild(Header($"{thread.thread} — {thread.frames.Count} frames{compared}, {CapturedThread.Bytes(threadBytes)} allocated{(thread.dropped > 0 ? $", {thread.dropped} dropped" : "")}{(thread.truncated ? ", truncated" : "")}"));
+            Add(ZoneItemKind.Heading, $"{thread.thread} — {thread.frames.Count} frames{compared}, {CapturedThread.Bytes(threadBytes)} allocated{(thread.dropped > 0 ? $", {thread.dropped} dropped" : "")}{(thread.truncated ? ", truncated" : "")}");
 
             HashSet<string> emitted = new HashSet<string>();
             Emit(thread, zones, counters, string.Empty, 0, emitted, baseThread, baseZones);
@@ -175,20 +136,13 @@ namespace Carbon.Editor.CustomControls
             // A zone whose parent never became a row would otherwise vanish from a diagnostic table.
             foreach (KeyValuePair<string, Rolled> zone in zones.OrderByDescending(z => z.Value.total))
                 if (emitted.Add(zone.Key))
-                    rows.AddChild(Row(thread, zone.Key, zone.Value, counters, 0, baseThread, baseZones));
+                    AddZone(thread, zone.Key, zone.Value, counters, 0, baseThread, baseZones);
 
             if (baseThread == null || baseZones == null) return;
 
             foreach (KeyValuePair<string, Rolled> zone in baseZones.OrderByDescending(z => z.Value.total))
                 if (!zones.ContainsKey(zone.Key))
-                    rows.AddChild(new LabelControl
-                    {
-                        text = $"{zone.Key} — gone, was {PerFrame(baseThread, zone.Value.total):F2}ms/f",
-                        fontSize = detailFontSize,
-                        colorHex = detailColorHex,
-                        preferredHeight = 17,
-                        horizontalPosition = 0f
-                    });
+                    Add(ZoneItemKind.Gone, $"{zone.Key} — gone, was {PerFrame(baseThread, zone.Value.total):F2}ms/f");
         }
 
         // Every data pool the thread recorded, with its item range and peak size.
@@ -210,61 +164,11 @@ namespace Carbon.Editor.CustomControls
                 pools[pool.name] = rolled;
             }
 
-            rows.AddChild(Header("pools"));
+            Add(ZoneItemKind.Heading, "pools");
 
-            float gutter = swatchWidth + 6;
             foreach (KeyValuePair<int, RolledPool> pool in pools)
-            {
-                StackPanelControl head = new StackPanelControl
-                {
-                    orientation = StackPanelControl.Orientation.Horizontal,
-                    alpha = 0f,
-                    preferredHeight = 17
-                };
-
-                head.AddChild(new LabelControl
-                {
-                    text = thread.NameOf(pool.Key),
-                    fontSize = zoneFontSize,
-                    colorHex = zoneColorHex,
-                    preferredWidth = nameWidth - gutter,
-                    preferredHeight = 17,
-                    margin = new Thickness(0, 0, 0, gutter),
-                    horizontalPosition = 0f,
-                    clipOutOfBounds = true
-                });
-
-                head.AddChild(new LabelControl
-                {
-                    text = CapturedThread.Bytes(pool.Value.bytes),
-                    fontSize = zoneFontSize,
-                    colorHex = zoneColorHex,
-                    preferredWidth = totalWidth,
-                    preferredHeight = 17,
-                    horizontalPosition = 1f
-                });
-
-                StackPanelControl row = new StackPanelControl
-                {
-                    orientation = StackPanelControl.Orientation.Vertical,
-                    alpha = 0f,
-                    preferredHeight = 34,
-                    horizontalPosition = 0f
-                };
-                row.AddChild(head);
-
-                row.AddChild(new LabelControl
-                {
-                    text = $"items {pool.Value.min}-{pool.Value.max}, last {pool.Value.last}, capacity {pool.Value.capacity}",
-                    fontSize = detailFontSize,
-                    colorHex = detailColorHex,
-                    preferredHeight = 15,
-                    margin = new Thickness(0, 0, 0, gutter),
-                    horizontalPosition = 0f
-                });
-
-                rows.AddChild(row);
-            }
+                Add(ZoneItemKind.Pool, thread.NameOf(pool.Key), CapturedThread.Bytes(pool.Value.bytes),
+                    $"items {pool.Value.min}-{pool.Value.max}, last {pool.Value.last}, capacity {pool.Value.capacity}");
         }
 
         // Every zone of one thread over the whole capture, and its counters into the table given.
@@ -330,108 +234,46 @@ namespace Carbon.Editor.CustomControls
             {
                 if (!emitted.Add(zone.Key)) continue;
 
-                rows.AddChild(Row(thread, zone.Key, zone.Value, counters, depth, baseThread, baseZones));
+                AddZone(thread, zone.Key, zone.Value, counters, depth, baseThread, baseZones);
                 Emit(thread, zones, counters, zone.Key, depth + 1, emitted, baseThread, baseZones);
             }
         }
 
-        private Control Row(CapturedThread thread, string name, Rolled rolled,
+        // One zone's row, with its change against the baseline when there is one.
+        private void AddZone(CapturedThread thread, string name, Rolled rolled,
             Dictionary<(string zone, string name), long> counters, int depth,
             CapturedThread? baseThread, Dictionary<string, Rolled>? baseZones)
         {
-            float inset = indent * depth;
-            float gutter = swatchWidth + 6;
-
-            StackPanelControl head = new StackPanelControl
+            string detail = $"x{rolled.calls}  min {thread.Ms(rolled.min):F3}  max {thread.Ms(rolled.max):F3}  {CapturedThread.Bytes(rolled.bytes)}{Counters(name, counters)}";
+            if (_baseline == null)
             {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 17
-            };
-
-            head.AddChild(new PanelControl
-            {
-                preferredWidth = swatchWidth,
-                preferredHeight = 17,
-                colorHex = _depthColors[depth % _depthColors.Length],
-                margin = new Thickness(0, 6, 0, 0),
-                hitTestable = false
-            });
-
-            head.AddChild(new LabelControl
-            {
-                text = name,
-                fontSize = zoneFontSize,
-                colorHex = zoneColorHex,
-                preferredWidth = MathF.Max(40, nameWidth - inset - gutter),
-                preferredHeight = 17,
-                horizontalPosition = 0f,
-                clipOutOfBounds = true
-            });
-
-            head.AddChild(new LabelControl
-            {
-                text = _baseline != null ? $"{PerFrame(thread, rolled.total):F2}ms/f" : $"{thread.Ms(rolled.total):F2}ms",
-                fontSize = zoneFontSize,
-                colorHex = zoneColorHex,
-                preferredWidth = totalWidth,
-                preferredHeight = 17,
-                horizontalPosition = 1f
-            });
-
-            if (_baseline != null)
-                head.AddChild(Delta(PerFrame(thread, rolled.total), name, baseThread, baseZones));
-
-            StackPanelControl row = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                preferredHeight = 34,
-                margin = new Thickness(0, 0, 0, inset),
-                horizontalPosition = 0f
-            };
-            row.AddChild(head);
-
-            row.AddChild(new LabelControl
-            {
-                text = $"x{rolled.calls}  min {thread.Ms(rolled.min):F3}  max {thread.Ms(rolled.max):F3}  {CapturedThread.Bytes(rolled.bytes)}{Counters(name, counters)}",
-                fontSize = detailFontSize,
-                colorHex = detailColorHex,
-                preferredHeight = 15,
-                margin = new Thickness(0, 0, 0, gutter),
-                horizontalPosition = 0f
-            });
-
-            return row;
-        }
-
-        // A zone's change in milliseconds per frame against the same zone in the baseline.
-        private Control Delta(double now, string name, CapturedThread? baseThread, Dictionary<string, Rolled>? baseZones)
-        {
-            string text = "new";
-            string color = detailColorHex;
-
-            if (baseThread != null && baseZones != null && baseZones.TryGetValue(name, out Rolled before))
-            {
-                double then = PerFrame(baseThread, before.total);
-                double change = now - then;
-                text = then > 0
-                    ? $"{change:+0.00;-0.00;0.00} {change / then * 100:+0;-0;0}%"
-                    : $"{change:+0.00;-0.00;0.00}";
-
-                double shown = Math.Round(change, 2);
-                color = shown > 0 ? slowerColorHex : shown < 0 ? fasterColorHex : detailColorHex;
+                items.Add(new ZoneItem(items.Count, ZoneItemKind.Zone, name, $"{thread.Ms(rolled.total):F2}ms", detail, depth));
+                return;
             }
 
-            return new LabelControl
+            double now = PerFrame(thread, rolled.total);
+            string change = Change(now, name, baseThread, baseZones, out int direction);
+            items.Add(new ZoneItem(items.Count, ZoneItemKind.Compared, name, $"{now:F2}ms/f", detail, depth)
             {
-                text = text,
-                fontSize = zoneFontSize,
-                colorHex = color,
-                preferredWidth = deltaWidth,
-                preferredHeight = 17,
-                horizontalPosition = 1f
-            };
+                slower = direction > 0 ? change : string.Empty,
+                faster = direction < 0 ? change : string.Empty,
+                unchanged = direction == 0 ? change : string.Empty
+            });
+        }
+
+        // A zone's change in milliseconds per frame against the same zone in the baseline; direction is above zero when it got slower.
+        private static string Change(double now, string name, CapturedThread? baseThread, Dictionary<string, Rolled>? baseZones, out int direction)
+        {
+            direction = 0;
+            if (baseThread == null || baseZones == null || !baseZones.TryGetValue(name, out Rolled before)) return "new";
+
+            double then = PerFrame(baseThread, before.total);
+            double change = now - then;
+            double shown = Math.Round(change, 2);
+            direction = shown > 0 ? 1 : shown < 0 ? -1 : 0;
+            return then > 0
+                ? $"{change:+0.00;-0.00;0.00} {change / then * 100:+0;-0;0}%"
+                : $"{change:+0.00;-0.00;0.00}";
         }
 
         private static double PerFrame(CapturedThread thread, long ticks) =>

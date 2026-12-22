@@ -1,5 +1,6 @@
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
@@ -12,27 +13,21 @@ using System.Runtime.InteropServices;
 namespace ArctisAurora.Core.UI.Graph
 {
     // A vault's link graph: its files as nodes and their links as edges, laid out by force, panned and zoomed by pointer.
+    [A_XSDType("GraphEditor", "UI")]
     public sealed class GraphEditorControl : ContainerControl, IFileEditor
     {
-        // Parts its owner lays out one by one.
-        private sealed class GraphParts : ContainerControl
+        // One edge, node or name of the graph.
+        private readonly struct GraphPart
         {
-            public GraphParts() => hitTestable = false;
+            public readonly string text;
+            public readonly PaletteRole role;
+            public readonly bool isDim;
 
-            protected override Vector2 MeasureCore(Vector2 availableSize)
+            public GraphPart(PaletteRole role, bool isDim, string text = "")
             {
-                foreach (Entity child in children)
-                    if (child is Control control) control.Measure(unbounded);
-                arrange.desired = availableSize;
-                return availableSize;
-            }
-
-            protected override void ArrangeCore(LayoutRect finalRect) => WriteArranged(finalRect);
-
-            internal void Settle(LayoutRect rect)
-            {
-                SetFlag(ArrangeFlags.ArrangeDirty, true);
-                Arrange(rect);
+                this.role = role;
+                this.isDim = isDim;
+                this.text = text;
             }
         }
 
@@ -40,23 +35,36 @@ namespace ArctisAurora.Core.UI.Graph
 
         private readonly record struct Node(string key, string label, NodeKind kind, PaletteRole role);
 
-        // geometry, design pixels
-        private const float NodeSize = 8f;
-        private const float NodeGrowth = 1.5f;
-        private const float MaxNodeSize = 24f;
-        private const float MinShownSize = 3f;
-        private const float EdgeWidth = 1f;
-        private const float LabelGap = 2f;
-        private const float GrabSlop = 4f;
-        private const float DragSlop = 3f;
-        private const int FontSize = 12;
+        #region ---- written sizes ----
+        [A_XSDElementProperty("NodeSize", "UI", "Size of a node with no links in pixels.")]
+        public float nodeSize;
+        [A_XSDElementProperty("NodeGrowth", "UI", "How much each link adds to its node's size, in pixels.")]
+        public float nodeGrowth;
+        [A_XSDElementProperty("MaxNodeSize", "UI", "Largest a node gets in pixels.")]
+        public float maxNodeSize;
+        [A_XSDElementProperty("MinShownSize", "UI", "Smallest a node is drawn, however far out the view is, in pixels.")]
+        public float minShownSize;
+        [A_XSDElementProperty("EdgeWidth", "UI", "Width of a link's line in pixels.")]
+        public float edgeWidth;
+        [A_XSDElementProperty("LabelGap", "UI", "Space between a node and its name in pixels.")]
+        public float labelGap;
+
+        // pointer
+        [A_XSDElementProperty("GripSize", "UI", "How far outside a node a press still takes it, in pixels.")]
+        public float gripSize;
+        [A_XSDElementProperty("DragDistance", "UI", "How far a press moves before it drags, in pixels.")]
+        public float dragDistance;
 
         // view
-        private const float LabelZoom = 0.8f;
-        private const float MinZoom = 0.1f;
-        private const float MaxZoom = 4f;
-        private const float ZoomStep = 1.1f;
-        private const float DimAlpha = 0.2f;
+        [A_XSDElementProperty("LabelZoom", "UI", "The scale names are shown from.")]
+        public float labelZoom;
+        [A_XSDElementProperty("MinZoom", "UI", "Smallest scale of the view.")]
+        public float minZoom;
+        [A_XSDElementProperty("MaxZoom", "UI", "Largest scale of the view.")]
+        public float maxZoom;
+        [A_XSDElementProperty("ZoomStep", "UI", "What one tick of the wheel multiplies the scale by.")]
+        public float zoomStep;
+        #endregion
 
         private static readonly Vector2 unbounded = new Vector2(float.MaxValue, float.MaxValue);
 
@@ -88,12 +96,10 @@ namespace ArctisAurora.Core.UI.Graph
         private Vector2 pressPoint;
         private Vector2 pressPan;
 
-        private readonly GraphParts edgeLayer = new GraphParts();
-        private readonly GraphParts nodeLayer = new GraphParts();
-        private readonly GraphParts labelLayer = new GraphParts();
-        private PanelControl[] edgeParts = Array.Empty<PanelControl>();
-        private PanelControl[] nodeParts = Array.Empty<PanelControl>();
-        private LabelControl[] labelParts = Array.Empty<LabelControl>();
+        // what it draws, in Graph.ui.axml
+        private readonly PartsControl edgeParts;
+        private readonly PartsControl nodeParts;
+        private readonly PartsControl labelParts;
 
         public int nodeCount => nodes.Count;
 
@@ -101,10 +107,10 @@ namespace ArctisAurora.Core.UI.Graph
 
         public GraphEditorControl()
         {
-            PaintOr(null, PaletteRole.Surface);
-            AddChild(edgeLayer);
-            AddChild(nodeLayer);
-            AddChild(labelLayer);
+            ParseXML("graph", this);
+            edgeParts = (PartsControl)FindByName("Graph.Edges");
+            nodeParts = (PartsControl)FindByName("Graph.Nodes");
+            labelParts = (PartsControl)FindByName("Graph.Labels");
 
             TabToolsControl toolbar = new TabToolsControl();
             tools = toolbar;
@@ -207,7 +213,6 @@ namespace ArctisAurora.Core.UI.Graph
             near = new bool[nodes.Count];
             hovered = -1;
             dragged = -1;
-            EnsureParts();
             SetTicking(true);
             InvalidateLayout();
         }
@@ -230,34 +235,6 @@ namespace ArctisAurora.Core.UI.Graph
             Array.Resize(ref degree, kept);
             for (int e = 0; e < edges.Count; e++)
                 edges[e] = (remap[edges[e].a], remap[edges[e].b], edges[e].strong);
-        }
-
-        // Grows the part arrays to the graph's counts; labels never outnumber nodes.
-        private void EnsureParts()
-        {
-            int had = edgeParts.Length;
-            if (edges.Count > had)
-            {
-                Array.Resize(ref edgeParts, edges.Count);
-                for (int i = had; i < edgeParts.Length; i++)
-                    Adopt(edgeLayer, edgeParts[i] = new PanelControl { hitTestable = false });
-            }
-
-            had = nodeParts.Length;
-            if (nodes.Count > had)
-            {
-                Array.Resize(ref nodeParts, nodes.Count);
-                for (int i = had; i < nodeParts.Length; i++)
-                    Adopt(nodeLayer, nodeParts[i] = new PanelControl { hitTestable = false });
-            }
-
-            had = labelParts.Length;
-            if (nodes.Count > had)
-            {
-                Array.Resize(ref labelParts, nodes.Count);
-                for (int i = had; i < labelParts.Length; i++)
-                    Adopt(labelLayer, labelParts[i] = new LabelControl { hitTestable = false, fontSize = FontSize });
-            }
         }
 
         private bool IsInsideVault(string file) =>
@@ -299,9 +276,9 @@ namespace ArctisAurora.Core.UI.Graph
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             WriteArranged(finalRect);
-            edgeLayer.Arrange(finalRect);
-            nodeLayer.Arrange(finalRect);
-            labelLayer.Arrange(finalRect);
+            edgeParts.Arrange(finalRect);
+            nodeParts.Arrange(finalRect);
+            labelParts.Arrange(finalRect);
 
             Vector2 centre = Centre;
             Vector2 pan = this.pan;
@@ -309,84 +286,57 @@ namespace ArctisAurora.Core.UI.Graph
             int hovered = this.hovered;
             bool[] near = this.near;
             Vector2[] position = layout.position;
-            LayoutRect hidden = Hidden;
-            PanelControl[] edgeParts = this.edgeParts;
-            PanelControl[] nodeParts = this.nodeParts;
-            LabelControl[] labelParts = this.labelParts;
             ReadOnlySpan<(int a, int b, bool strong)> edgeSpan = CollectionsMarshal.AsSpan(edges);
             ReadOnlySpan<Node> nodeSpan = CollectionsMarshal.AsSpan(nodes);
 
-            float hairline = UIScaling.Hairline(this, EdgeWidth);
+            float hairline = UIScaling.Hairline(this, edgeWidth);
             for (int e = 0; e < edgeSpan.Length; e++)
             {
                 (int a, int b, bool strong) = edgeSpan[e];
-                PanelControl part = edgeParts[e];
+                bool isDim = hovered >= 0 && a != hovered && b != hovered;
+                Control part = edgeParts.Next(new GraphPart(strong ? PaletteRole.MutedInk : PaletteRole.Line, isDim));
                 Vector2 from = centre + (position[a] - pan) * zoom;
                 Vector2 d = (position[b] - position[a]) * zoom;
                 float length = d.Length();
-                part.role = strong ? PaletteRole.MutedInk : PaletteRole.Line;
-                part.alpha = hovered >= 0 && a != hovered && b != hovered ? DimAlpha : 1f;
                 part.rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.Atan2(d.Y, d.X));
                 Vector2 mid = from + d * 0.5f;
                 part.Arrange(new LayoutRect(mid.X - length * 0.5f, mid.Y - hairline * 0.5f, length, hairline));
             }
-            for (int e = edgeSpan.Length; e < edgeParts.Length; e++)
-                edgeParts[e].Arrange(hidden);
 
-            int label = 0;
             for (int i = 0; i < nodeSpan.Length; i++)
             {
                 ref readonly Node node = ref nodeSpan[i];
-                PanelControl part = nodeParts[i];
                 float size = Size(i);
                 Vector2 at = centre + (position[i] - pan) * zoom;
-                part.role = node.kind switch
+                PaletteRole role = node.kind switch
                 {
                     NodeKind.Boundary or NodeKind.Sealed => PaletteRole.MutedInk,
                     NodeKind.Ghost => PaletteRole.Line,
                     _ => node.role
                 };
-                part.alpha = hovered >= 0 && !near[i] ? DimAlpha : 1f;
-                part.cornerRadius = new CornerRadii(size * 0.5f);
-                part.Arrange(new LayoutRect(at.X - size * 0.5f, at.Y - size * 0.5f, size, size));
+                bool isDim = hovered >= 0 && !near[i];
+                nodeParts.Next(new GraphPart(role, isDim)).Arrange(new LayoutRect(at.X - size * 0.5f, at.Y - size * 0.5f, size, size));
 
-                if (zoom < LabelZoom && !(hovered >= 0 && near[i])) continue;
-                LabelControl text = labelParts[label++];
-                text.text = node.label;
-                text.role = node.kind is NodeKind.File ? PaletteRole.Ink : PaletteRole.MutedInk;
-                text.alpha = part.alpha;
+                if (zoom < labelZoom && !(hovered >= 0 && near[i])) continue;
+                Control text = labelParts.Next(new GraphPart(node.kind is NodeKind.File ? PaletteRole.Ink : PaletteRole.MutedInk, isDim, node.label));
                 text.Measure(unbounded);
                 Vector2 extent = text.DesiredSize;
-                text.Arrange(new LayoutRect(at.X - extent.X * 0.5f, at.Y + size * 0.5f + LabelGap, extent.X, extent.Y));
+                text.Arrange(new LayoutRect(at.X - extent.X * 0.5f, at.Y + size * 0.5f + labelGap, extent.X, extent.Y));
             }
-            for (int i = nodeSpan.Length; i < nodeParts.Length; i++)
-                nodeParts[i].Arrange(hidden);
-            for (int i = label; i < labelParts.Length; i++)
-                labelParts[i].Arrange(hidden);
 
-            edgeLayer.Settle(finalRect);
-            nodeLayer.Settle(finalRect);
-            labelLayer.Settle(finalRect);
+            edgeParts.Settle(finalRect);
+            nodeParts.Settle(finalRect);
+            labelParts.Settle(finalRect);
         }
-
-        private LayoutRect Hidden => new LayoutRect(arrangedRect.x, arrangedRect.y, 0f, 0f);
 
         private Vector2 Centre => new Vector2(arrangedRect.x + arrangedRect.width * 0.5f, arrangedRect.y + arrangedRect.height * 0.5f);
 
-        private float Size(int node) => MathF.Max(MinShownSize, MathF.Min(MaxNodeSize, NodeSize + NodeGrowth * degree[node]) * zoom);
+        private float Size(int node) => MathF.Max(minShownSize, MathF.Min(maxNodeSize, nodeSize + nodeGrowth * degree[node]) * zoom);
 
         // A node's position on screen, and a screen point's in the layout.
         public Vector2 Screen(int node) => Centre + (layout.position[node] - pan) * zoom;
 
         private Vector2 ToLayout(in Vector2 point) => pan + (point - Centre) / zoom;
-
-        private void Adopt(GraphParts layer, Control part)
-        {
-            part.parent = layer;
-            layer.children.Add(part);
-            MarkTreeOrderDirty();
-            part.Measure(unbounded);
-        }
         #endregion
 
         #region ---- pointer ----
@@ -397,7 +347,7 @@ namespace ArctisAurora.Core.UI.Graph
             float toLayout = 1f / zoom;
             Vector2[] position = layout.position;
             for (int i = position.Length - 1; i >= 0; i--)
-                if (Vector2.Distance(at, position[i]) <= (Size(i) * 0.5f + GrabSlop) * toLayout) return i;
+                if (Vector2.Distance(at, position[i]) <= (Size(i) * 0.5f + gripSize) * toLayout) return i;
             return -1;
         }
 
@@ -419,7 +369,7 @@ namespace ArctisAurora.Core.UI.Graph
         public override void OnDrag(PointerEvent e)
         {
             base.OnDrag(e);
-            moved |= Vector2.Distance(e.point, pressPoint) > DragSlop;
+            moved |= Vector2.Distance(e.point, pressPoint) > dragDistance;
             if (!moved) return;
 
             if (dragged >= 0)
@@ -474,7 +424,7 @@ namespace ArctisAurora.Core.UI.Graph
             if (e.delta.Y == 0f) return base.OnPointerScroll(e);
 
             Vector2 anchor = ToLayout(e.point);
-            zoom = Math.Clamp(zoom * MathF.Pow(ZoomStep, e.delta.Y), MinZoom, MaxZoom);
+            zoom = Math.Clamp(zoom * MathF.Pow(zoomStep, e.delta.Y), minZoom, maxZoom);
             pan = anchor - (e.point - Centre) / zoom;
             InvalidateArrange();
             return true;

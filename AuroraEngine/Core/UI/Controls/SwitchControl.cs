@@ -111,10 +111,11 @@ namespace ArctisAurora.Core.UI.Controls
         private void ShowParts()
         {
             int rows = Rows;
-            SwitchItem[] items = new SwitchItem[rows + 1 + _options.Length];
+            string[] captions = _options;
+            SwitchItem[] items = new SwitchItem[rows + 1 + captions.Length];
             for (int r = 0; r < rows; r++) items[r] = SwitchItem.Pill(r);
             items[rows] = SwitchItem.Thumb();
-            for (int i = 0; i < _options.Length; i++) items[rows + 1 + i] = SwitchItem.Caption(i, _options[i], i == _selected);
+            for (int i = 0; i < captions.Length; i++) items[rows + 1 + i] = SwitchItem.Caption(i, captions[i], i == _selected);
             Fill<SwitchItem>(items);
         }
 
@@ -149,7 +150,8 @@ namespace ArctisAurora.Core.UI.Controls
         protected override Vector2 MeasureCore(Vector2 availableSize)
         {
             int rows = Rows;
-            for (int i = 0; i < _options.Length; i++) Caption(i).Measure(availableSize);
+            string[] captions = _options;
+            for (int i = 0; i < captions.Length; i++) Caption(i).Measure(availableSize);
             float pillWidth = Widest(rows) + Thumb.margin.totalHorizontal;
             float pillHeight = 0f;
             for (int r = 0; r < rows; r++) pillHeight = Pill(r).Measure(new Vector2(pillWidth, availableSize.Y)).Y;
@@ -217,11 +219,12 @@ namespace ArctisAurora.Core.UI.Controls
             if (e.button != PointerEvent.leftButton) return true;
 
             base.OnPointerRelease(e);
-            if (_options.Length == 0) return true;
+            string[] captions = _options;
+            if (captions.Length == 0) return true;
 
             int picked = 0;
             float nearest = float.MaxValue;
-            for (int i = 0; i < _options.Length; i++)
+            for (int i = 0; i < captions.Length; i++)
             {
                 LayoutRect r = Caption(i).arrangedRect;
                 float distance = Vector2.DistanceSquared(e.point, new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f));

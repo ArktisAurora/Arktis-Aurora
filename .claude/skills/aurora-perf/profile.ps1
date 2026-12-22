@@ -42,7 +42,7 @@ if ($Build) {
         dotnet build (Join-Path $root "$HostApp/$HostApp.csproj") -f net10.0 -c Release "-p:DefineConstants=TRACE%3BPROFILE" -p:EnableWindowsTargeting=true -v q -nologo
     }
     else {
-        dotnet build (Join-Path $root 'AuroraEngine\ArctisAurora.sln') -c Release "-p:DefineConstants=TRACE%3BPROFILE" -v q -nologo
+        dotnet build (Join-Path $root "$HostApp\$HostApp.csproj") -c Release "-p:DefineConstants=TRACE%3BPROFILE" --no-incremental -v q -nologo
     }
     if ($LASTEXITCODE -ne 0) { Write-Output "build failed"; exit 1 }
 }

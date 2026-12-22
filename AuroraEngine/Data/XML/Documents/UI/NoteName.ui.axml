@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NoteNameWindow: a note's or sheet's name, and a sheet's size row. The root's size is the least the window takes. -->
+<WindowRoot Width="300" Height="134">
+	<Panel Role="Surface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<StackPanel Name="Column" Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="14" Spacing="10">
+			<Label Name="Title" Text="Name this note" FontSize="15" Height="20" HorizontalPos="0"/>
+			<TextBox Name="Field" Height="30" HorizontalAlignment="Stretch" Role="SubField" FontSize="15" Padding="0,6,0,8"/>
+			<StackPanel Name="SizeRow" Orientation="Horizontal" HorizontalAlignment="Stretch" Spacing="8">
+				<Label Text="Rows" FontSize="14" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
+				<TextBox Name="Rows" Height="26" WidthStar="1" Role="SubField" FontSize="14"/>
+				<Label Text="Columns" FontSize="14" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
+				<TextBox Name="Columns" Height="26" WidthStar="1" Role="SubField" FontSize="14"/>
+			</StackPanel>
+			<StackPanel Orientation="Horizontal" Height="24" Spacing="8">
+				<Panel WidthStar="1"/>
+				<Button Name="Cancel" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
+					<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
+				</Button>
+				<Button Name="Save" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
+					<Label Text="Save" FontSize="14" Role="MutedInk"/>
+				</Button>
+			</StackPanel>
+		</StackPanel>
+	</Panel>
+</WindowRoot>

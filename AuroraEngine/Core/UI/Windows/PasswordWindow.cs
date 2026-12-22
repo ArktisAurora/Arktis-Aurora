@@ -11,8 +11,7 @@ namespace ArctisAurora.Core.UI.Windows
     public static class PasswordWindow
     {
         private const string windowName = "password";
-        private const uint windowWidth = 320;
-        private const uint windowHeight = 170;
+        private const string document = "password";
 
         private static RenderWindow _window = null!;
         private static RenderWindow? _source;
@@ -55,8 +54,9 @@ namespace ArctisAurora.Core.UI.Windows
             else _repeat.Hide();
             ShowError(error);
 
-            Vector2 size = _column.Measure(new Vector2(windowWidth, float.MaxValue));
-            uint width = UIScaling.ToPixels(source, Math.Max(windowWidth, (uint)MathF.Ceiling(size.X)));
+            float least = _window.ui.uiRoot.preferredWidth;
+            Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
+            uint width = UIScaling.ToPixels(source, Math.Max((uint)least, (uint)MathF.Ceiling(size.X)));
             uint height = UIScaling.ToPixels(source, (uint)MathF.Ceiling(size.Y));
             _window.os.Resize(width, height);
             UIScaling.Apply(_window);
@@ -135,90 +135,26 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (_window != null) return;
 
-            _window = Engine.OpenMenuWindow(windowName, windowWidth, windowHeight);
-
-            WindowRoot root = new WindowRoot();
-            root.AddChild(Content());
+            WindowRoot root = (WindowRoot)Control.ParseXML(document);
+            _window = Engine.OpenMenuWindow(windowName, (uint)root.preferredWidth, (uint)root.preferredHeight);
             _window.ui.uiRoot = root;
-        }
 
-        private static Control Content()
-        {
-            PanelControl ground = new PanelControl
+            _column = (StackPanelControl)root.FindByName("Column");
+            _title = (LabelControl)root.FindByName("Title");
+            _field = (TextBoxControl)root.FindByName("Field");
+            _repeat = (TextBoxControl)root.FindByName("Repeat");
+            _error = (LabelControl)root.FindByName("Error");
+            _alternative = (ButtonControl)root.FindByName("Alternative");
+            _alternativeLabel = (LabelControl)root.FindByName("AlternativeText");
+
+            foreach (TextBoxControl field in new[] { _field, _repeat })
             {
-                role = PaletteRole.Surface,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch
-            };
-
-            _column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch,
-                padding = new Thickness(14),
-                Spacing = 10
-            };
-
-            _title = new LabelControl { fontSize = 15, preferredHeight = 20, horizontalPosition = 0f };
-            _column.AddChild(_title);
-
-            _field = Field();
-            _column.AddChild(_field);
-            _repeat = Field();
-            _column.AddChild(_repeat);
-
-            _error = new LabelControl { fontSize = 13, preferredHeight = 18, horizontalPosition = 0f, role = PaletteRole.Danger };
-            _column.AddChild(_error);
-
-            StackPanelControl buttons = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 24,
-                Spacing = 8
-            };
-            _alternative = Button(string.Empty, Alternative);
-            _alternativeLabel = (LabelControl)_alternative.children[0];
-            buttons.AddChild(_alternative);
-            buttons.AddChild(new PanelControl { widthStar = 1, alpha = 0f });
-            buttons.AddChild(Button("Cancel", Cancel));
-            buttons.AddChild(Button("OK", Confirm));
-            _column.AddChild(buttons);
-
-            ground.AddChild(_column);
-            return ground;
-        }
-
-        private static TextBoxControl Field()
-        {
-            TextBoxControl field = new TextBoxControl
-            {
-                masked = true,
-                preferredHeight = 30,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                role = PaletteRole.SubField,
-                fontSize = 15,
-                padding = new Thickness(0, 6, 0, 8)
-            };
-            field.onCommit = _ => Confirm();
-            field.onCancel = Cancel;
-            return field;
-        }
-
-        private static ButtonControl Button(string caption, Action action)
-        {
-            ButtonControl button = new ButtonControl
-            {
-                preferredHeight = 24,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            button.AddChild(new LabelControl { text = caption, fontSize = 14, role = PaletteRole.MutedInk });
-            button.RegisterOnRelease(_ => { action(); return true; });
-            return button;
+                field.onCommit = _ => Confirm();
+                field.onCancel = Cancel;
+            }
+            _alternative.RegisterOnRelease(_ => { Alternative(); return true; });
+            root.FindByName("Cancel").RegisterOnRelease(_ => { Cancel(); return true; });
+            root.FindByName("Confirm").RegisterOnRelease(_ => { Confirm(); return true; });
         }
     }
 }

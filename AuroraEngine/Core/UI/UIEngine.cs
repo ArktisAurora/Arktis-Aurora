@@ -140,7 +140,7 @@ namespace ArctisAurora.Core.UI
             {
                 if (e is not Control child) continue;
 
-                VerifySubtreeCache(child);
+                if (!child.hidden) VerifySubtreeCache(child);
                 bounds = LayoutRect.Union(bounds, child.arrange.subtreeBounds);
             }
 

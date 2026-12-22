@@ -350,6 +350,7 @@ namespace ArctisAurora.Core.UI
 
             if (accentRole == AccentRole.Row) edgeThickness = new Thickness(0f, 0f, 0f, scheme.rowAccentWidth);
             else if (accentRole is AccentRole.Tab or AccentRole.TabIdle) edgeThickness = new Thickness(scheme.tabAccentWidth, 0f, 0f, 0f);
+            else if (accentRole == AccentRole.Under) edgeThickness = new Thickness(0f, 0f, scheme.tabAccentWidth, 0f);
 
             if (!edgeColorAuthored && accentRole is AccentRole.Tab or AccentRole.TabIdle)
                 visual.edgePaint = accentRole == AccentRole.TabIdle ? Palettes.IdleAccent(scheme) : EdgePaint(scheme);
@@ -536,6 +537,13 @@ namespace ArctisAurora.Core.UI
             run = Array.Empty<AnimationHandle>();
         }
 
+        // Runs its HoverClip forward, or back the way it came, without the pointer being on it.
+        public void PlayHover(bool over)
+        {
+            if (over) RunClip(hoverClip, ref _hoverRun);
+            else Animations.Direct(_hoverRun, false);
+        }
+
         // Points the state binding at the current interaction, attaching it on first use.
         private void Interacted()
         {
@@ -648,7 +656,17 @@ namespace ArctisAurora.Core.UI
 
         public bool isMeasureDirty => HasFlag(ArrangeFlags.MeasureDirty);
         public bool isArrangeDirty => HasFlag(ArrangeFlags.ArrangeDirty);
-        public bool hidden => HasFlag(ArrangeFlags.Hidden);
+
+        [A_XSDElementProperty("Hidden", "UI", "Takes the control and everything in it off the screen, out of layout and out of the pointer's reach.")]
+        public bool hidden
+        {
+            get => HasFlag(ArrangeFlags.Hidden);
+            set
+            {
+                if (value) Hide();
+                else Show();
+            }
+        }
 
         protected bool HasFlag(ArrangeFlags flag) => ((ArrangeFlags)arrange.flags & flag) != 0;
 
@@ -940,6 +958,9 @@ namespace ArctisAurora.Core.UI
         public string? contextMenu;
         [A_XSDElementProperty("StopsContextMenu", "UI", "Ancestors add nothing to a context menu opened on this control.")]
         public bool stopsContextMenu = false;
+
+        // The control a context menu opened on this one acts on. Itself by default.
+        public virtual Control ContextMenuTarget() => this;
 
         // Whether a left press on this control begins a drag.
         [A_XSDElementProperty("Draggable", "UI", "A left press on this control begins a drag.")]

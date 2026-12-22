@@ -1,5 +1,4 @@
 using ArctisAurora.Core.UI.Containers;
-using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
@@ -11,8 +10,7 @@ namespace ArctisAurora.Core.UI.Windows
     public static class FontImportWindow
     {
         private const string windowName = "font-import";
-        private const uint windowWidth = 320;
-        private const uint windowHeight = 80;
+        private const string document = "font-import";
 
         private static RenderWindow _window = null!;
         private static RenderWindow? _source;
@@ -57,8 +55,9 @@ namespace ArctisAurora.Core.UI.Windows
         private static unsafe void Place()
         {
             RenderWindow source = _source!;
-            Vector2 size = _column.Measure(new Vector2(windowWidth, float.MaxValue));
-            uint width = UIScaling.ToPixels(source, Math.Max(windowWidth, (uint)MathF.Ceiling(size.X)));
+            float least = _window.ui.uiRoot.preferredWidth;
+            Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
+            uint width = UIScaling.ToPixels(source, Math.Max((uint)least, (uint)MathF.Ceiling(size.X)));
             uint height = UIScaling.ToPixels(source, (uint)MathF.Ceiling(size.Y));
             _window.os.Resize(width, height);
             UIScaling.Apply(_window);
@@ -75,51 +74,14 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (_window != null) return;
 
-            _window = Engine.OpenMenuWindow(windowName, windowWidth, windowHeight);
-
-            PanelControl ground = new PanelControl
-            {
-                role = PaletteRole.Surface,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch
-            };
-
-            _column = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Vertical,
-                alpha = 0f,
-                horizontalAlignment = HorizontalAlignment.Stretch,
-                verticalAlignment = VerticalAlignment.Stretch,
-                padding = new Thickness(14),
-                Spacing = 10
-            };
-
-            _text = new LabelControl { fontSize = 15, preferredHeight = 20, horizontalPosition = 0f };
-            _column.AddChild(_text);
-
-            _okRow = new StackPanelControl
-            {
-                orientation = StackPanelControl.Orientation.Horizontal,
-                alpha = 0f,
-                preferredHeight = 24
-            };
-            _okRow.AddChild(new PanelControl { widthStar = 1, alpha = 0f });
-            ButtonControl ok = new ButtonControl
-            {
-                preferredHeight = 24,
-                padding = new Thickness(12f, 0f),
-                role = PaletteRole.Chrome,
-                cornerRole = CornerRole.Control
-            };
-            ok.AddChild(new LabelControl { text = "OK", fontSize = 14, role = PaletteRole.MutedInk });
-            ok.RegisterOnRelease(_ => { Hide(); return true; });
-            _okRow.AddChild(ok);
-            _column.AddChild(_okRow);
-
-            ground.AddChild(_column);
-            WindowRoot root = new WindowRoot();
-            root.AddChild(ground);
+            WindowRoot root = (WindowRoot)Control.ParseXML(document);
+            _window = Engine.OpenMenuWindow(windowName, (uint)root.preferredWidth, (uint)root.preferredHeight);
             _window.ui.uiRoot = root;
+
+            _column = (StackPanelControl)root.FindByName("Column");
+            _text = (LabelControl)root.FindByName("Text");
+            _okRow = (StackPanelControl)root.FindByName("OkRow");
+            root.FindByName("Ok").RegisterOnRelease(_ => { Hide(); return true; });
         }
     }
 }
