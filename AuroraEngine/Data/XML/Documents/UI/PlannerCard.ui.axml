@@ -2,8 +2,8 @@
 <!-- One ticket's card on the board: its text filled with CardLine and its assignees' initials filled with CardChip, and
 	 over them a strip of its colour, filled with CardStrip. The text's top padding leaves room for the strip. -->
 <PlannerCard HorizontalAlignment="Stretch" CornerRole="Control" Role="Surface" DragDistance="4">
-	<StackPanel Spacing="2" Padding="12,8,8,8" Alpha="0" HitTestable="false">
-		<StackPanel Name="PlannerCard.Lines" Spacing="2" Alpha="0">
+	<StackPanel Spacing="2" Padding="0,8,8,8" Alpha="0" HitTestable="false">
+		<StackPanel Name="PlannerCard.Lines" Spacing="2" Padding="12,0,0,0" Alpha="0">
 			<Template When="isTitle">
 				<WrappingLabel FontSize="14" Role="Ink" Bind="Text=text"/>
 			</Template>

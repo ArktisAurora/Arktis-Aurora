@@ -64,6 +64,12 @@ namespace ArctisAurora.Tests
             t.Check(children[1].arrangedRect.x == box.x + 44f && children[1].arrangedRect.y == box.y, "second child fits beside the first, 40 + 4 along");
             t.Check(children[2].arrangedRect.x == box.x && children[2].arrangedRect.y == box.y + 24f, "third child does not fit in 100 px and starts a line 20 + 4 down");
             t.Check(panel.DesiredSize.Y == 44f, $"panel wants two lines plus a gap: {panel.DesiredSize.Y}");
+
+            panel.ScaleBy(2f);
+            yield return 2;
+            box = panel.arrangedRect;
+            t.Check(children[1].arrangedRect.x == box.x + 88f, $"scaled by 2, the gap between children doubles too, 80 + 8 along: {children[1].arrangedRect.x - box.x}");
+            t.Check(children[2].arrangedRect.y == box.y + 48f, $"and so does the gap between lines, 40 + 8 down: {children[2].arrangedRect.y - box.y}");
         }
 
         [A_XSDActionDependency("Layout.StarChildCrossSize", "Test")]

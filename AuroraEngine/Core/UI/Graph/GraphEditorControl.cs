@@ -21,12 +21,10 @@ namespace ArctisAurora.Core.UI.Graph
         {
             public readonly string text;
             public readonly PaletteRole role;
-            public readonly bool isDim;
 
-            public GraphPart(PaletteRole role, bool isDim, string text = "")
+            public GraphPart(PaletteRole role, string text = "")
             {
                 this.role = role;
-                this.isDim = isDim;
                 this.text = text;
             }
         }
@@ -97,8 +95,11 @@ namespace ArctisAurora.Core.UI.Graph
         private Vector2 pressPan;
 
         // what it draws, in Graph.ui.axml
+        private readonly PartsControl dimEdgeParts;
         private readonly PartsControl edgeParts;
+        private readonly PartsControl dimNodeParts;
         private readonly PartsControl nodeParts;
+        private readonly PartsControl dimLabelParts;
         private readonly PartsControl labelParts;
 
         public int nodeCount => nodes.Count;
@@ -108,8 +109,11 @@ namespace ArctisAurora.Core.UI.Graph
         public GraphEditorControl()
         {
             ParseXML("graph", this);
+            dimEdgeParts = (PartsControl)FindByName("Graph.DimEdges");
             edgeParts = (PartsControl)FindByName("Graph.Edges");
+            dimNodeParts = (PartsControl)FindByName("Graph.DimNodes");
             nodeParts = (PartsControl)FindByName("Graph.Nodes");
+            dimLabelParts = (PartsControl)FindByName("Graph.DimLabels");
             labelParts = (PartsControl)FindByName("Graph.Labels");
 
             TabToolsControl toolbar = new TabToolsControl();
@@ -276,10 +280,15 @@ namespace ArctisAurora.Core.UI.Graph
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             WriteArranged(finalRect);
-            edgeParts.Arrange(finalRect);
-            nodeParts.Arrange(finalRect);
-            labelParts.Arrange(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Arrange(finalRect);
 
+            PartsControl dimEdgeParts = this.dimEdgeParts;
+            PartsControl edgeParts = this.edgeParts;
+            PartsControl dimNodeParts = this.dimNodeParts;
+            PartsControl nodeParts = this.nodeParts;
+            PartsControl dimLabelParts = this.dimLabelParts;
+            PartsControl labelParts = this.labelParts;
             Vector2 centre = Centre;
             Vector2 pan = this.pan;
             float zoom = this.zoom;
@@ -294,7 +303,7 @@ namespace ArctisAurora.Core.UI.Graph
             {
                 (int a, int b, bool strong) = edgeSpan[e];
                 bool isDim = hovered >= 0 && a != hovered && b != hovered;
-                Control part = edgeParts.Next(new GraphPart(strong ? PaletteRole.MutedInk : PaletteRole.Line, isDim));
+                Control part = (isDim ? dimEdgeParts : edgeParts).Next(new GraphPart(strong ? PaletteRole.MutedInk : PaletteRole.Line));
                 Vector2 from = centre + (position[a] - pan) * zoom;
                 Vector2 d = (position[b] - position[a]) * zoom;
                 float length = d.Length();
@@ -315,18 +324,17 @@ namespace ArctisAurora.Core.UI.Graph
                     _ => node.role
                 };
                 bool isDim = hovered >= 0 && !near[i];
-                nodeParts.Next(new GraphPart(role, isDim)).Arrange(new LayoutRect(at.X - size * 0.5f, at.Y - size * 0.5f, size, size));
+                (isDim ? dimNodeParts : nodeParts).Next(new GraphPart(role)).Arrange(new LayoutRect(at.X - size * 0.5f, at.Y - size * 0.5f, size, size));
 
                 if (zoom < labelZoom && !(hovered >= 0 && near[i])) continue;
-                Control text = labelParts.Next(new GraphPart(node.kind is NodeKind.File ? PaletteRole.Ink : PaletteRole.MutedInk, isDim, node.label));
+                Control text = (isDim ? dimLabelParts : labelParts).Next(new GraphPart(node.kind is NodeKind.File ? PaletteRole.Ink : PaletteRole.MutedInk, node.label));
                 text.Measure(unbounded);
                 Vector2 extent = text.DesiredSize;
                 text.Arrange(new LayoutRect(at.X - extent.X * 0.5f, at.Y + size * 0.5f + labelGap, extent.X, extent.Y));
             }
 
-            edgeParts.Settle(finalRect);
-            nodeParts.Settle(finalRect);
-            labelParts.Settle(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Settle(finalRect);
         }
 
         private Vector2 Centre => new Vector2(arrangedRect.x + arrangedRect.width * 0.5f, arrangedRect.y + arrangedRect.height * 0.5f);

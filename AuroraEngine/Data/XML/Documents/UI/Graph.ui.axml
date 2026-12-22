@@ -1,19 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A vault's link graph. Each Parts is one kind of thing it draws, filled with GraphPart; the graph places them. What
-	 is not beside the node under the pointer is dim. A node's radius is past any size it gets, so it is a circle. -->
+	 is not beside the node under the pointer is in the Dim one, under the rest of its kind. A node's radius is past any
+	 size it gets, so it is a circle. -->
 <GraphEditor Role="Surface" NodeSize="8" NodeGrowth="1.5" MaxNodeSize="24" MinShownSize="3" EdgeWidth="1" LabelGap="2"
 			 GripSize="4" DragDistance="3" LabelZoom="0.8" MinZoom="0.1" MaxZoom="4" ZoomStep="1.1">
 
+	<Parts Name="Graph.DimEdges">
+		<Template><Panel Alpha="0.2" Bind="Role=role"/></Template>
+	</Parts>
 	<Parts Name="Graph.Edges">
-		<Template When="isDim"><Panel Alpha="0.2" Bind="Role=role"/></Template>
 		<Template><Panel Bind="Role=role"/></Template>
 	</Parts>
+	<Parts Name="Graph.DimNodes">
+		<Template><Panel CornerRadius="999" Alpha="0.2" Bind="Role=role"/></Template>
+	</Parts>
 	<Parts Name="Graph.Nodes">
-		<Template When="isDim"><Panel CornerRadius="999" Alpha="0.2" Bind="Role=role"/></Template>
 		<Template><Panel CornerRadius="999" Bind="Role=role"/></Template>
 	</Parts>
+	<Parts Name="Graph.DimLabels">
+		<Template><Label FontSize="12" Alpha="0.2" Bind="Text=text, Role=role"/></Template>
+	</Parts>
 	<Parts Name="Graph.Labels">
-		<Template When="isDim"><Label FontSize="12" Alpha="0.2" Bind="Text=text, Role=role"/></Template>
 		<Template><Label FontSize="12" Bind="Text=text, Role=role"/></Template>
 	</Parts>
 </GraphEditor>

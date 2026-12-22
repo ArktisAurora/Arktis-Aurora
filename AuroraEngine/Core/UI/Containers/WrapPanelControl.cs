@@ -17,5 +17,11 @@ namespace ArctisAurora.Core.UI.Containers
                 InvalidateLayout();
             }
         }
+
+        internal override void ScaleBy(float factor)
+        {
+            base.ScaleBy(factor);
+            Spacing *= factor;
+        }
     }
 }
