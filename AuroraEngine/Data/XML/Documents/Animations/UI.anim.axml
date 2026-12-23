@@ -85,10 +85,67 @@
 		</Track>
 	</Clip>
 
-	<Clip Name="tab-press">
+	<!-- a close button's cross, on a tab and in a window's title bar, and minimize: the box it fills grows from a drawing of
+	     12 to one of 14 on hover, pressing pads the box back to 12 and darkens the diamond behind it -->
+	<Clip Name="close-grow">
+		<Track Property="Width">
+			<Key Time="0" Value="14.709677" Ease="CubicOut"/>
+			<Key Time="0.16" Value="17.16129"/>
+		</Track>
+		<Track Property="Height">
+			<Key Time="0" Value="14.709677" Ease="CubicOut"/>
+			<Key Time="0.16" Value="17.16129"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="close-shrink">
 		<Track Property="Padding">
-			<Key Time="0" Value="3,3,3,3" Ease="CubicOut"/>
-			<Key Time="0.08" Value="4,4,4,4"/>
+			<Key Time="0" Value="0,0,0,0" Ease="CubicOut"/>
+			<Key Time="0.08" Value="1.2258065,1.2258065,1.2258065,1.2258065"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="close-darken">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.08" Value="0.14"/>
+		</Track>
+	</Clip>
+
+	<!-- the same as close-grow and close-shrink for a title bar's icons drawn at 14, and for the pin's 11 -->
+	<Clip Name="caption-grow">
+		<Track Property="Width">
+			<Key Time="0" Value="17.16129" Ease="CubicOut"/>
+			<Key Time="0.16" Value="20.021505"/>
+		</Track>
+		<Track Property="Height">
+			<Key Time="0" Value="17.16129" Ease="CubicOut"/>
+			<Key Time="0.16" Value="20.021505"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="caption-shrink">
+		<Track Property="Padding">
+			<Key Time="0" Value="0,0,0,0" Ease="CubicOut"/>
+			<Key Time="0.08" Value="1.4301075,1.4301075,1.4301075,1.4301075"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="pin-grow">
+		<Track Property="Width">
+			<Key Time="0" Value="13.483871" Ease="CubicOut"/>
+			<Key Time="0.16" Value="15.731183"/>
+		</Track>
+		<Track Property="Height">
+			<Key Time="0" Value="13.483871" Ease="CubicOut"/>
+			<Key Time="0.16" Value="15.731183"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="pin-shrink">
+		<Track Property="Padding">
+			<Key Time="0" Value="0,0,0,0" Ease="CubicOut"/>
+			<Key Time="0.08" Value="1.123656,1.123656,1.123656,1.123656"/>
 		</Track>
 	</Clip>
 

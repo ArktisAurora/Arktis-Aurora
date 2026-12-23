@@ -48,7 +48,7 @@ namespace ArctisAurora.EngineWork.Rendering
     [A_XSDType("Tray", "Settings")]
     public class TraySetting : Setting
     {
-        [A_XSDElementProperty("Enabled", "Settings", "The app has a tray icon, a single running copy, and can hide its main window to the tray.")]
+        [A_XSDElementProperty("Enabled", "Settings", "The app has a tray icon and can hide its main window to the tray.")]
         public bool enabled { get; set; } = false;
     }
 

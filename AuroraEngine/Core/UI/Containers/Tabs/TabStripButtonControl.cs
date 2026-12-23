@@ -139,14 +139,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             public override bool OnPointerEnter(PointerEvent e)
             {
                 base.OnPointerEnter(e);
-                PlayHoverAll(true);
                 return false;
             }
 
             public override bool OnPointerExit(PointerEvent e)
             {
                 base.OnPointerExit(e);
-                PlayHoverAll(false);
                 return false;
             }
 

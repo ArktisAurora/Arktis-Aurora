@@ -13,8 +13,14 @@ using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Containers
 {
-    // The command row for the note or sheet in the shown workspace's focused pane: category tabs, the picked
-    // category's tools and the inspector toggle.
+    // Which editor the ribbon and the inspector are showing tools for.
+    internal enum EditorTools
+    {
+        Docs, Sheets
+    }
+
+    // The command row for the note or sheet in the window's focused pane: category tabs, the picked category's
+    // tools and the inspector toggle.
     [A_XSDType("Ribbon", "UI")]
     public class RibbonControl : StackPanelControl
     {
@@ -49,12 +55,12 @@ namespace ArctisAurora.Core.UI.Containers
         private static readonly List<RibbonControl> ribbons = new List<RibbonControl>();
 
         private WorkspaceControl? workspace;
-        private WorkspaceKind? shownKind;
+        private EditorTools? shownKind;
         private string? shownCategory;
 
         private readonly StackPanelControl categories;
         private readonly StackPanelControl stripHost;
-        private readonly Dictionary<(WorkspaceKind, string), Control> strips = new Dictionary<(WorkspaceKind, string), Control>();
+        private readonly Dictionary<(EditorTools, string), Control> strips = new Dictionary<(EditorTools, string), Control>();
         private readonly IconControl inspectorInk;
         private bool? shownInspector;
 
@@ -113,7 +119,7 @@ namespace ArctisAurora.Core.UI.Containers
         // True when a ribbon beside the pane's workspace serves this editor, so the pane shows no tab-row tools.
         internal static bool Covers(TabViewControl view, IFileEditor? editor)
         {
-            if (KindOf(editor) == null || WorkspacePageControl.Of(view)?.parent is not WorkspaceControl shell) return false;
+            if (KindOf(editor) == null || WorkspaceControl.Of(view) is not WorkspaceControl shell) return false;
 
             for (int i = 0; i < ribbons.Count; i++)
                 if (ReferenceEquals(ribbons[i].Workspace(), shell)) return true;
@@ -122,38 +128,15 @@ namespace ArctisAurora.Core.UI.Containers
         }
 
         // Whose tools an editor gets, or null for one with neither ribbon nor inspector.
-        internal static WorkspaceKind? KindOf(IFileEditor? editor) => editor switch
+        internal static EditorTools? KindOf(IFileEditor? editor) => editor switch
         {
-            DocumentEditorControl => WorkspaceKind.Docs,
-            SheetEditorControl => WorkspaceKind.Sheets,
+            DocumentEditorControl => EditorTools.Docs,
+            SheetEditorControl => EditorTools.Sheets,
             _ => null
         };
 
-        // The pane last worked in on the page, else the one it remembers, else its first.
-        internal static TabViewControl? FocusedView(WorkspacePageControl page)
-        {
-            TabViewControl? focused = TabViewControl.focused;
-            if (focused != null && !focused.destroyed && ReferenceEquals(WorkspacePageControl.Of(focused), page)) return focused;
-            if (page.lastFocused is TabViewControl last && !last.destroyed && ReferenceEquals(WorkspacePageControl.Of(last), page)) return last;
-            return FirstView(page);
-        }
-
-        private static TabViewControl? FirstView(Control control)
-        {
-            if (control is TabViewControl view) return view;
-
-            List<Entity> parts = control.children;
-            for (int i = 0; i < parts.Count; i++)
-                if (parts[i] is Control part && FirstView(part) is TabViewControl found) return found;
-
-            return null;
-        }
-
-        internal static IFileEditor? Target(WorkspacePageControl? page)
-        {
-            TabViewControl? view = page != null ? FocusedView(page) : null;
-            return view?.activeItem != null ? TabViewControl.FileEditorOf(view.activeItem) : null;
-        }
+        internal static IFileEditor? Target(WorkspaceControl? workspace) =>
+            workspace?.FocusedView()?.activeItem is TabItemControl item ? TabViewControl.FileEditorOf(item) : null;
 
         // The workspace in this ribbon's window, found once.
         internal WorkspaceControl? Workspace()
@@ -166,11 +149,9 @@ namespace ArctisAurora.Core.UI.Containers
             return workspace;
         }
 
-        private WorkspacePageControl? Page() => Workspace()?.shown;
+        private DocumentEditorControl? NoteTarget() => Target(Workspace()) as DocumentEditorControl;
 
-        private DocumentEditorControl? NoteTarget() => Target(Page()) as DocumentEditorControl;
-
-        private SheetEditorControl? SheetTarget() => Target(Page()) as SheetEditorControl;
+        private SheetEditorControl? SheetTarget() => Target(Workspace()) as SheetEditorControl;
 
         // Gives the target note the caret if another had it, then acts.
         private void Note(Action<DocumentEditorControl> action)
@@ -193,8 +174,8 @@ namespace ArctisAurora.Core.UI.Containers
         {
             base.OnTick();
 
-            WorkspacePageControl? page = Page();
-            if (page == null || KindOf(Target(page)) is not WorkspaceKind kind)
+            WorkspaceControl? shell = Workspace();
+            if (shell == null || KindOf(Target(shell)) is not EditorTools kind)
             {
                 Hide();
                 return;
@@ -205,31 +186,31 @@ namespace ArctisAurora.Core.UI.Containers
             {
                 shownKind = kind;
                 shownCategory = null;
-                foreach (TabViewControl view in TabViewControl.TabViews(page))
+                foreach (TabViewControl view in TabViewControl.TabViews(shell))
                     view.SyncTools();
             }
 
-            string[] names = kind == WorkspaceKind.Docs ? docsCategories : sheetsCategories;
-            string category = Array.IndexOf(names, page.ribbonCategory) >= 0 ? page.ribbonCategory : names[0];
+            string[] names = kind == EditorTools.Docs ? docsCategories : sheetsCategories;
+            string category = Array.IndexOf(names, shell.ribbonCategory) >= 0 ? shell.ribbonCategory : names[0];
             if (shownCategory != category) ShowCategory(kind, names, category);
 
-            FocusedView(page)?.SyncTools();
+            shell.FocusedView()?.SyncTools();
 
-            TabToolsControl.Light(inspectorInk, page.inspectorShown, ref shownInspector);
+            TabToolsControl.Light(inspectorInk, shell.inspectorShown, ref shownInspector);
 
-            if (kind == WorkspaceKind.Docs && category == "Page") ReflectPage();
-            else if (kind == WorkspaceKind.Sheets && category == "Format") ReflectSheet();
-            else if (kind == WorkspaceKind.Sheets && category == "Data") ReflectData();
+            if (kind == EditorTools.Docs && category == "Page") ReflectPage();
+            else if (kind == EditorTools.Sheets && category == "Format") ReflectSheet();
+            else if (kind == EditorTools.Sheets && category == "Data") ReflectData();
         }
 
         private void ToggleInspector()
         {
-            WorkspacePageControl? page = Page();
-            if (page != null) page.inspectorShown = !page.inspectorShown;
+            WorkspaceControl? shell = Workspace();
+            if (shell != null) shell.inspectorShown = !shell.inspectorShown;
         }
 
         #region ---- categories ----
-        private void ShowCategory(WorkspaceKind kind, string[] names, string category)
+        private void ShowCategory(EditorTools kind, string[] names, string category)
         {
             shownCategory = category;
 
@@ -276,25 +257,25 @@ namespace ArctisAurora.Core.UI.Containers
             button.PaintOr(null, PaletteRole.Surface);
             button.pressed = _ =>
             {
-                WorkspacePageControl? page = Page();
-                if (page != null) page.ribbonCategory = name;
+                WorkspaceControl? shell = Workspace();
+                if (shell != null) shell.ribbonCategory = name;
             };
             button.AddChild(caption);
             return button;
         }
 
-        private Control BuildStrip(WorkspaceKind kind, string category) => (kind, category) switch
+        private Control BuildStrip(EditorTools kind, string category) => (kind, category) switch
         {
-            (WorkspaceKind.Docs, "Format") => new DocumentToolbarControl
+            (EditorTools.Docs, "Format") => new DocumentToolbarControl
             {
                 target = NoteTarget,
                 alpha = 0f,
                 horizontalAlignment = HorizontalAlignment.Left
             },
-            (WorkspaceKind.Docs, "Insert") => DocsInsert(),
-            (WorkspaceKind.Docs, "Page") => DocsPage(),
-            (WorkspaceKind.Sheets, "Format") => SheetsFormat(),
-            (WorkspaceKind.Sheets, "Insert") => SheetsInsert(),
+            (EditorTools.Docs, "Insert") => DocsInsert(),
+            (EditorTools.Docs, "Page") => DocsPage(),
+            (EditorTools.Sheets, "Format") => SheetsFormat(),
+            (EditorTools.Sheets, "Insert") => SheetsInsert(),
             _ => SheetsData()
         };
         #endregion

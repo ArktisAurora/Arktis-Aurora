@@ -552,6 +552,15 @@ namespace ArctisAurora.Core.UI
                 if (children[i] is Control child) child.PlayHoverAll(over);
         }
 
+        // Runs its PressClip and those of everything in it forward, or back the way they came.
+        public void PlayPressAll(bool down)
+        {
+            if (down) RunClip(pressClip, ref _pressRun);
+            else Animations.Direct(_pressRun, false);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is Control child) child.PlayPressAll(down);
+        }
+
         // Points the state binding at the current interaction, attaching it on first use.
         private void Interacted()
         {

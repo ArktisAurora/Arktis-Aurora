@@ -667,6 +667,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             if (entity is not TabViewControl view || ReferenceEquals(view, focused)) return;
 
             focused = view;
+            if (WorkspaceControl.Of(view) is WorkspaceControl workspace) workspace.lastFocused = view;
             foreach (RenderWindow window in Engine.windows.Values)
                 foreach (TabViewControl each in TabViews(window.ui?.uiRoot))
                     each.ShowTabs();

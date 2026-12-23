@@ -20,8 +20,8 @@ namespace ArctisAurora.EngineWork.Rendering
 
         // window messages
         private const uint trayMessage = 0x8000 + 1;
-        private const uint showMessage = 0x8000 + 2;
         private const uint WM_ENDSESSION = 0x0016;
+        private const uint WM_COPYDATA = 0x004A;
         private const uint WM_LBUTTONUP = 0x0202;
         private const uint WM_RBUTTONUP = 0x0205;
 
@@ -34,6 +34,13 @@ namespace ArctisAurora.EngineWork.Rendering
         private const int IDI_APPLICATION = 32512;
         private const int SM_CXSMICON = 49;
 
+        // a later launch's arguments on their way to the running copy
+        private const nint launchData = 0x4C41554E;
+        private const char separator = '\0';
+        private const uint SMTO_NORMAL = 0;
+        private const int handOverMs = 30000;
+        private const int retryMs = 50;
+
         private static WndProc? _proc;
         private static IntPtr _window;
         private static string _name = "";
@@ -41,8 +48,9 @@ namespace ArctisAurora.EngineWork.Rendering
 
         public static bool active => _window != IntPtr.Zero;
 
-        // set before Init by a host opened on one file: no tray, no single running copy
-        public static bool standalone;
+        // set by a host that runs as one copy
+        private static string[] arguments = Array.Empty<string>();
+        private static Action<string[]>? launched;
 
         // set before Init by a host that may start in the tray; read once settings are loaded
         public static Func<bool>? startHidden;
@@ -50,7 +58,7 @@ namespace ArctisAurora.EngineWork.Rendering
         // host entries the tray menu lists between Open and Quit
         public static readonly List<ContextMenuEntry> trayEntries = new List<ContextMenuEntry>();
 
-        // host replacement for Show on the tray's Open, a tray click and a second copy's signal
+        // host replacement for Show on the tray's Open and a tray click
         public static Action? open;
 
         // Tray is enabled and the OS has one.
@@ -58,22 +66,50 @@ namespace ArctisAurora.EngineWork.Rendering
 
         public static bool startsHidden => startHidden?.Invoke() == true && canTray && !TestRunner.active;
 
-        // When Tray is enabled: a tray icon; unless OnClose is Quit, one running copy per host. A second copy shows the first and exits.
-        [A_XSDActionDependency("Background.Init", "Bootstrap", "When Tray is enabled, adds the tray icon and, unless OnClose is Quit, claims the single running copy")]
-        public static bool Init()
+        // Called before Init by a host that runs as one copy: this launch's arguments, and what the running copy does with a
+        // later launch's.
+        public static void RunAsOneCopy(string[] arguments, Action<string[]> launched)
         {
-            if (!canTray || TestRunner.active) return true;
+            Background.arguments = arguments;
+            Background.launched = launched;
+        }
+
+        // A second copy hands its arguments to the running one and exits, or takes its place once it has closed.
+        [A_XSDActionDependency("Background.Claim", "Bootstrap", "Claims the host's one running copy, or hands this launch's arguments to it and exits")]
+        public static bool Claim()
+        {
+            if (launched == null || !OperatingSystem.IsWindows() || TestRunner.active) return true;
 
             string name = HostName();
-            if (Settings().onClose != WindowSetting.CloseAction.Quit && !Claim(name))
+            long deadline = Environment.TickCount64 + handOverMs;
+            while (!IsFirst(name))
             {
-                bool hidden = startsHidden;
-                Log.Info($"{name} is already running{(hidden ? "" : " — showing it")}");
-                if (!hidden) SignalShow(name);
-                Environment.Exit(0);
+                int left = (int)(deadline - Environment.TickCount64);
+                if (left <= 0)
+                {
+                    Log.Error($"{name} is already running and did not take this launch within {handOverMs} ms");
+                    Environment.Exit(1);
+                }
+                if (HasHandedOver(name, left))
+                {
+                    Log.Info($"{name} is already running and took this launch");
+                    Environment.Exit(0);
+                }
+                Thread.Sleep(retryMs);
             }
+            return true;
+        }
 
-            return CreateTray(name);
+        [A_XSDActionDependency("Background.Init", "Bootstrap", "Listens for later launches when the host runs as one copy, and adds the tray icon when Tray is enabled")]
+        public static bool Init()
+        {
+            if (!OperatingSystem.IsWindows() || TestRunner.active) return true;
+            if (launched == null && !canTray) return true;
+
+            _name = HostName();
+            if (!CreateWindow()) return false;
+            if (canTray) AddIcon();
+            return true;
         }
 
         [A_XSDActionDependency("Background.Remove", "Shutdown", "Takes the tray icon down")]
@@ -87,25 +123,50 @@ namespace ArctisAurora.EngineWork.Rendering
 
         private static WindowSetting Settings() =>SettingsRegistry.Get<GraphicsSettings>().window;
 
-        private static bool Tray() => !standalone && SettingsRegistry.Get<GraphicsSettings>().tray.enabled;
+        private static bool Tray() => SettingsRegistry.Get<GraphicsSettings>().tray.enabled;
 
         private static string HostName() => Assembly.GetEntryAssembly()?.GetName().Name ?? "Aurora";
 
-        private static bool Claim(string name)
+        private static bool IsFirst(string name)
         {
-            _instance = new Mutex(true, $"Local\\{className}.{name}", out bool created);
+            Mutex instance = new Mutex(true, $"Local\\{className}.{name}", out bool created);
+            if (created) _instance = instance;
+            else instance.Dispose();
             return created;
         }
 
-        private static void SignalShow(string name)
+        // False when no copy listens yet, or the one that does is closing.
+        private static unsafe bool HasHandedOver(string name, int timeoutMs)
         {
             IntPtr running = FindWindowW(className, name);
-            if (running != IntPtr.Zero) PostMessageW(running, showMessage, IntPtr.Zero, IntPtr.Zero);
+            if (running == IntPtr.Zero) return false;
+
+            GetWindowThreadProcessId(running, out uint process);
+            AllowSetForegroundWindow(process);
+            string launch = string.Join(separator, arguments);
+            fixed (char* text = launch)
+            {
+                CopyData data = new CopyData { id = launchData, bytes = launch.Length * sizeof(char), text = (IntPtr)text };
+                IntPtr answered = SendMessageTimeoutW(running, WM_COPYDATA, IntPtr.Zero, ref data, SMTO_NORMAL, (uint)timeoutMs, out IntPtr taken);
+                return answered != IntPtr.Zero && taken != IntPtr.Zero;
+            }
         }
 
-        private static bool CreateTray(string name)
+        // Queues a later launch's arguments for the host. Refused while the application is closing.
+        private static IntPtr TakeLaunch(IntPtr lParam)
         {
-            _name = name;
+            CopyData data = Marshal.PtrToStructure<CopyData>(lParam);
+            if (data.id != launchData || launched == null || Shutdown.isClosing) return IntPtr.Zero;
+
+            string launch = Marshal.PtrToStringUni(data.text, data.bytes / sizeof(char));
+            string[] later = launch.Length == 0 ? Array.Empty<string>() : launch.Split(separator);
+            Engine.Post(() => launched(later));
+            return 1;
+        }
+
+        // The hidden window the tray icon and later launches report to.
+        private static bool CreateWindow()
+        {
             _proc = Proc;
             IntPtr module = GetModuleHandleW(null);
 
@@ -122,20 +183,23 @@ namespace ArctisAurora.EngineWork.Rendering
                 return false;
             }
 
-            _window = CreateWindowExW(0, className, name, 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, module, IntPtr.Zero);
+            _window = CreateWindowExW(0, className, _name, 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, module, IntPtr.Zero);
             if (_window == IntPtr.Zero)
             {
                 Log.Error($"CreateWindowEx failed: {Marshal.GetLastWin32Error()}");
                 return false;
             }
+            return true;
+        }
 
+        private static void AddIcon()
+        {
             NotifyIconData icon = Icon();
             icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             icon.uCallbackMessage = trayMessage;
             icon.hIcon = TrayIcon();
-            icon.szTip = name;
+            icon.szTip = _name;
             if (!Shell_NotifyIconW(NIM_ADD, ref icon)) Log.Warn($"tray icon not added");
-            return true;
         }
 
         // The app icon nearest the tray's size, or the system default when the host ships none.
@@ -288,11 +352,7 @@ namespace ArctisAurora.EngineWork.Rendering
                 return IntPtr.Zero;
             }
 
-            if (message == showMessage)
-            {
-                Engine.Post(Open);
-                return IntPtr.Zero;
-            }
+            if (message == WM_COPYDATA) return TakeLaunch(lParam);
 
             if (message == WM_ENDSESSION && wParam != IntPtr.Zero)
             {
@@ -357,6 +417,14 @@ namespace ArctisAurora.EngineWork.Rendering
         private struct CursorPoint { public int x, y; }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct CopyData
+        {
+            public IntPtr id;
+            public int bytes;
+            public IntPtr text;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct BitmapInfoHeader
         {
             public uint biSize;
@@ -411,7 +479,13 @@ namespace ArctisAurora.EngineWork.Rendering
         private static extern IntPtr FindWindowW(string className, string title);
 
         [DllImport("user32.dll")]
-        private static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+        private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, IntPtr wParam, ref CopyData data, uint flags, uint timeoutMs, out IntPtr result);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(uint process);
 
         [DllImport("user32.dll")]
         private static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);

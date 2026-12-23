@@ -2,6 +2,7 @@ using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
 
@@ -52,7 +53,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         public string folded { get; set; } = "";
     }
 
-    // What a SessionWindow may hold: its workspaces, or the panes a record from before workspaces held.
+    // What a SessionWindow may hold: its folders and its panes, or the workspaces of an old record.
     public interface ISessionWindowChild { }
 
     // A split when it holds panes, a leaf when it holds tabs.
@@ -75,23 +76,12 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         public List<SessionPane> panes = new List<SessionPane>();
     }
 
+    // One of the pane trees an old record gave a window; read, never written.
     [A_XSDType("SessionWorkspace", "Settings", AllowedChildren = typeof(SessionPane))]
     public class SessionWorkspace : ISessionWindowChild
     {
-        [A_XSDElementProperty("Title", "Settings", "Name on the workspace's tab.")]
-        public string title { get; set; } = "";
-
-        [A_XSDElementProperty("Kind", "Settings", "What the workspace is for.")]
-        public WorkspaceKind kind { get; set; }
-
         [A_XSDElementProperty("Shown", "Settings", "True for the workspace that was on screen.")]
         public bool shown { get; set; }
-
-        [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in the workspace.")]
-        public string ribbon { get; set; } = "Format";
-
-        [A_XSDElementProperty("Inspector", "Settings", "True while the workspace shows its inspector.")]
-        public bool inspector { get; set; }
 
         [A_XSDElementProperty("SessionPane", "Settings")]
         public List<SessionPane> panes = new List<SessionPane>();
@@ -123,15 +113,21 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Pinned", "Settings", "True while the window is kept above every other window.")]
         public bool pinned { get; set; }
 
+        [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in the window.")]
+        public string ribbon { get; set; } = "Format";
+
+        [A_XSDElementProperty("Inspector", "Settings", "True while the window shows its inspector.")]
+        public bool inspector { get; set; }
+
         [A_XSDElementProperty("SessionRoot", "Settings")]
         public List<SessionRoot> roots = new List<SessionRoot>();
 
-        [A_XSDElementProperty("SessionWorkspace", "Settings")]
-        public List<SessionWorkspace> workspaces = new List<SessionWorkspace>();
-
-        // read from records written before workspaces, never written
         [A_XSDElementProperty("SessionPane", "Settings")]
         public List<SessionPane> panes = new List<SessionPane>();
+
+        // read from old records, never written
+        [A_XSDElementProperty("SessionWorkspace", "Settings")]
+        public List<SessionWorkspace> workspaces = new List<SessionWorkspace>();
     }
 
     // One partition of the record. What a key means is the host's business — the engine only groups by it.
@@ -160,15 +156,12 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         public static string scope = "";
 
         // A partition kept apart from scope: its windows are tagged with it, stay open across a scope
-        // change and are recorded even while paused. Empty for none.
+        // change. Empty for none.
         public static string freeScope = "";
 
         // How the host turns a saved path into a tab. The engine can build the editor but not what
         // the host binds to it, so restoring tabs needs this set.
         public static Func<string, bool, TabItemControl> tabFactory;
-
-        // set while the scope's layout is not on screen yet, so a capture does not record the empty windows over it
-        public static bool paused;
 
         // secondary windows are renamed on restore, so a later tear-off cannot collide with one
         private const string restoredWindow = "session-";
@@ -195,7 +188,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         }
 
         // Records this scope, empties every workspace and rebuilds key's, the primary staying where it is.
-        // False when key has nothing recorded, leaving the primary its first-run workspaces, each one empty pane.
+        // False when key has nothing recorded, leaving the primary one empty pane.
         public static bool ChangeScope(string key)
         {
             Capture();
@@ -203,11 +196,14 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             scope = key;
 
             if (Rebuild(false)) return true;
-            WorkspaceControl.In(Engine.primary.ui.uiRoot)?.LoadEmpty();
+            WorkspaceControl.In(Engine.primary.ui.uiRoot)?.LoadPane();
             return false;
         }
 
-        // The primary back to its first-run workspaces, every other workspace window closed but stickies.
+        [A_XSDActionDependency("Session.Reset", "UI", "Puts the panes back to their first-run arrangement; stickies stay")]
+        public static void ResetUI() => Engine.Post(() => NoteActions.SettleAll(Reset));
+
+        // The primary back to its first-run panes, every other window with panes closed but stickies.
         public static void Reset()
         {
             WorkspaceControl primary = WorkspaceControl.In(Engine.primary.ui.uiRoot);
@@ -297,45 +293,27 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         }
 
         // A window with nothing recorded still gets its authored arrangement, so a record written
-        // before a workspace existed does not open an empty window. A record written before there
-        // were several workspaces becomes one General workspace.
+        // before a workspace existed does not open an empty window. Of an old record with several
+        // workspaces only the shown one comes back.
         private static void Fill(WorkspaceControl workspace, SessionWindow record)
         {
             if (workspace == null) return;
 
-            if (record.workspaces.Count == 0)
-            {
-                if (record.panes.Count == 0) { workspace.LoadDefault(); return; }
-                FillPage(workspace, workspace.AddPage(nameof(WorkspaceKind.General), WorkspaceKind.General), record.panes);
-                return;
-            }
+            List<SessionPane> panes = record.panes.Count > 0 ? record.panes : ShownPanes(record.workspaces);
+            if (panes.Count == 0) { workspace.LoadDefault(); return; }
 
-            WorkspacePageControl shown = null;
-            foreach (SessionWorkspace saved in record.workspaces)
-            {
-                WorkspacePageControl page = workspace.AddPage(saved.title, saved.kind);
-                page.ribbonCategory = saved.ribbon;
-                page.inspectorShown = saved.inspector;
-                FillPage(workspace, page, saved.panes);
-                if (saved.shown) shown = page;
-            }
-            if (shown != null) workspace.Show(shown);
+            TabViewControl seed = workspace.LoadPane();
+            workspace.ribbonCategory = record.ribbon;
+            workspace.inspectorShown = record.inspector;
+            if (seed != null) Build(panes[0], seed);
         }
 
-        private static void FillPage(WorkspaceControl workspace, WorkspacePageControl page, List<SessionPane> panes)
+        private static List<SessionPane> ShownPanes(List<SessionWorkspace> workspaces)
         {
-            TabViewControl seed = workspace.LoadPane(page);
-            if (seed != null && panes.Count > 0) Build(panes[0], seed);
-        }
+            for (int i = 0; i < workspaces.Count; i++)
+                if (workspaces[i].shown) return workspaces[i].panes;
 
-        // A second workspace holding the same files in the same arrangement.
-        public static WorkspacePageControl Duplicate(WorkspaceControl workspace, WorkspacePageControl page)
-        {
-            WorkspacePageControl copy = workspace.AddPage(page.title, page.kind);
-            copy.ribbonCategory = page.ribbonCategory;
-            copy.inspectorShown = page.inspectorShown;
-            FillPage(workspace, copy, PanesOf(page));
-            return copy;
+            return workspaces.Count > 0 ? workspaces[0].panes : new List<SessionPane>();
         }
 
         // The arrangement replayed as the splits that would have produced it, so all of
@@ -436,7 +414,6 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             foreach (RenderWindow window in Engine.windows.Values)
             {
                 bool isFree = window.sessionScope != null && window.sessionScope == freeScope;
-                if (window.sessionScope == null && paused) continue;
                 if (RecordOf(window) is not SessionWindow record) continue;
 
                 if (isFree) free.Add(record);
@@ -457,12 +434,11 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 Log.Info($"captured {windows.Count} window(s) for '{key}'");
             }
 
-            if (paused) return;
             ScopeFor(scope).windows = captured;
             Log.Info($"captured {captured.Count} window(s) for '{scope}'");
         }
 
-        // A window's placement and workspaces; null for one that holds no session.
+        // A window's placement and panes; null for one that holds no session.
         private static SessionWindow? RecordOf(RenderWindow window)
         {
             if (string.IsNullOrEmpty(window.uiDocument) || window.closeRequested) return null;
@@ -482,27 +458,13 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 height = height,
                 maximized = maximized,
                 pinned = window.pinned,
+                ribbon = workspace.ribbonCategory,
+                inspector = workspace.inspectorShown,
                 roots = window.roots.Select(path => new SessionRoot { path = path }).ToList()
             };
 
-            foreach (WorkspacePageControl page in workspace.Pages)
-                record.workspaces.Add(new SessionWorkspace
-                {
-                    title = page.title,
-                    kind = page.kind,
-                    shown = ReferenceEquals(page, workspace.shown),
-                    ribbon = page.ribbonCategory,
-                    inspector = page.inspectorShown,
-                    panes = PanesOf(page)
-                });
+            if (workspace.content is Control content && PaneOf(content) is SessionPane panes) record.panes.Add(panes);
             return record;
-        }
-
-        private static List<SessionPane> PanesOf(WorkspacePageControl page)
-        {
-            List<SessionPane> panes = new List<SessionPane>();
-            if (page.content is Control content && PaneOf(content) is SessionPane root) panes.Add(root);
-            return panes;
         }
 
         private static SessionPane PaneOf(Control node)

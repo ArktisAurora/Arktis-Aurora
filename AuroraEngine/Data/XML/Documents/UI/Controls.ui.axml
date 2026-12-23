@@ -93,12 +93,13 @@
 			<Template>
 				<Tab CornerRole="Tab" ContextMenu="tab" StopsContextMenu="true" DragDistance="12" Bind="Role=ground, AccentRole=accent">
 					<Label FontSize="12" Margin="0,0,0,8" HorizontalPos="0" Role="Ink" Bind="Text=text"/>
-					<TabClose Width="22" Height="22" Padding="3" Alpha="0" PressClip="tab-press" Bind="Hidden=staysOpen">
-						<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HitTestable="false">
-							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Line"/>
-							<Icon Icon="close-soft" Width="8" Height="8" Role="MutedInk"/>
-							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Danger" Alpha="0" HoverClip="tab-show"/>
-							<Icon Icon="close-soft" Width="8" Height="8" ColorHex="#FFFFFF" Alpha="0" HoverClip="tab-show"/>
+					<TabClose Width="22" Height="22" Alpha="0" PlaysParts="true" Bind="Hidden=staysOpen">
+						<Overlay Width="22" Height="22" HitTestable="false">
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+							<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+								<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+							</Overlay>
 						</Overlay>
 					</TabClose>
 				</Tab>
@@ -133,12 +134,13 @@
 					<EditableLabel Margin="0,0,0,8" HorizontalPos="0">
 						<Label FontSize="12" Role="Ink" Bind="Text=text"/>
 					</EditableLabel>
-					<TabClose Width="22" Height="22" Padding="3" Alpha="0" PressClip="tab-press" Bind="Hidden=staysOpen">
-						<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HitTestable="false">
-							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Line"/>
-							<Icon Icon="close-soft" Width="8" Height="8" Role="MutedInk"/>
-							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Danger" Alpha="0" HoverClip="tab-show"/>
-							<Icon Icon="close-soft" Width="8" Height="8" ColorHex="#FFFFFF" Alpha="0" HoverClip="tab-show"/>
+					<TabClose Width="22" Height="22" Alpha="0" PlaysParts="true" Bind="Hidden=staysOpen">
+						<Overlay Width="22" Height="22" HitTestable="false">
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+							<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+								<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+							</Overlay>
 						</Overlay>
 					</TabClose>
 				</Tab>

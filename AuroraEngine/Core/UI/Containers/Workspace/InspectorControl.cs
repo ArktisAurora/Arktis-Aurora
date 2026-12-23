@@ -198,7 +198,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         private void BookChanged(SheetDocument? document) => layers?.Sync();
 
         #region ---- target ----
-        private WorkspacePageControl? Page()
+        private WorkspaceControl? Workspace()
         {
             if (workspace == null || workspace.destroyed)
             {
@@ -206,7 +206,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 while (root.parent is Control up) root = up;
                 workspace = WorkspaceControl.In(root);
             }
-            return workspace?.shown;
+            return workspace;
         }
 
         // The splitter right before the inspector, which shows and hides with it.
@@ -218,9 +218,9 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             return index > 0 ? host.children[index - 1] as SplitterControl : null;
         }
 
-        private DocumentEditorControl? NoteTarget() => RibbonControl.Target(Page()) as DocumentEditorControl;
+        private DocumentEditorControl? NoteTarget() => RibbonControl.Target(Workspace()) as DocumentEditorControl;
 
-        private SheetEditorControl? SheetTarget() => RibbonControl.Target(Page()) as SheetEditorControl;
+        private SheetEditorControl? SheetTarget() => RibbonControl.Target(Workspace()) as SheetEditorControl;
 
         private void Note(Action<DocumentEditorControl> action)
         {
@@ -262,8 +262,8 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         {
             base.OnTick();
 
-            WorkspacePageControl? page = Page();
-            if (page == null || !page.inspectorShown || RibbonControl.KindOf(RibbonControl.Target(page)) is not WorkspaceKind kind)
+            WorkspaceControl? shell = Workspace();
+            if (shell == null || !shell.inspectorShown || RibbonControl.KindOf(RibbonControl.Target(shell)) is not EditorTools kind)
             {
                 Hide();
                 Grip()?.Hide();
@@ -272,7 +272,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             Show();
             Grip()?.Show();
 
-            if (kind == WorkspaceKind.Docs)
+            if (kind == EditorTools.Docs)
             {
                 docs.Show();
                 sheets.Hide();
@@ -284,7 +284,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 docs.Hide();
                 ReflectSheet(SheetTarget());
             }
-            ReflectLinks(RibbonControl.Target(page) as IFileEditor);
+            ReflectLinks(RibbonControl.Target(shell));
         }
 
         #region ---- reflection ----

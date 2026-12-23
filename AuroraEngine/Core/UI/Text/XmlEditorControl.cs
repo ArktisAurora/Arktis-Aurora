@@ -1,4 +1,5 @@
 using ArctisAurora.Core.Editing;
+using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
@@ -64,10 +65,11 @@ namespace ArctisAurora.Core.UI.Text
 
             try
             {
-                target = SheetDocument.IsSheet(path) ? new SheetTarget(path)
+                target = FileTypes.KindOf(path) is FileKind.Graph or FileKind.Stack ? null
+                    : SheetDocument.IsSheet(path) ? new SheetTarget(path)
                     : PlannerDocument.IsPlanner(path) ? new PlannerTarget(path)
                     : new NoteTarget(path);
-                target.changed = ModelChanged;
+                if (target != null) target.changed = ModelChanged;
             }
             catch (Exception e)
             {

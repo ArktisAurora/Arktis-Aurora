@@ -15,6 +15,9 @@ namespace ArctisAurora.Core.UI.Controls
         [A_XSDElementProperty("PressColorHex", "UI", "Control color while the button is held.")]
         public string? pressColorHex;
 
+        [A_XSDElementProperty("PlaysParts", "UI", "Runs the HoverClip and PressClip of everything in the button along with its own.")]
+        public bool playsParts;
+
         private string? restColorHex;
         private uint restPaint = Palettes.Inline("#8C8C8C");
         private bool hovered;
@@ -98,6 +101,7 @@ namespace ArctisAurora.Core.UI.Controls
             hovered = true;
             Signal();
             base.OnPointerEnter(e);
+            if (playsParts) PlayHoverAll(true);
             return true;
         }
 
@@ -107,6 +111,11 @@ namespace ArctisAurora.Core.UI.Controls
             pressed = false;
             Signal();
             base.OnPointerExit(e);
+            if (playsParts)
+            {
+                PlayHoverAll(false);
+                PlayPressAll(false);
+            }
             return true;
         }
 
@@ -116,6 +125,7 @@ namespace ArctisAurora.Core.UI.Controls
             pressed = true;
             Signal();
             base.OnPointerPress(e);
+            if (playsParts) PlayPressAll(true);
             return true;
         }
 
@@ -124,6 +134,7 @@ namespace ArctisAurora.Core.UI.Controls
             if (!enabled) return true;
             pressed = false;
             Signal();
+            if (playsParts) PlayPressAll(false);
             if (e.button == PointerEvent.leftButton) base.OnPointerRelease(e);
             return true;
         }

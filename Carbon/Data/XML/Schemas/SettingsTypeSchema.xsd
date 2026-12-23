@@ -370,11 +370,7 @@
     <xs:attributeGroup ref="types:SessionPane.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="SessionWorkspace.Attributes">
-    <xs:attribute name="Title" type="xs:string" />
-    <xs:attribute name="Kind" type="UI:WorkspaceKind" />
     <xs:attribute name="Shown" type="xs:boolean" />
-    <xs:attribute name="Ribbon" type="xs:string" />
-    <xs:attribute name="Inspector" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="SessionWorkspace" type="types:SessionWorkspace" />
   <xs:group name="SessionPane.Children">
@@ -405,6 +401,8 @@
     <xs:attribute name="Height" type="xs:int" />
     <xs:attribute name="Maximized" type="xs:boolean" />
     <xs:attribute name="Pinned" type="xs:boolean" />
+    <xs:attribute name="Ribbon" type="xs:string" />
+    <xs:attribute name="Inspector" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="SessionWindow" type="types:SessionWindow" />
   <xs:group name="ISessionWindowChild.Children">

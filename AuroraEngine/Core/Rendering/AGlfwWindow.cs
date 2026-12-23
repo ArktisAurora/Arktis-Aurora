@@ -673,6 +673,11 @@ namespace ArctisAurora.EngineWork.Rendering
             _glfw.SetCursorEnterCallback(handle, callback);
         }
 
+        internal void SetFocusCallback(WindowFocusCallback callback)
+        {
+            _glfw.SetWindowFocusCallback(handle, callback);
+        }
+
         internal void CreateSurface()
         {
             if (!Renderer.vk.TryGetInstanceExtension(Renderer.instance, out driverSurface))

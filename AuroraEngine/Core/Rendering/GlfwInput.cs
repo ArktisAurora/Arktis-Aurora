@@ -14,6 +14,8 @@ namespace ArctisAurora.EngineWork.Rendering
             window.os.SetCharCallback(CharInput);
             window.os.SetMouseOnWindowCallback(window.MouseCrossedBorder);
             window.os.SetScrollCallback(ScrollWheel);
+            window.os.SetFocusCallback(window.FocusChanged);
+            window.FocusChanged(window.os.handle, AGlfwWindow._glfw.GetWindowAttrib(window.os.handle, WindowAttributeGetter.Focused));
         }
 
         private static void CharInput(WindowHandle* window, uint codepoint) =>

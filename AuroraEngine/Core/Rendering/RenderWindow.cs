@@ -2,6 +2,7 @@ using ArctisAurora.Core.Rendering.Modules;
 using ArctisAurora.EngineWork.Rendering.Modules;
 using Silk.NET.Core;
 using Silk.NET.GLFW;
+using System.Diagnostics;
 using System.Numerics;
 using Silk.NET.Vulkan;
 using Silk.NET.Vulkan.Extensions.KHR;
@@ -67,7 +68,7 @@ namespace ArctisAurora.EngineWork.Rendering
         // the session partition this window is recorded in; null for SessionLayout.scope
         public string? sessionScope;
 
-        // stays open when its last tab or workspace leaves, as the primary does
+        // stays open when its last tab leaves, as the primary does
         public bool anchor;
 
         // host-owned close of this window, in place of the default one
@@ -78,6 +79,9 @@ namespace ArctisAurora.EngineWork.Rendering
 
         // hidden by the host and skipped by Draw until shown again
         public volatile bool hidden;
+
+        // when the OS last gave it focus, a Stopwatch timestamp; 0 for never
+        public long lastFocus;
 
         // lifecycle handshake — main creates and destroys the OS window, the render thread owns every
         // Vulkan object, so each side flags the other rather than reaching across
@@ -165,5 +169,10 @@ namespace ArctisAurora.EngineWork.Rendering
         }
 
         internal void MouseCrossedBorder(WindowHandle* handle, bool entered) => isInWindow = entered;
+
+        internal void FocusChanged(WindowHandle* handle, bool focused)
+        {
+            if (focused) lastFocus = Stopwatch.GetTimestamp();
+        }
     }
 }

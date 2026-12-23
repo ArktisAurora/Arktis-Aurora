@@ -35,16 +35,6 @@
           <xs:enumeration value="LinkSuggest.Take" />
           <xs:enumeration value="Toc.Show" />
           <xs:enumeration value="Files.OpenRow" />
-          <xs:enumeration value="Workspace.NewGeneral" />
-          <xs:enumeration value="Workspace.NewDocs" />
-          <xs:enumeration value="Workspace.NewSheets" />
-          <xs:enumeration value="Workspace.NewLaTeX" />
-          <xs:enumeration value="Workspace.NewManager" />
-          <xs:enumeration value="Workspace.NewCalendar" />
-          <xs:enumeration value="Workspace.NewXml" />
-          <xs:enumeration value="Workspace.Duplicate" />
-          <xs:enumeration value="Workspace.Rename" />
-          <xs:enumeration value="Workspace.Close" />
           <xs:enumeration value="Session.Reset" />
           <xs:enumeration value="Tab.Close" />
           <xs:enumeration value="Tab.CloseOthers" />
@@ -535,6 +525,7 @@
           <xs:enumeration value="Renderer.PreInitialize" />
           <xs:enumeration value="InputHandler.LoadInputs" />
           <xs:enumeration value="Glfw.Init" />
+          <xs:enumeration value="Background.Claim" />
           <xs:enumeration value="Background.Init" />
           <xs:enumeration value="Renderer.Initialize" />
           <xs:enumeration value="Renderer.PrepareDescriptors" />

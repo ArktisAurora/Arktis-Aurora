@@ -4,7 +4,7 @@
   <xs:import schemaLocation="AllTypesSchema.xsd" namespace="http://arctisaurora/AuroraTypes" />
   <xs:import schemaLocation="EntityRegistryTypeSchema.xsd" namespace="http://arctisaurora/AuroraEntityRegistryTypes" />
   <xs:simpleType name="UI">
-    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:WorkspaceKind types:FileKind types:FontStyle types:Orientation" />
+    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:FileKind types:FontStyle types:Orientation" />
   </xs:simpleType>
   <xs:attributeGroup name="DepthPanel.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
@@ -1016,6 +1016,7 @@
     <xs:attribute name="Enabled" type="xs:boolean" />
     <xs:attribute name="HoverColorHex" type="xs:string" />
     <xs:attribute name="PressColorHex" type="xs:string" />
+    <xs:attribute name="PlaysParts" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="Button" type="types:Button" />
   <xs:complexType name="Button">
@@ -1326,38 +1327,16 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
-  <xs:attributeGroup name="WorkspaceBar.Attributes">
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
-    <xs:attribute name="TabContextMenu" type="xs:string" />
-    <xs:attribute name="TearOffDocument" type="xs:string" />
-  </xs:attributeGroup>
-  <xs:element name="WorkspaceBar" type="types:WorkspaceBar" />
-  <xs:complexType name="WorkspaceBar">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:WorkspaceBar.Attributes" />
-  </xs:complexType>
   <xs:attributeGroup name="Workspace.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="Default" type="xs:string" />
     <xs:attribute name="Pane" type="xs:string" />
-    <xs:attribute name="FirstRun" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="Workspace" type="types:Workspace" />
   <xs:complexType name="Workspace">
     <xs:sequence />
     <xs:attributeGroup ref="types:Workspace.Attributes" />
   </xs:complexType>
-  <xs:simpleType name="WorkspaceKind">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="General" />
-      <xs:enumeration value="Docs" />
-      <xs:enumeration value="Sheets" />
-      <xs:enumeration value="LaTeX" />
-      <xs:enumeration value="Manager" />
-      <xs:enumeration value="Calendar" />
-      <xs:enumeration value="Xml" />
-    </xs:restriction>
-  </xs:simpleType>
   <xs:element name="EditableTabs" type="types:EditableTabs" />
   <xs:complexType name="EditableTabs">
     <xs:sequence />

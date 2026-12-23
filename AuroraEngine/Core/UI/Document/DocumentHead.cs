@@ -45,9 +45,22 @@ namespace ArctisAurora.Core.UI.Document
             return FileTypes.KindOf(path) switch
             {
                 FileKind.Markdown or FileKind.PlainText or FileKind.Tex => true,
-                FileKind.Note or FileKind.Xml or FileKind.Sheet or FileKind.Planner => !EncryptedFile.IsEncrypted(path),
+                FileKind.Note or FileKind.Xml or FileKind.Sheet or FileKind.Planner => !HasPassword(path),
                 _ => false
             };
+        }
+
+        // A file that cannot be opened now counts as having none; Read then says whether it can be read.
+        private static bool HasPassword(string path)
+        {
+            try
+            {
+                return EncryptedFile.IsEncrypted(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         // Reads a file with its vault's key, null outside an encrypted one; a note only up to a number of entries.
