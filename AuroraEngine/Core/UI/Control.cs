@@ -544,6 +544,14 @@ namespace ArctisAurora.Core.UI
             else Animations.Direct(_hoverRun, false);
         }
 
+        // The same for it and everything in it.
+        public void PlayHoverAll(bool over)
+        {
+            PlayHover(over);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is Control child) child.PlayHoverAll(over);
+        }
+
         // Points the state binding at the current interaction, attaching it on first use.
         private void Interacted()
         {

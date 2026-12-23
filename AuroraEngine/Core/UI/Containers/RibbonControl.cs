@@ -13,8 +13,8 @@ using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Containers
 {
-    // The command row of a Docs or Sheets workspace: category tabs, the picked category's tools and the
-    // inspector toggle. Every entry acts on the active editor of the shown workspace's focused pane.
+    // The command row for the note or sheet in the shown workspace's focused pane: category tabs, the picked
+    // category's tools and the inspector toggle.
     [A_XSDType("Ribbon", "UI")]
     public class RibbonControl : StackPanelControl
     {
@@ -110,18 +110,24 @@ namespace ArctisAurora.Core.UI.Containers
         }
 
         #region ---- target ----
-        // True when a ribbon serves this editor in its pane's workspace, so the pane shows no tab-row tools.
+        // True when a ribbon beside the pane's workspace serves this editor, so the pane shows no tab-row tools.
         internal static bool Covers(TabViewControl view, IFileEditor? editor)
         {
-            if (ribbons.Count == 0) return false;
+            if (KindOf(editor) == null || WorkspacePageControl.Of(view)?.parent is not WorkspaceControl shell) return false;
 
-            WorkspacePageControl? page = WorkspacePageControl.Of(view);
-            return page != null && Serves(page.kind, editor);
+            for (int i = 0; i < ribbons.Count; i++)
+                if (ReferenceEquals(ribbons[i].Workspace(), shell)) return true;
+
+            return false;
         }
 
-        private static bool Serves(WorkspaceKind kind, IFileEditor? editor) =>
-            kind == WorkspaceKind.Docs ? editor is DocumentEditorControl
-            : kind == WorkspaceKind.Sheets && editor is SheetEditorControl;
+        // Whose tools an editor gets, or null for one with neither ribbon nor inspector.
+        internal static WorkspaceKind? KindOf(IFileEditor? editor) => editor switch
+        {
+            DocumentEditorControl => WorkspaceKind.Docs,
+            SheetEditorControl => WorkspaceKind.Sheets,
+            _ => null
+        };
 
         // The pane last worked in on the page, else the one it remembers, else its first.
         internal static TabViewControl? FocusedView(WorkspacePageControl page)
@@ -129,7 +135,18 @@ namespace ArctisAurora.Core.UI.Containers
             TabViewControl? focused = TabViewControl.focused;
             if (focused != null && !focused.destroyed && ReferenceEquals(WorkspacePageControl.Of(focused), page)) return focused;
             if (page.lastFocused is TabViewControl last && !last.destroyed && ReferenceEquals(WorkspacePageControl.Of(last), page)) return last;
-            return TabViewControl.TabViews(page).FirstOrDefault();
+            return FirstView(page);
+        }
+
+        private static TabViewControl? FirstView(Control control)
+        {
+            if (control is TabViewControl view) return view;
+
+            List<Entity> parts = control.children;
+            for (int i = 0; i < parts.Count; i++)
+                if (parts[i] is Control part && FirstView(part) is TabViewControl found) return found;
+
+            return null;
         }
 
         internal static IFileEditor? Target(WorkspacePageControl? page)
@@ -177,32 +194,32 @@ namespace ArctisAurora.Core.UI.Containers
             base.OnTick();
 
             WorkspacePageControl? page = Page();
-            if (page == null || page.kind is not (WorkspaceKind.Docs or WorkspaceKind.Sheets))
+            if (page == null || KindOf(Target(page)) is not WorkspaceKind kind)
             {
                 Hide();
                 return;
             }
             Show();
 
-            if (shownKind != page.kind)
+            if (shownKind != kind)
             {
-                shownKind = page.kind;
+                shownKind = kind;
                 shownCategory = null;
                 foreach (TabViewControl view in TabViewControl.TabViews(page))
                     view.SyncTools();
             }
 
-            string[] names = page.kind == WorkspaceKind.Docs ? docsCategories : sheetsCategories;
+            string[] names = kind == WorkspaceKind.Docs ? docsCategories : sheetsCategories;
             string category = Array.IndexOf(names, page.ribbonCategory) >= 0 ? page.ribbonCategory : names[0];
-            if (shownCategory != category) ShowCategory(page.kind, names, category);
+            if (shownCategory != category) ShowCategory(kind, names, category);
 
             FocusedView(page)?.SyncTools();
 
             TabToolsControl.Light(inspectorInk, page.inspectorShown, ref shownInspector);
 
-            if (page.kind == WorkspaceKind.Docs && category == "Page") ReflectPage();
-            else if (page.kind == WorkspaceKind.Sheets && category == "Format") ReflectSheet();
-            else if (page.kind == WorkspaceKind.Sheets && category == "Data") ReflectData();
+            if (kind == WorkspaceKind.Docs && category == "Page") ReflectPage();
+            else if (kind == WorkspaceKind.Sheets && category == "Format") ReflectSheet();
+            else if (kind == WorkspaceKind.Sheets && category == "Data") ReflectData();
         }
 
         private void ToggleInspector()

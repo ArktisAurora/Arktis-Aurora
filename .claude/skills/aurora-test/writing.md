@@ -93,6 +93,8 @@ yield return t.Golden("Default", panel);   // leave the control out for the whol
 - A mismatch fails with `N px differ, max channel delta d` (or `size WxH, golden WxH`) and writes `actual.png` and
   `diff.png` — the golden greyed, differing pixels red. Read the diff before deciding the golden is stale; approve only
   a change you meant.
+- **Re-baking a font atlas moves every glyph in it**, so text edges change by one level in every golden that draws that
+  font. Re-approve those goldens in the same change, once the diffs show nothing else.
 - Goldens belong to the machine and GPU that approved them; the scale is pinned to 1, so monitor DPI does not matter.
 - Several shots in one test need distinct names. Settle first: two ticks after `Show`, and let any animation finish —
   the clock is held only while the readback is pending.

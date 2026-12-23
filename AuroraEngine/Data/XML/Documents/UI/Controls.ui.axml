@@ -92,14 +92,27 @@
 			<Template>
 				<Tab CornerRole="Tab" ContextMenu="tab" StopsContextMenu="true" DragDistance="12" Bind="Role=ground, AccentRole=accent">
 					<Label FontSize="12" Margin="0,0,0,8" HorizontalPos="0" Role="Ink" Bind="Text=text"/>
-					<TabClose Width="20" CornerRole="TabEnd" HoverColorHex="#C42B1E" PressColorHex="#A82318" Bind="Role=ground, AccentRole=accent">
-						<Label FontSize="12" Text="x" Role="Ink"/>
+					<TabClose Width="22" Height="22" Padding="3" Alpha="0" PressClip="tab-press" Bind="Hidden=staysOpen">
+						<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HitTestable="false">
+							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Line"/>
+							<Icon Icon="close-soft" Width="8" Height="8" Role="MutedInk"/>
+							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Danger" Alpha="0" HoverClip="tab-show"/>
+							<Icon Icon="close-soft" Width="8" Height="8" ColorHex="#FFFFFF" Alpha="0" HoverClip="tab-show"/>
+						</Overlay>
 					</TabClose>
 				</Tab>
 			</Template>
 		</StackPanel>
-		<Button Name="TabView.New" Width="24" Role="Clear">
-			<Label FontSize="14" Text="+" Role="MutedInk" HitTestable="false"/>
+		<Button Name="TabView.New" Width="30" Height="22" Margin="0,4,0,4" CornerRadius="6" Role="Clear">
+			<Overlay Width="22" Height="22" HitTestable="false" ClipToBounds="false">
+				<Overlay Width="22" Height="22" HitTestable="false" ClipToBounds="false" HoverClip="tab-lift">
+					<Icon Icon="page" Width="14" Height="14" Role="Accent" Alpha="0.1" HoverClip="tab-fill"/>
+					<Icon Icon="page-outline" Width="17" Height="17" Role="MutedInk"/>
+					<Icon Icon="page-outline" Width="17" Height="17" Role="Accent" Alpha="0" HoverClip="tab-show"/>
+					<Icon Icon="plus" Width="13" Height="13" Margin="3,1,0,0" Role="Accent"/>
+					<Icon Icon="plus" Width="13" Height="13" Margin="3,1,0,0" Role="Ink" Alpha="0" HoverClip="tab-show"/>
+				</Overlay>
+			</Overlay>
 		</Button>
 		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
 	</TabView>
@@ -112,14 +125,27 @@
 					<EditableLabel Margin="0,0,0,8" HorizontalPos="0">
 						<Label FontSize="12" Role="Ink" Bind="Text=text"/>
 					</EditableLabel>
-					<TabClose Width="20" CornerRole="TabEnd" HoverColorHex="#C42B1E" PressColorHex="#A82318" Bind="Role=ground, AccentRole=accent">
-						<Label FontSize="12" Text="x" Role="Ink"/>
+					<TabClose Width="22" Height="22" Padding="3" Alpha="0" PressClip="tab-press" Bind="Hidden=staysOpen">
+						<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HitTestable="false">
+							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Line"/>
+							<Icon Icon="close-soft" Width="8" Height="8" Role="MutedInk"/>
+							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" Role="Danger" Alpha="0" HoverClip="tab-show"/>
+							<Icon Icon="close-soft" Width="8" Height="8" ColorHex="#FFFFFF" Alpha="0" HoverClip="tab-show"/>
+						</Overlay>
 					</TabClose>
 				</Tab>
 			</Template>
 		</StackPanel>
-		<Button Name="TabView.New" Width="24" Role="Clear">
-			<Label FontSize="14" Text="+" Role="MutedInk" HitTestable="false"/>
+		<Button Name="TabView.New" Width="30" Height="22" Margin="0,4,0,4" CornerRadius="6" Role="Clear">
+			<Overlay Width="22" Height="22" HitTestable="false" ClipToBounds="false">
+				<Overlay Width="22" Height="22" HitTestable="false" ClipToBounds="false" HoverClip="tab-lift">
+					<Icon Icon="page" Width="14" Height="14" Role="Accent" Alpha="0.1" HoverClip="tab-fill"/>
+					<Icon Icon="page-outline" Width="17" Height="17" Role="MutedInk"/>
+					<Icon Icon="page-outline" Width="17" Height="17" Role="Accent" Alpha="0" HoverClip="tab-show"/>
+					<Icon Icon="plus" Width="13" Height="13" Margin="3,1,0,0" Role="Accent"/>
+					<Icon Icon="plus" Width="13" Height="13" Margin="3,1,0,0" Role="Ink" Alpha="0" HoverClip="tab-show"/>
+				</Overlay>
+			</Overlay>
 		</Button>
 		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
 	</EditableTabs>

@@ -56,6 +56,35 @@
 		</Track>
 	</Clip>
 
+	<!-- a tab's close button and the new-tab button. A clip starts at the values its part has in Controls.ui.axml. -->
+	<Clip Name="tab-show">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.16" Value="1"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="tab-fill">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0.1" Ease="CubicOut"/>
+			<Key Time="0.16" Value="0.3"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="tab-lift">
+		<Track Property="Margin">
+			<Key Time="0" Value="0,0,0,0" Ease="CubicOut"/>
+			<Key Time="0.16" Value="0,0,2,0"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="tab-press">
+		<Track Property="Padding">
+			<Key Time="0" Value="3,3,3,3" Ease="CubicOut"/>
+			<Key Time="0.08" Value="4,4,4,4"/>
+		</Track>
+	</Clip>
+
 	<!-- profiling: the animation profile scenario -->
 	<Clip Name="profile-state" Loop="PingPong">
 		<Track Property="state">

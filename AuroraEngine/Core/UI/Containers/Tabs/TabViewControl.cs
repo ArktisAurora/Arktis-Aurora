@@ -18,6 +18,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public readonly string text;
         public readonly PaletteRole ground;
         public readonly AccentRole accent;
+        public readonly bool staysOpen;
 
         public object Key => item;
 
@@ -27,6 +28,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             text = item.header;
             ground = isActive ? PaletteRole.Ground : PaletteRole.Surface;
             accent = isActive ? bar : AccentRole.None;
+            staysOpen = !item.closable;
         }
     }
 
@@ -125,6 +127,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             strip = (StackPanelControl)FindByName("TabView.Strip");
             plus = FindByName("TabView.New");
             plus.RegisterOnRelease(e => { newPressed?.Invoke(this, plus); return true; });
+            plus.RegisterOnEnter(e => { plus.PlayHoverAll(true); return true; });
+            plus.RegisterOnExit(e => { plus.PlayHoverAll(false); return true; });
             plus.Hide();
             hint = FindByName("TabView.Hint");
         }
@@ -591,7 +595,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
         #region ---- strip ----
         // Fills the strip with the tabs as they are now.
-        private void ShowTabs()
+        internal void ShowTabs()
         {
             if (headers.Length < children.Count) headers = new TabHeader[children.Count + 4];
 
@@ -650,7 +654,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             float toolsW = 0f;
             if (tools != null && ReferenceEquals(tools.parent, this))
                 toolsW = tools.Measure(new Vector2(innerW, tabHeight)).X;
-            float plusW = plus.hidden ? 0f : plus.Measure(new Vector2(innerW, tabHeight)).X;
+            float plusW = plus.hidden ? 0f : plus.Measure(new Vector2(innerW, tabHeight)).X + plus.margin.totalHorizontal;
             stripWidth = MathF.Max(0, innerW - plusW - toolsW);
 
             FitTabs(stripWidth);
@@ -670,7 +674,13 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             LayoutRect inner = finalRect.Shrink(padding);
 
             strip.Arrange(new LayoutRect(inner.x, inner.y, stripWidth, tabHeight));
-            if (!plus.hidden) plus.Arrange(new LayoutRect(inner.x + MathF.Min(fittedTab * strip.children.Count, stripWidth), inner.y, plus.DesiredSize.X, tabHeight));
+            if (!plus.hidden)
+            {
+                Vector2 size = plus.DesiredSize;
+                float height = MathF.Min(size.Y, tabHeight);
+                plus.Arrange(new LayoutRect(inner.x + MathF.Min(fittedTab * strip.children.Count, stripWidth) + plus.margin.left,
+                    inner.y + (tabHeight - height) * 0.5f, size.X, height));
+            }
             if (tools != null && ReferenceEquals(tools.parent, this))
                 tools.Arrange(new LayoutRect(inner.x + inner.width - tools.DesiredSize.X, inner.y, tools.DesiredSize.X, tabHeight));
 

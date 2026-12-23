@@ -1349,6 +1349,7 @@
   </xs:complexType>
   <xs:attributeGroup name="TabItem.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Closable" type="xs:boolean" />
     <xs:attribute name="Header" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="TabItem" type="types:TabItem" />
@@ -1440,7 +1441,7 @@
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="PlannerCard.Attributes">
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="DragDistance" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="PlannerCard" type="types:PlannerCard" />

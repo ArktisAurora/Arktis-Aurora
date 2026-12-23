@@ -1,2 +1,1 @@
-Visual/Visual.Expander — golden Open: 1 px differ, max channel delta 1
-Visual/Visual.TabStrip — golden Default: 4 px differ, max channel delta 1
+

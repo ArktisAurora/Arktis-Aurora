@@ -87,11 +87,11 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Shown", "Settings", "True for the workspace that was on screen.")]
         public bool shown { get; set; }
 
-        [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in a Docs or Sheets workspace.")]
+        [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in the workspace.")]
         public string ribbon { get; set; } = "Format";
 
-        [A_XSDElementProperty("Inspector", "Settings", "True while a Docs or Sheets workspace shows its inspector.")]
-        public bool inspector { get; set; } = true;
+        [A_XSDElementProperty("Inspector", "Settings", "True while the workspace shows its inspector.")]
+        public bool inspector { get; set; }
 
         [A_XSDElementProperty("SessionPane", "Settings")]
         public List<SessionPane> panes = new List<SessionPane>();

@@ -98,8 +98,9 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             Vector2 inner = new Vector2(MathF.Max(0, w - padding.totalHorizontal), MathF.Max(0, h - padding.totalVertical));
 
             Control caption = (Control)children[0];
-            Vector2 close = ((Control)children[1]).Measure(inner);
-            caption.Measure(new Vector2(MathF.Max(0, inner.X - close.X - caption.margin.totalHorizontal),
+            Control close = (Control)children[1];
+            float closeWidth = close.hidden ? 0f : close.Measure(inner).X;
+            caption.Measure(new Vector2(MathF.Max(0, inner.X - closeWidth - caption.margin.totalHorizontal),
                 MathF.Max(0, inner.Y - caption.margin.totalVertical)));
 
             arrange.desired = new Vector2(w, h);
@@ -114,8 +115,13 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
             Control caption = (Control)children[0];
             Control close = (Control)children[1];
-            float closeWidth = close.DesiredSize.X;
-            close.Arrange(new LayoutRect(inner.Right - closeWidth, inner.y, closeWidth, inner.height));
+            float closeWidth = 0f;
+            if (!close.hidden)
+            {
+                closeWidth = close.DesiredSize.X;
+                float closeHeight = MathF.Min(close.DesiredSize.Y, inner.height);
+                close.Arrange(new LayoutRect(inner.Right - closeWidth, inner.y + (inner.height - closeHeight) * 0.5f, closeWidth, closeHeight));
+            }
 
             LayoutRect area = new LayoutRect(inner.x, inner.y, MathF.Max(0, inner.width - closeWidth), inner.height).Shrink(caption.margin);
             caption.Arrange(new LayoutRect(
@@ -133,12 +139,14 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             public override bool OnPointerEnter(PointerEvent e)
             {
                 base.OnPointerEnter(e);
+                PlayHoverAll(true);
                 return false;
             }
 
             public override bool OnPointerExit(PointerEvent e)
             {
                 base.OnPointerExit(e);
+                PlayHoverAll(false);
                 return false;
             }
 

@@ -9,6 +9,18 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         [A_XSDElementProperty("Header", "UI", "Caption shown on the tab strip.")]
         public string header = "Tab";
 
+        [A_XSDElementProperty("Closable", "UI", "On by default. Off, the tab has no close button and its menu's Close does nothing.")]
+        public bool closable
+        {
+            get => field;
+            set
+            {
+                if (field == value) return;
+                field = value;
+                (parent as TabViewControl)?.ShowTabs();
+            }
+        } = true;
+
         // What a committed caption edit does. Null on a tab nobody can rename.
         public Action<string>? onRename;
 

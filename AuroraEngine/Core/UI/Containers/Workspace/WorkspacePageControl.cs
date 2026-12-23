@@ -18,7 +18,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
         // the ribbon's picked category and whether the inspector shows
         public string ribbonCategory = "Format";
-        public bool inspectorShown = true;
+        public bool inspectorShown;
 
         // the pane last worked in, focused again when the page is shown
         internal TabViewControl? lastFocused;

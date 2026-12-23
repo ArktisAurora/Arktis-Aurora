@@ -15,7 +15,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         [A_XSDActionDependency("Tab.Close", "UI", "Closes the tab the menu was opened on")]
         public static void Close()
         {
-            if (Tab() is TabStripButtonControl next) next.owner.CloseTab(next.item);
+            if (Tab() is TabStripButtonControl { item.closable: true } next) next.owner.CloseTab(next.item);
         }
 
         [A_XSDActionDependency("Tab.CloseOthers", "UI", "Closes every tab in the view but this one")]

@@ -296,6 +296,7 @@
           <xs:enumeration value="Perf.ResizeLargeNote" />
           <xs:enumeration value="Perf.SaveLargeNote.InPlace" />
           <xs:enumeration value="Perf.SaveLargeNote.Shift" />
+          <xs:enumeration value="Perf.ParseLargeNote" />
           <xs:enumeration value="Perf.AnimationBurst" />
           <xs:enumeration value="Perf.AnimationLayoutClip" />
           <xs:enumeration value="Perf.Controls.Panel.Static" />

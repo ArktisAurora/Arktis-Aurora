@@ -10,8 +10,8 @@ using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI.Containers.Workspace
 {
-    // The column beside a Docs or Sheets workspace's panes: Paragraph and Page for a note, Cell and Layers
-    // for a sheet, all reflecting and acting on the ribbon's target editor.
+    // The column beside the panes: Paragraph and Page for a note, Cell and Layers for a sheet, all reflecting
+    // and acting on the ribbon's target editor.
     [A_XSDType("Inspector", "UI")]
     public class InspectorControl : StackPanelControl
     {
@@ -263,7 +263,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             base.OnTick();
 
             WorkspacePageControl? page = Page();
-            if (page == null || !page.inspectorShown || page.kind is not (WorkspaceKind.Docs or WorkspaceKind.Sheets))
+            if (page == null || !page.inspectorShown || RibbonControl.KindOf(RibbonControl.Target(page)) is not WorkspaceKind kind)
             {
                 Hide();
                 Grip()?.Hide();
@@ -272,7 +272,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             Show();
             Grip()?.Show();
 
-            if (page.kind == WorkspaceKind.Docs)
+            if (kind == WorkspaceKind.Docs)
             {
                 docs.Show();
                 sheets.Hide();
