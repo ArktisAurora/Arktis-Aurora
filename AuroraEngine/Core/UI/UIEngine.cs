@@ -623,7 +623,7 @@ namespace ArctisAurora.Core.UI
             ref ArrangeData a = ref control.arrange;
             if (!a.clip.Contains(point)) return false;
 
-            Vector2 local = ((ArrangeFlags)a.flags & ArrangeFlags.Rotated) != 0 ? a.arranged.Unturned(point, control.rotation) : point;
+            Vector2 local = a.rotation != 0f ? a.arranged.Unturned(point, control.rotation) : point;
             return a.arranged.Contains(local) && control.HitsShape(local);
         }
 

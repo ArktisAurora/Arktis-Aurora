@@ -98,6 +98,7 @@ namespace ArctisAurora.Core.UI.Document
 
         // plain text view: pageless at the viewport's width, no properties header
         private static readonly float barePadMm = 8f / PageLayout.PxPerMm;
+        [A_XSDElementProperty("Bare", "UI", "Shows the text alone, as wide as the view: no page and no properties.")]
         public bool bare
         {
             get => field;
@@ -114,6 +115,9 @@ namespace ArctisAurora.Core.UI.Document
                 RestoreView(view);
             }
         }
+
+        [A_XSDElementProperty("Plain", "UI", "Draws every picture as a plain box and never loads one. Set before a note is loaded.")]
+        public bool isPlain;
 
         private void BookChanged(SheetDocument? edited) => content?.RefreshSheetLinks();
 
@@ -193,6 +197,7 @@ namespace ArctisAurora.Core.UI.Document
                 blockSpacing = document.layout.blockSpacing,
                 page = bare ? new PageLayout { mode = PageMode.Pageless, marginTop = barePadMm, marginBottom = barePadMm, marginLeft = barePadMm, marginRight = barePadMm } : document.layout.Page,
                 fitWidth = bare,
+                isPlain = isPlain,
                 zoom = zoomOverride ?? DocumentZoom,
                 document = document,
                 caretColorHex = caretColorHex,

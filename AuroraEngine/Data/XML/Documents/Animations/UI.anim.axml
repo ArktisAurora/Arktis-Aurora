@@ -71,6 +71,13 @@
 		</Track>
 	</Clip>
 
+	<Clip Name="tab-wash">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.16" Value="0.12"/>
+		</Track>
+	</Clip>
+
 	<Clip Name="tab-lift">
 		<Track Property="Margin">
 			<Key Time="0" Value="0,0,0,0" Ease="CubicOut"/>
@@ -82,6 +89,14 @@
 		<Track Property="Padding">
 			<Key Time="0" Value="3,3,3,3" Ease="CubicOut"/>
 			<Key Time="0.08" Value="4,4,4,4"/>
+		</Track>
+	</Clip>
+
+	<!-- DocumentPage: a light going from left of the page to right of it -->
+	<Clip Name="page-sweep" Loop="Loop">
+		<Track Property="HorizontalPos">
+			<Key Time="0" Value="-1" Ease="CubicInOut"/>
+			<Key Time="1.4" Value="2"/>
 		</Track>
 	</Clip>
 

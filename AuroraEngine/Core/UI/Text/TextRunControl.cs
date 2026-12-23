@@ -184,6 +184,7 @@ namespace ArctisAurora.Core.UI.Text
         private struct RunObject
         {
             public TextureAsset? texture;
+            public bool isBox;
             public MathBox? math;
             public SheetBox? sheet;
             public Vector2 size;
@@ -375,13 +376,15 @@ namespace ArctisAurora.Core.UI.Text
 
                 if (spans[i].IsPicture)
                 {
-                    TextureAsset? picture = TextureAsset.ForFile(spans[i].imageSource);
+                    bool isBox = IsPlain();
+                    TextureAsset? picture = isBox ? null : TextureAsset.ForFile(spans[i].imageSource);
                     (float w, float h) = PictureSize(spans[i], picture, wrapWidth);
+                    if (isBox && w > wrapWidth) (w, h) = (wrapWidth, h * wrapWidth / w);
                     Quaternion rotation = spans[i].Rotation;
                     Vector2 box = spans[i].IsFloating ? new Vector2(w, h) : new LayoutRect(0f, 0f, w, h).Turned(rotation).size;
                     _runs.Add(new TextMeasurer.Run(s, start, count, spanFont, font.atlasMetaData, Zoomed(spanSize), spans[i].style, true, box.X, box.Y,
                         spans[i].IsFloating));
-                    ObjectSlots()[i] = new RunObject { texture = picture, size = new Vector2(w, h), rotation = rotation };
+                    ObjectSlots()[i] = new RunObject { texture = picture, isBox = isBox, size = new Vector2(w, h), rotation = rotation };
                 }
                 else if (spans[i].IsSheet)
                 {
@@ -475,6 +478,14 @@ namespace ArctisAurora.Core.UI.Text
             for (Entity? current = parent; current != null; current = current.parent)
                 if (current is DocumentControl document) return document.session?.path;
             return null;
+        }
+
+        // Whether the note this run is drawn in shows its pictures as plain boxes.
+        private bool IsPlain()
+        {
+            for (Entity? current = parent; current != null; current = current.parent)
+                if (current is DocumentControl document) return document.isPlain;
+            return false;
         }
 
         // A formula's left edge inside its run's advance: centred, kept a quad clear of its tag.
@@ -857,7 +868,10 @@ namespace ArctisAurora.Core.UI.Text
                         for (int k = 0; k < segment.charCount && !run.floating; k++)
                         {
                             ref readonly RunObject picture = ref runObjects![segment.runIndex];
-                            WriteImage(quads, picture.texture, spans[segment.runIndex].imageSource,
+                            if (picture.isBox)
+                                WriteRect(quads, pen, baselineY - run.imageHeight, run.imageWidth, run.imageHeight,
+                                          Palettes.Surface(palette ?? Palettes.Default, PaletteRole.SubField), alpha, z, clip, gradientRect);
+                            else WriteImage(quads, picture.texture, spans[segment.runIndex].imageSource,
                                        new LayoutRect(pen, baselineY - run.imageHeight, run.imageWidth, run.imageHeight),
                                        picture.size, picture.rotation, alpha, z, clip);
                             pen += run.imageWidth;

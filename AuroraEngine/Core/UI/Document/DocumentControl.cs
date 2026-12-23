@@ -158,6 +158,9 @@ namespace ArctisAurora.Core.UI.Document
         // refuses picture drags, assigned by the editor
         public bool readOnly;
 
+        // draws pictures as plain boxes, assigned by the editor before the first measure
+        internal bool isPlain;
+
         // app-wide space between pages, and the page number's type size
         private static float PageGap => DocumentLayout.Defaults.Page.gap;
         private float Inset => fitWidth ? 0f : PageGap * zoom;

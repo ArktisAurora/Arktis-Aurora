@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- An open sheet: the active cell's address and text, the grid's viewport, and the pages. The tabs are filled with PageItem. -->
 <SheetEditor HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Surface">
-	<StackPanel Orientation="Horizontal" Spacing="6" Height="24" HorizontalAlignment="Stretch" Padding="3,6,3,6" EdgeRole="Line" EdgeThickness="0,0,1,0">
+	<StackPanel Name="SheetEditor.Bar" Orientation="Horizontal" Spacing="6" Height="24" HorizontalAlignment="Stretch" Padding="3,6,3,6" EdgeRole="Line" EdgeThickness="0,0,1,0">
 		<Label Name="SheetEditor.Cell" Width="44" FontSize="12" Role="Ink"/>
 		<Label Text="fx" FontSize="12" Role="MutedInk"/>
 		<TextBox Name="SheetEditor.Formula" WidthStar="1" FontSize="12" Padding="6,0" Role="SubField" CornerRole="Control"/>

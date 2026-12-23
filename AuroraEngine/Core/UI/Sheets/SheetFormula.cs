@@ -63,13 +63,23 @@ namespace ArctisAurora.Core.UI.Sheets
         public const string locked = "#LOCKED!";
         public const string vault = "#VAULT!";
 
+        // what a cell of a visited sheet shows when it is not worked out
+        public const string skipped = "...";
+
         // grid bounds
         public const int maxRows = 1048576;
         public const int maxColumns = 16384;
 
         private readonly Node root;
 
-        private SheetFormula(Node root) => this.root = root;
+        // how many cells it names, one named twice counted twice
+        public readonly long reads;
+
+        private SheetFormula(Node root, long reads)
+        {
+            this.root = root;
+            this.reads = reads;
+        }
 
         public static bool IsFormula(string? raw) => raw != null && raw.Length > 0 && raw[0] == '=';
 
@@ -77,7 +87,7 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             Parser parser = new Parser(raw, 1);
             Node? node = parser.Formula();
-            return new SheetFormula(node ?? new Constant(SheetValue.Error(parse)));
+            return node == null ? new SheetFormula(new Constant(SheetValue.Error(parse)), 0) : new SheetFormula(node, parser.reads);
         }
 
         // The formula with each page the rename answers for (file part, or null on its own file) replaced.
@@ -439,6 +449,9 @@ namespace ArctisAurora.Core.UI.Sheets
             private readonly string s;
             private int i;
 
+            // cells named so far
+            public long reads;
+
             // "[file]Page" and "Page" spans met, when collected
             private readonly List<(int start, int end, string? file, string page)>? prefixes;
 
@@ -655,7 +668,11 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 if (!TryCell(first, out int row, out int column)) return Bad(first);
                 addresses?.Add((firstStart, firstStart + first.Length, file, page));
-                if (Peek() != ':') return new Reference(file, page, row, column, row, column);
+                if (Peek() != ':')
+                {
+                    reads++;
+                    return new Reference(file, page, row, column, row, column);
+                }
 
                 i++;
                 SkipSpace();
@@ -664,6 +681,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 string second = Word();
                 if (!TryCell(second, out int row2, out int column2)) return Bad(second);
                 addresses?.Add((secondStart, secondStart + second.Length, file, page));
+                reads += (Math.Abs((long)row2 - row) + 1) * (Math.Abs((long)column2 - column) + 1);
                 return new Reference(file, page, row, column, row2, column2);
             }
 

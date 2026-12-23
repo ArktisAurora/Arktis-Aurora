@@ -111,10 +111,10 @@ namespace ArctisAurora.Core.UI.Sheets
             InvalidateLayout();
         }
 
-        // Re-lays the grid at a content zoom.
+        // Re-lays the grid at a content zoom; a bare one keeps its written size.
         internal void SetZoom(float value)
         {
-            if (value == zoom) return;
+            if (value == zoom || editor.bare) return;
             ScaleBy(value / zoom);
             zoom = value;
             InvalidateLayout();
@@ -122,8 +122,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
         #region ---- geometry ----
         // zoomed header bands and page geometry
-        public float HeaderWidth => headerWidth * zoom;
-        public float HeaderHeight => headerHeight * zoom;
+        public float HeaderWidth => editor.bare ? 0f : headerWidth * zoom;
+        public float HeaderHeight => editor.bare ? 0f : headerHeight * zoom;
         private float ColumnLeft(int column) => page.ColumnLeft(column) * zoom;
         private float RowTop(int row) => page.RowTop(row) * zoom;
         private float ColumnWidth(int column) => page.ColumnWidth(column) * zoom;
@@ -237,7 +237,7 @@ namespace ArctisAurora.Core.UI.Sheets
             ArrangeGrid(view, origin, firstRow, lastRow, firstColumn, lastColumn);
             ArrangeSelection();
             ArrangeGrow(view, origin);
-            ArrangeHeaders(view, origin, firstRow, lastRow, firstColumn, lastColumn);
+            if (!editor.bare) ArrangeHeaders(view, origin, firstRow, lastRow, firstColumn, lastColumn);
             for (int i = 0; i < children.Count; i++)
                 if (children[i] is PartsControl parts) parts.Settle(finalRect);
         }
@@ -245,7 +245,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // The + edges under the last row and right of the last column, cut to the viewport.
         private void ArrangeGrow(LayoutRect view, Vector2 origin)
         {
-            if (!editor.document.fixedSize)
+            if (!editor.document.fixedSize || editor.bare)
             {
                 growRows.Arrange(Hidden);
                 growColumns.Arrange(Hidden);
@@ -306,6 +306,7 @@ namespace ArctisAurora.Core.UI.Sheets
                     SheetValue value = SheetBook.calc.Value(page, r, c);
                     string? text = value.Display(format.number);
                     if (string.IsNullOrEmpty(text)) continue;
+                    if (editor.bare && text == SheetFormula.reference) text = SheetFormula.skipped;
 
                     PlaceCell(cells.Next(new TextPart(text, isBold: format.bold)), CellRect(r, c), value.kind == SheetValueKind.Number);
                 }
@@ -314,6 +315,13 @@ namespace ArctisAurora.Core.UI.Sheets
         // Shaded range, outlined active cell, and the field over the cell being edited.
         private void ArrangeSelection()
         {
+            if (editor.bare)
+            {
+                selection.Arrange(Hidden);
+                field.Arrange(Hidden);
+                return;
+            }
+
             bool range = editor.anchorRow != editor.activeRow || editor.anchorColumn != editor.activeColumn;
             selection.Arrange(range ? RangeRect() : LayoutRect.Empty);
 

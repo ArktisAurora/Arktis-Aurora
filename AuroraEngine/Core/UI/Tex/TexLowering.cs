@@ -41,6 +41,7 @@ namespace ArctisAurora.Core.UI.Tex
         [ThreadStatic] private static Dictionary<string, (string regular, string? bold, string? italic, string? boldItalic)>? files;
         [ThreadStatic] private static Dictionary<string, string?>? named;
         [ThreadStatic] private static HashSet<string>? missing;
+        [ThreadStatic] private static bool skipsImports;
         private static string Roman => roman ?? RomanFont;
         private static string Mono => mono ?? MonoFont;
 
@@ -59,8 +60,10 @@ namespace ArctisAurora.Core.UI.Tex
         private static readonly float[] listIndents = { 2.5f, 4.7f / 2f, 6.57f / 3f, 8.27f / 4f };
 
         // blockLines, when given, gets each block's source line; 0 = none. folder is where pictures and .bib files are found.
-        public static XElement Compile(string source, out List<TexError> errors, List<int>? blockLines = null, string? folder = null)
+        // Off the main thread, importsFonts is false: a font not imported yet keeps the default face.
+        public static XElement Compile(string source, out List<TexError> errors, List<int>? blockLines = null, string? folder = null, bool importsFonts = true)
         {
+            skipsImports = !importsFonts;
             TexAtlasMetrics metrics = new TexAtlasMetrics();
             TexTypesetter typesetter = new TexTypesetter(source, metrics, folder);
             metrics.typesetter = typesetter;
@@ -845,7 +848,7 @@ namespace ArctisAurora.Core.UI.Tex
         // The installed family for a name, else fontspec's Path= files, baked now; null when neither is there.
         private static string? Imported(string name)
         {
-            if (TestRunner.active) return null;
+            if (TestRunner.active || skipsImports) return null;
             FontLibrary.EnsureCatalog();
             InstalledFamily? family = FontCatalog.Find(name);
             if (family == null && files != null && files.TryGetValue(name, out (string regular, string? bold, string? italic, string? boldItalic) f)

@@ -66,6 +66,18 @@ namespace ArctisAurora.Core.UI.Sheets
         private TabToolsControl? sheetTools;
         public Control tools => sheetTools ??= BuildTools();
 
+        [A_XSDElementProperty("Bare", "UI", "Shows the cells alone: no formula bar, headers, page tabs or selection.")]
+        public bool bare
+        {
+            get => field;
+            set
+            {
+                field = value;
+                FindByName("SheetEditor.Bar").hidden = value;
+                strip.hidden = value;
+            }
+        }
+
         public SheetEditorControl()
         {
             ParseXML("sheet-editor", this);

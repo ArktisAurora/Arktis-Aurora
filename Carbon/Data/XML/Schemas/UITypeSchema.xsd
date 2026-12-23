@@ -457,10 +457,14 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:SheetGrid.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="SheetEditor.Attributes">
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attribute name="Bare" type="xs:boolean" />
+  </xs:attributeGroup>
   <xs:element name="SheetEditor" type="types:SheetEditor" />
   <xs:complexType name="SheetEditor">
     <xs:sequence />
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attributeGroup ref="types:SheetEditor.Attributes" />
   </xs:complexType>
   <xs:element name="SheetLayers" type="types:SheetLayers" />
   <xs:complexType name="SheetLayers">
@@ -753,12 +757,24 @@
     <xs:attributeGroup ref="types:Scrollable.Attributes" />
     <xs:attribute name="CaretColorHex" type="xs:string" />
     <xs:attribute name="SelectionColorHex" type="xs:string" />
+    <xs:attribute name="Bare" type="xs:boolean" />
     <xs:attribute name="Source" type="xs:string" />
+    <xs:attribute name="Plain" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="DocumentEditor" type="types:DocumentEditor" />
   <xs:complexType name="DocumentEditor">
     <xs:sequence />
     <xs:attributeGroup ref="types:DocumentEditor.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="DocumentPage.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="NoteZoom" type="xs:float" />
+    <xs:attribute name="Entries" type="xs:int" />
+  </xs:attributeGroup>
+  <xs:element name="DocumentPage" type="types:DocumentPage" />
+  <xs:complexType name="DocumentPage">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:DocumentPage.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="DocumentToolbar.Attributes">
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
@@ -1397,6 +1413,7 @@
       <xs:enumeration value="Sheet" />
       <xs:enumeration value="Planner" />
       <xs:enumeration value="Graph" />
+      <xs:enumeration value="Stack" />
     </xs:restriction>
   </xs:simpleType>
   <xs:attributeGroup name="FileType.Attributes">

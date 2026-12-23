@@ -38,8 +38,7 @@ namespace ArctisAurora.Core.UI
         Hidden = 2,
         MeasureDirty = 4,
         ArrangeDirty = 8,
-        Remeasured = 16,
-        Rotated = 32
+        Remeasured = 16
     }
 
     // LayoutNode.kind: laid out through its own MeasureCore/ArrangeCore, or flattened into the layout walk.
@@ -287,6 +286,9 @@ namespace ArctisAurora.Core.UI
 
         // context menu slide: fraction of its desired height shown
         public float reveal;
+
+        // turn about the arranged centre, in clockwise degrees
+        public float rotation;
 
         // arrange output
         public LayoutRect arranged;

@@ -212,6 +212,23 @@ namespace ArctisAurora.Core.UI.Planner
             Build();
         }
 
+        // Shows the chart by months from its first ticket's on, at 100% and with the names as narrow as they go.
+        public void ShowStart()
+        {
+            ShowView(PlannerView.Gantt);
+            SetZoom(PlannerZoom.Month);
+            SetContentZoom(1f);
+            document.nameWidth = chart!.minNameWidth;
+
+            List<PlannerTicket> tickets = document.tickets;
+            DateTime first = DateTime.MaxValue;
+            for (int i = 0; i < tickets.Count; i++)
+                if (tickets[i].OuterStart < first) first = tickets[i].OuterStart;
+            pendingLeft = tickets.Count > 0 ? new DateTime(first.Year, first.Month, 1) : null;
+            chart.RowsChanged();
+            scroller.InvalidateArrange();
+        }
+
         // Keeps the time at the viewport's left edge where it was.
         public void SetZoom(PlannerZoom level)
         {

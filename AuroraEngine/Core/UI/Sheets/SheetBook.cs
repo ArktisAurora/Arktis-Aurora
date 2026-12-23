@@ -24,6 +24,9 @@ namespace ArctisAurora.Core.UI.Sheets
         private static readonly Dictionary<string, SheetDocument> documents = new Dictionary<string, SheetDocument>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<SheetPage, SheetDocument> owners = new Dictionary<SheetPage, SheetDocument>();
 
+        // documents shown for a moment, which reach no other file
+        private static readonly HashSet<SheetDocument> visiting = new HashSet<SheetDocument>();
+
         // encrypted files found locked, with the length and write time they had then
         private static readonly Dictionary<string, (long length, DateTime written)> lockedSeen = new Dictionary<string, (long, DateTime)>(StringComparer.OrdinalIgnoreCase);
 
@@ -40,6 +43,27 @@ namespace ArctisAurora.Core.UI.Sheets
             return document;
         }
 
+        // The loaded copy of a file; null when it is not loaded.
+        public static SheetDocument? Loaded(string path) => documents.TryGetValue(Path.GetFullPath(path), out SheetDocument? document) ? document : null;
+
+        // Has a document's formulas worked out where they are shown, loading no file they read; it is not to change meanwhile.
+        public static void Visit(SheetDocument document)
+        {
+            visiting.Add(document);
+            foreach (SheetPage page in document.pages)
+                owners[page] = document;
+            calc.Visit(document);
+        }
+
+        public static void Leave(SheetDocument document)
+        {
+            if (!visiting.Remove(document)) return;
+
+            foreach (SheetPage page in document.pages)
+                owners.Remove(page);
+            calc.Leave(document);
+        }
+
         // A document the graph should know, with or without a file; again after pages are added.
         public static void Register(SheetDocument document)
         {
@@ -50,9 +74,10 @@ namespace ArctisAurora.Core.UI.Sheets
 
         public static SheetDocument? OwnerOf(SheetPage page) => owners.TryGetValue(page, out SheetDocument? document) ? document : null;
 
-        // The file a loaded document was read from; null for one with no file.
+        // The file a loaded document was read from; null for one with no file, empty for a visiting one.
         public static string? PathOf(SheetDocument? document)
         {
+            if (document != null && visiting.Contains(document)) return "";
             foreach ((string path, SheetDocument loaded) in documents)
                 if (ReferenceEquals(loaded, document)) return path;
             return null;
@@ -61,6 +86,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // A reference's file part, or null when nothing in home's vault answers to it.
         public static SheetDocument? Resolve(string? home, string file)
         {
+            if (home?.Length == 0) return null;
             string? path = findSheet?.Invoke(home, file);
             if (path == null || !File.Exists(path)) return null;
             path = Path.GetFullPath(path);
@@ -79,6 +105,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // A reference's file that is encrypted and not loaded.
         public static bool IsLocked(string? home, string file)
         {
+            if (home?.Length == 0) return false;
             string? path = findSheet?.Invoke(home, file);
             if (path == null) return false;
             path = Path.GetFullPath(path);

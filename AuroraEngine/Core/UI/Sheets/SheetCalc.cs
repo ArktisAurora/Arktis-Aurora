@@ -16,6 +16,23 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly Queue<SheetDocument> pending = new Queue<SheetDocument>();
         private bool settling;
 
+        // pages worked out only where asked, their values so far, and whether one of those is a cycle
+        private readonly HashSet<SheetPage> visited = new HashSet<SheetPage>();
+        private readonly Dictionary<SheetCellId, SheetValue> asked = new Dictionary<SheetCellId, SheetValue>();
+        private bool hasCycle;
+
+        // the most work a visit does, in cells read: this much for every cell asked for, and once this much more for all of
+        // them; a formula worked out on the way counts as a number of cells
+        private const int askMost = 200;
+        private const int visitMost = 11000;
+        private const int formulaWorth = 8;
+        private long spare;
+
+        // cells still to work out for one asked, those begun, and what the one in hand reads
+        private readonly Stack<(SheetCellId id, SheetFormula? formula)> path = new Stack<(SheetCellId id, SheetFormula? formula)>();
+        private readonly HashSet<SheetCellId> begun = new HashSet<SheetCellId>();
+        private readonly HashSet<SheetCellId> reads = new HashSet<SheetCellId>();
+
         public SheetValue Value(SheetPage page, int row, int column) => Read(page, row, column);
 
         // A cell as a formula sees it.
@@ -23,7 +40,10 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             SheetCellId id = new SheetCellId(page, SheetDocument.Key(row, column));
             if (formulas.ContainsKey(id)) return values.TryGetValue(id, out SheetValue v) ? v : SheetValue.Empty;
-            return SheetValue.FromRaw(page.Shown(row, column));
+
+            string? raw = page.Shown(row, column);
+            if (visited.Count == 0 || !SheetFormula.IsFormula(raw) || !visited.Contains(page)) return SheetValue.FromRaw(raw);
+            return asked.TryGetValue(id, out SheetValue known) ? known : Ask(id);
         }
 
         // A page of the home page's file, or of the file a reference names; a CSV reaches no other file.
@@ -64,6 +84,24 @@ namespace ArctisAurora.Core.UI.Sheets
             foreach (SheetPage page in document.pages)
                 foreach (long key in Keys(page))
                     Unlink(new SheetCellId(page, key));
+        }
+
+        // Has a document's formulas worked out one by one, as their cells are asked for; it is not to change meanwhile.
+        public void Visit(SheetDocument document)
+        {
+            foreach (SheetPage page in document.pages)
+                visited.Add(page);
+            spare = visitMost;
+        }
+
+        public void Leave(SheetDocument document)
+        {
+            foreach (SheetPage page in document.pages)
+                visited.Remove(page);
+            if (visited.Count > 0) return;
+
+            asked.Clear();
+            hasCycle = false;
         }
 
         // Every known document read afresh; for layer visibility, a sheet created, renamed or deleted.
@@ -201,6 +239,71 @@ namespace ArctisAurora.Core.UI.Sheets
 
             foreach ((SheetCellId id, int left) in waiting)
                 if (left > 0) values[id] = SheetValue.Error(SheetFormula.cycle);
+        }
+        #endregion
+
+        #region ---- visited ----
+        // Works out a visited formula once every formula it reads is; one in or behind a cycle says so, as in Recalc, and one
+        // that takes too much work is skipped.
+        private SheetValue Ask(SheetCellId wanted)
+        {
+            long left = askMost + spare;
+            path.Push((wanted, null));
+            while (path.TryPop(out (SheetCellId id, SheetFormula? formula) step))
+            {
+                SheetCellId id = step.id;
+                if (asked.ContainsKey(id)) continue;
+
+                bool isReady = step.formula != null;
+                SheetFormula formula = step.formula ?? SheetFormula.Parse(id.page.Shown(SheetDocument.RowOf(id.key), SheetDocument.ColumnOf(id.key))!);
+                if (!isReady)
+                {
+                    long work = formulaWorth + formula.reads;
+                    if (work > left)
+                    {
+                        path.Clear();
+                        begun.Clear();
+                        asked[wanted] = SheetValue.Error(SheetFormula.skipped);
+                        break;
+                    }
+                    left -= work;
+                }
+                begun.Add(id);
+                if (!isReady || hasCycle)
+                {
+                    reads.Clear();
+                    formula.References(this, id.page, reads);
+                    if (DoesReadCycle())
+                    {
+                        begun.Remove(id);
+                        asked[id] = SheetValue.Error(SheetFormula.cycle);
+                        hasCycle = true;
+                        continue;
+                    }
+                }
+                if (isReady)
+                {
+                    begun.Remove(id);
+                    asked[id] = formula.Evaluate(this, id.page);
+                    continue;
+                }
+
+                path.Push((id, formula));
+                foreach (SheetCellId read in reads)
+                    if (!asked.ContainsKey(read) && SheetFormula.IsFormula(read.page.Shown(SheetDocument.RowOf(read.key), SheetDocument.ColumnOf(read.key))))
+                        path.Push((read, null));
+            }
+            spare = Math.Min(spare, left);
+            return asked[wanted];
+        }
+
+        // Whether the formula in hand reads one that waits for it, or one already found in a cycle.
+        private bool DoesReadCycle()
+        {
+            foreach (SheetCellId read in reads)
+                if (begun.Contains(read) || hasCycle && asked.TryGetValue(read, out SheetValue value) && value.text == SheetFormula.cycle && value.kind == SheetValueKind.Error)
+                    return true;
+            return false;
         }
         #endregion
     }

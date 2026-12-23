@@ -648,19 +648,20 @@ namespace ArctisAurora.Core.UI
             protected set => arrange.clip = value;
         }
 
-        // Turn about the arranged centre.
+        [A_XSDElementProperty("Rotation", "UI", "Turn about the control's own centre, in clockwise degrees. What is in it does not turn with it.")]
+        [A_Animatable(typeof(ArrangeData), nameof(ArrangeData.rotation), LayoutChange.Arrange)]
+        public float angle
+        {
+            get => arrange.rotation;
+            set { if (Set(ref arrange.rotation, value)) InvalidateArrange(); }
+        }
+
+        // The angle as a quaternion.
         public Quaternion rotation
         {
-            get => _rotation;
-            set
-            {
-                if (_rotation == value) return;
-                _rotation = value;
-                SetFlag(ArrangeFlags.Rotated, !value.IsIdentity);
-                InvalidateArrange();
-            }
+            get => LayoutEngine.Turn(arrange.rotation);
+            set => angle = 2f * MathF.Atan2(value.Z, value.W) * (180f / MathF.PI);
         }
-        private Quaternion _rotation = Quaternion.Identity;
 
         public bool isMeasureDirty => HasFlag(ArrangeFlags.MeasureDirty);
         public bool isArrangeDirty => HasFlag(ArrangeFlags.ArrangeDirty);
@@ -783,7 +784,7 @@ namespace ArctisAurora.Core.UI
 
             ref ArrangeData a = ref arrange;
             a.arranged = finalRect;
-            a.clip = LayoutEngine.ClipOf(_rotation.IsIdentity ? finalRect : finalRect.Turned(_rotation), parentControl != null, parentClip, a.flags);
+            a.clip = LayoutEngine.ClipOf(a.rotation != 0f ? finalRect.Turned(rotation) : finalRect, parentControl != null, parentClip, a.flags);
         }
 
         // Places one child in a box by its own alignment, stretching it on either axis that asks.
@@ -844,7 +845,7 @@ namespace ArctisAurora.Core.UI
 
             ref ControlGeometry g = ref quads.GetSpan<ControlGeometry>()[row];
             g.matrix = Matrix4x4.CreateScale(r.width, r.height, 1f)
-                     * Matrix4x4.CreateFromQuaternion(_rotation)
+                     * Matrix4x4.CreateFromQuaternion(LayoutEngine.Turn(a.rotation))
                      * Matrix4x4.CreateTranslation(r.x + r.width * 0.5f, r.y + r.height * 0.5f, z);
             g.clip = new Vector4(c.x, c.y, c.Right, c.Bottom);
             g.gradientRect = new Vector4(r.x, r.y, r.Right, r.Bottom);

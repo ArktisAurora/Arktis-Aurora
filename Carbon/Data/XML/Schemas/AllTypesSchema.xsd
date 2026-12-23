@@ -129,6 +129,7 @@
       <xs:enumeration value="ListMarker" />
       <xs:enumeration value="Run" />
       <xs:enumeration value="DocumentEditor" />
+      <xs:enumeration value="DocumentPage" />
       <xs:enumeration value="DocumentToolbar" />
       <xs:enumeration value="Document" />
       <xs:enumeration value="TextStyleType" />

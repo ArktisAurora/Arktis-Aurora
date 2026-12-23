@@ -4,6 +4,7 @@ using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
@@ -94,6 +95,13 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         private readonly Control? hint;
         private SplitViewControl.SplitEdge? hintEdge;
 
+        // drop area — what a dragged source would take: the edge under the pointer and the one it would split at
+        private readonly Control drop;
+        private readonly LabelControl dropWords;
+        private bool isOffered;
+        private SplitViewControl.SplitEdge? pointedEdge;
+        private SplitViewControl.SplitEdge? dropEdge;
+
         public TabItemControl? activeItem { get; private set; }
 
         // Raised when any view's active tab changes.
@@ -130,6 +138,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             plus.RegisterOnEnter(e => { plus.PlayHoverAll(true); return true; });
             plus.RegisterOnExit(e => { plus.PlayHoverAll(false); return true; });
             plus.Hide();
+            drop = FindByName("TabView.Drop");
+            dropWords = (LabelControl)FindByName("TabView.DropWords");
             hint = FindByName("TabView.Hint");
         }
 
@@ -207,6 +217,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         // side splits this view instead of taking the tab in.
         public override bool FinishDrag(Control dragged, Vector2 point)
         {
+            if (dragged is ITabSource source)
+            {
+                source.Drop(this, EdgeAt(point));
+                return true;
+            }
+
             SplitViewControl.SplitEdge? edge = PendingEdge(dragged, point, out TabStripButtonControl button);
             if (button == null) return false;
 
@@ -237,11 +253,19 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public override bool DraggingOverEnd(Control dragged)
         {
             SetHint(null);
+            if (isOffered) drop.PlayHoverAll(false);
+            isOffered = false;
             return false;
         }
 
         private bool ShowHint(Control dragged, Vector2 point)
         {
+            if (dragged is ITabSource source)
+            {
+                ShowOffer(source, EdgeAt(point));
+                return true;
+            }
+
             SplitViewControl.SplitEdge? edge = PendingEdge(dragged, point, out TabStripButtonControl button);
             if (button == null) return false;
 
@@ -255,24 +279,43 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             if (hintEdge == edge) return;
             hintEdge = edge;
 
-            if (edge != null)
-            {
-                children.Remove(hint!);
-                children.Add(hint!);
-                MarkTreeOrderDirty();
-            }
-
+            if (edge != null) BringToTop(hint!);
             InvalidateLayout();
         }
 
-        // The half the new pane would take, and nothing at all when there is no edge.
-        private LayoutRect HintRect(LayoutRect inner) => hintEdge switch
+        // Lights up what a dragged source would take and says what dropping it there does.
+        private void ShowOffer(ITabSource source, SplitViewControl.SplitEdge? edge)
         {
-            SplitViewControl.SplitEdge.Left => new LayoutRect(inner.x, inner.y, inner.width * 0.5f, inner.height),
-            SplitViewControl.SplitEdge.Right => new LayoutRect(inner.x + inner.width * 0.5f, inner.y, inner.width * 0.5f, inner.height),
-            SplitViewControl.SplitEdge.Top => new LayoutRect(inner.x, inner.y, inner.width, inner.height * 0.5f),
-            SplitViewControl.SplitEdge.Bottom => new LayoutRect(inner.x, inner.y + inner.height * 0.5f, inner.width, inner.height * 0.5f),
-            _ => new LayoutRect(inner.x, inner.y, 0, 0)
+            if (isOffered && pointedEdge == edge) return;
+
+            pointedEdge = edge;
+            dropWords.text = source.Offer(this, ref edge);
+            dropEdge = edge;
+            if (!isOffered)
+            {
+                isOffered = true;
+                BringToTop(drop);
+                drop.Show();
+                drop.PlayHoverAll(true);
+            }
+            InvalidateLayout();
+        }
+
+        private void BringToTop(Control part)
+        {
+            children.Remove(part);
+            children.Add(part);
+            MarkTreeOrderDirty();
+        }
+
+        // The half of an area at an edge, and nothing at all when there is no edge.
+        private static LayoutRect HalfAt(LayoutRect area, SplitViewControl.SplitEdge? edge) => edge switch
+        {
+            SplitViewControl.SplitEdge.Left => new LayoutRect(area.x, area.y, area.width * 0.5f, area.height),
+            SplitViewControl.SplitEdge.Right => new LayoutRect(area.x + area.width * 0.5f, area.y, area.width * 0.5f, area.height),
+            SplitViewControl.SplitEdge.Top => new LayoutRect(area.x, area.y, area.width, area.height * 0.5f),
+            SplitViewControl.SplitEdge.Bottom => new LayoutRect(area.x, area.y + area.height * 0.5f, area.width, area.height * 0.5f),
+            _ => new LayoutRect(area.x, area.y, 0, 0)
         };
 
         // The outer band of a side, nearest side winning. Null in the middle and anywhere over the
@@ -661,6 +704,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             strip.Measure(new Vector2(stripWidth, tabHeight));
             activeItem?.Measure(new Vector2(innerW, MathF.Max(0, innerH - tabHeight)));
             hint!.Measure(new Vector2(innerW, innerH));
+            if (!drop.hidden) drop.Measure(DropArea(new LayoutRect(0f, 0f, innerW, innerH)).size);
 
             arrange.desired = new Vector2(w, h);
             SetFlag(ArrangeFlags.MeasureDirty, false);
@@ -687,9 +731,17 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             activeItem?.Arrange(new LayoutRect(inner.x, inner.y + tabHeight, inner.width,
                 MathF.Max(0, inner.height - tabHeight)));
 
-            hint!.Arrange(HintRect(inner));
+            hint!.Arrange(HalfAt(inner, hintEdge));
+            if (!drop.hidden) drop.Arrange(DropArea(inner));
 
             SetFlag(ArrangeFlags.ArrangeDirty, false);
+        }
+
+        // The page under the strip, or the half of it at the edge the drop would split.
+        private LayoutRect DropArea(LayoutRect inner)
+        {
+            LayoutRect page = new LayoutRect(inner.x, inner.y + tabHeight, inner.width, MathF.Max(0, inner.height - tabHeight));
+            return (dropEdge == null ? page : HalfAt(page, dropEdge)).Shrink(drop.margin);
         }
         #endregion
     }

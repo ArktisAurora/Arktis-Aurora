@@ -86,7 +86,8 @@
 
 	<SplitView Alpha="0" GripSize="3" PaneMinimum="120"/>
 
-	<!-- the strip is filled with TabHeader; the last panel washes the half a dropped tab would split off -->
+	<!-- the strip is filled with TabHeader; the hint washes the half a dropped tab would split off, and the drop area
+	     lights up what something dragged that is no tab would take, and says what dropping it there does -->
 	<TabView TabHeight="28" TabWidth="160" MinTabWidth="64" SplitBand="0.25">
 		<StackPanel Name="TabView.Strip" Orientation="Horizontal" Alpha="0">
 			<Template>
@@ -115,6 +116,13 @@
 			</Overlay>
 		</Button>
 		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
+		<Overlay Name="TabView.Drop" Hidden="true" Margin="8" HitTestable="false">
+			<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="6" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+			<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="6" EdgeRole="Accent" EdgeThickness="2" Alpha="0" HoverClip="tab-show"/>
+			<Panel Padding="6,12,6,12" CornerRadius="4" Role="Surface" EdgeRole="Line" EdgeThickness="1" Alpha="0" HoverClip="tab-show">
+				<Label Name="TabView.DropWords" FontSize="13" MaxLines="1" Role="Ink" Alpha="0" HoverClip="tab-show"/>
+			</Panel>
+		</Overlay>
 	</TabView>
 
 	<!-- a TabView whose captions rename in place -->
@@ -148,6 +156,13 @@
 			</Overlay>
 		</Button>
 		<Panel Name="TabView.Hint" Alpha="0.35" Role="Accent" HitTestable="false"/>
+		<Overlay Name="TabView.Drop" Hidden="true" Margin="8" HitTestable="false">
+			<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="6" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+			<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="6" EdgeRole="Accent" EdgeThickness="2" Alpha="0" HoverClip="tab-show"/>
+			<Panel Padding="6,12,6,12" CornerRadius="4" Role="Surface" EdgeRole="Line" EdgeThickness="1" Alpha="0" HoverClip="tab-show">
+				<Label Name="TabView.DropWords" FontSize="13" MaxLines="1" Role="Ink" Alpha="0" HoverClip="tab-show"/>
+			</Panel>
+		</Overlay>
 	</EditableTabs>
 
 	<TabTools Orientation="Horizontal" Spacing="2" Alpha="0" Padding="0,4,0,8"/>
@@ -196,6 +211,29 @@
 	<Sealed Height="28" HorizontalAlignment="Left" Padding="12,0" Role="Chrome" CornerRole="Control">
 		<Label FontSize="14" Text="[ENCRYPTED]" Role="MutedInk"/>
 	</Sealed>
+
+	<!-- filled with PagePartItem: the view the file is drawn by, or what stands in for it. A sheet and a planner reach past
+		 the page's lower right corner, which cuts their scroll thumbs off. -->
+	<DocumentPage NoteZoom="0.75" Entries="24" Role="Ground" HitTestable="false">
+		<Template When="IsNote">
+			<DocumentEditor Bare="true" Plain="true" FitContent="true" HorizontalAlignment="Stretch" VerticalAlignment="Top" VerticalPos="0" Margin="10" Bind="Hidden=isHidden"/>
+		</Template>
+		<Template When="IsSheet">
+			<SheetEditor Bare="true" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="0,-12,-12,0" Bind="Hidden=isHidden"/>
+		</Template>
+		<Template When="IsPlanner">
+			<PlannerEditor HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Margin="0,-12,-12,0" Bind="Hidden=isHidden"/>
+		</Template>
+		<Template When="IsLoading">
+			<Panel Width="120" HorizontalAlignment="Left" VerticalAlignment="Stretch" HorizontalPos="-1" Role="Ground" Gradient="page-light" Clip="page-sweep"/>
+		</Template>
+		<Template>
+			<StackPanel Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Center" Alpha="0" Spacing="8">
+				<Icon Icon="picture-broken" Width="32" Height="32" HorizontalAlignment="Center" Role="MutedInk"/>
+				<Label Width="220" FontSize="12" MaxLines="2" TextAlign="Center" HorizontalPos="0" Role="MutedInk" Bind="Text=name"/>
+			</StackPanel>
+		</Template>
+	</DocumentPage>
 
 	<!-- filled with LinkItem: a heading over each group, then a row per link -->
 	<LinksPanel Spacing="4" Alpha="0" HorizontalAlignment="Stretch" Padding="8,10,8,10">

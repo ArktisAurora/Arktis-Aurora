@@ -123,6 +123,10 @@ namespace ArctisAurora.Core.UI
              : ((ArrangeFlags)flags & ArrangeFlags.Clip) != 0 ? LayoutRect.Intersect(rect, parentClip)
              : parentClip;
 
+        // ArrangeData.rotation as a quaternion.
+        internal static Quaternion Turn(float degrees)
+            => degrees == 0f ? Quaternion.Identity : Quaternion.CreateFromAxisAngle(Vector3.UnitZ, degrees * (MathF.PI / 180f));
+
         private static bool Same(in LayoutRect a, in LayoutRect b)
             => a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 
@@ -155,7 +159,7 @@ namespace ArctisAurora.Core.UI
         {
             Span<ArrangeData> arrange = pool.GetSpan<ArrangeData>();
             ref ArrangeData a = ref arrange[row];
-            LayoutRect clipRect = ((ArrangeFlags)a.flags & ArrangeFlags.Rotated) != 0 ? rect.Turned((control ?? (Control)pool.OwnerAt(row)).rotation) : rect;
+            LayoutRect clipRect = a.rotation != 0f ? rect.Turned(Turn(a.rotation)) : rect;
             LayoutRect clip = ClipOf(clipRect, parent >= 0, parent >= 0 ? arrange[parent].clip : default, a.flags);
             if (!_noSkip && ((ArrangeFlags)a.flags & (ArrangeFlags.ArrangeDirty | ArrangeFlags.Remeasured)) == 0
                 && Same(a.arranged, rect) && Same(a.clip, clip))
@@ -181,8 +185,7 @@ namespace ArctisAurora.Core.UI
             arrange = pool.GetSpan<ArrangeData>();
             a = ref arrange[row];
             LayoutRect bounds = a.arranged;
-            if (((ArrangeFlags)a.flags & ArrangeFlags.Rotated) != 0)
-                bounds = bounds.Turned((control ?? (Control)pool.OwnerAt(row)).rotation);
+            if (a.rotation != 0f) bounds = bounds.Turned(Turn(a.rotation));
             ChildCursor children = kind == LayoutNodeKind.Custom ? new ChildCursor(control!.children) : new ChildCursor(row, nodes[row].count);
             while (children.Next(nodes, pool, out int child, out _))
                 bounds = LayoutRect.Union(bounds, arrange[child].subtreeBounds);
