@@ -159,7 +159,7 @@ float dashCoverage(vec2 p, vec2 b, vec4 r, float dash, float aa)
 // Screen-pixel distance from the glyph silhouette, positive inside.
 float msdfDistance()
 {
-    vec4 mtsdf = texture(samplers[fragTextureIndex], fragUV);
+    vec4 mtsdf = texture(samplers[nonuniformEXT(fragTextureIndex)], fragUV);
     float sd = median(mtsdf.r, mtsdf.g, mtsdf.b);
     float trueSD = mtsdf.a;
 
@@ -171,7 +171,7 @@ float msdfDistance()
     // Must match MTSDFGen.PxRange. Cells are normalized per glyph against max(w, h), so the range
     // holds on the long axis only and the larger of the two components is the one to scale by.
     float pxRange = 4.0f;
-    vec2 atlasSize = vec2(textureSize(samplers[fragTextureIndex], 0));
+    vec2 atlasSize = vec2(textureSize(samplers[nonuniformEXT(fragTextureIndex)], 0));
     vec2 unitRange = vec2(pxRange) / atlasSize;
     vec2 screenTexSize = vec2(1.0f) / fwidth(fragUV);
     vec2 rangeInPx = unitRange * screenTexSize;
@@ -208,7 +208,7 @@ void main()
 
         if (fragType == IMAGE_CONTROL && fragTextureIndex != NO_TEXTURE)
         {
-            vec4 texel = texture(samplers[fragTextureIndex], fragUV);
+            vec4 texel = texture(samplers[nonuniformEXT(fragTextureIndex)], fragUV);
             color *= texel.rgb;
             alpha *= texel.a;
         }
