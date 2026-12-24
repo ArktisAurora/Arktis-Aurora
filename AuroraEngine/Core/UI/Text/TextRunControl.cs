@@ -1187,6 +1187,7 @@ namespace ArctisAurora.Core.UI.Text
             v.cornerRadius = Vector4.Zero;
             v.edgePaint = 0;
             v.edgeThickness = Thickness.Zero;
+            v.edgeDash = 0f;
             v.state = 0f;
             v.effect = effect;
             v.effectStart = effectStart;

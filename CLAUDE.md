@@ -85,8 +85,10 @@ For multi-step tasks, state a brief plan:
 4. [Step] → end: [check]
 ```
 
-The test suite runs once per go, at the end. Not per step. A plain build between steps is fine when
-the next step depends on it compiling.
+Tests run once per go, at the end, not per step: `_Build/test.sh --new` plus the suites that cover the
+change, which the plan names. The whole suite runs only before a commit, a ship or a `--baseline`, or when
+I ask. A broad change (`Control`, layout, renderer, shaders, threading) that skips it says so in the reply.
+A plain build between steps is fine when the next step depends on it compiling.
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 

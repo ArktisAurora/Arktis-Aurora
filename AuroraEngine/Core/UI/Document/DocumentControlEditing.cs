@@ -560,6 +560,8 @@ namespace ArctisAurora.Core.UI.Document
                     List<BlockControl> blocks = Blocks();
                     for (int b = change.first; b < change.first + change.count && b < blocks.Count; b++)
                         blocks[b].ApplyLayout(document.layout);
+                    if (caretBlock != null) caretOffset = Math.Min(caretOffset, caretBlock.Length);
+                    if (anchor.block != null) anchor = new CaretSlot(anchor.block, Math.Min(anchor.offset, anchor.block.Length));
                     ListsChanged();
                     break;
                 }

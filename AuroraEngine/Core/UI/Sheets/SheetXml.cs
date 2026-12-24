@@ -73,7 +73,8 @@ namespace ArctisAurora.Core.UI.Sheets
                             page.SetFormat(formatRow, formatColumn, new SheetFormat(
                                 (string?)child.Attribute("Bold") == "true",
                                 Fill(child),
-                                (string?)child.Attribute("Number")));
+                                (string?)child.Attribute("Number"),
+                                (string?)child.Attribute("Findable") == "true"));
                         else page.extra.Add(new XElement(child));
                         break;
                     case "Layer":
@@ -165,6 +166,7 @@ namespace ArctisAurora.Core.UI.Sheets
                     if (format.Value.bold) formatElement.SetAttributeValue("Bold", "true");
                     formatElement.SetAttributeValue("Fill", format.Value.fill);
                     formatElement.SetAttributeValue("Number", format.Value.number);
+                    if (format.Value.isFindable) formatElement.SetAttributeValue("Findable", "true");
                     pageElement.Add(formatElement);
                 }
 

@@ -32,6 +32,7 @@
     <xs:attribute name="AccentRole" type="UI:AccentRole" />
     <xs:attribute name="EdgeRole" type="UI:PaletteRole" />
     <xs:attribute name="EdgeThickness" type="xs:string" />
+    <xs:attribute name="EdgeDash" type="xs:float" />
     <xs:attribute name="Gradient" type="xs:string" />
     <xs:attribute name="EdgeGradient" type="xs:string" />
     <xs:attribute name="Effect" type="xs:string" />

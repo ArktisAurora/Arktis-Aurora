@@ -245,7 +245,7 @@ namespace ArctisAurora.Core.UI.Text
         }
 
         // One line, so the vertical and page moves collapse onto its ends.
-        public void MoveCaret(CaretMove move, bool extend)
+        public virtual void MoveCaret(CaretMove move, bool extend)
         {
             switch (move)
             {

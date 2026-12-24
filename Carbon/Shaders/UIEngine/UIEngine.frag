@@ -45,6 +45,7 @@ layout(location = 10) in flat uint fragType;
 layout(location = 11) in flat uint fragPaint;
 layout(location = 12) in flat vec4 fragGradientRect;
 layout(location = 13) in flat uint fragEdgePaint;
+layout(location = 14) in flat float fragEdgeDash;
 
 layout(location = 0) out vec4 outColor;
 
@@ -131,6 +132,30 @@ float sdRoundBox(vec2 p, vec2 b, vec4 r) {
     return min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - rad;
 }
 
+// Coverage of a dash along a rounded box's outline, 0 in the gaps. The outline is walked from the middle of the
+// top or bottom to the middle of a side, a whole number of dashes and gaps long, so the four quarters mirror.
+float dashCoverage(vec2 p, vec2 b, vec4 r, float dash, float aa)
+{
+    vec2 side = (p.y > 0.0f) ? r.zw : r.xy;
+    float rad = min((p.x > 0.0f) ? side.y : side.x, min(b.x, b.y));
+    vec2 q = abs(p);
+    vec2 straight = b - rad;
+    float arc = rad * 1.57079633f;
+
+    float along;
+    if (q.x > straight.x && q.y > straight.y && rad > 0.0f)
+        along = straight.x + rad * atan(q.x - straight.x, q.y - straight.y);
+    else if (b.y - q.y < b.x - q.x)
+        along = q.x;
+    else
+        along = straight.x + arc + straight.y - q.y;
+
+    float quarter = straight.x + arc + straight.y;
+    float period = quarter / max(round(quarter / (2.0f * dash)), 1.0f);
+    float fromGap = abs(fract(along / period) - 0.5f) * period - 0.25f * period;
+    return clamp(fromGap / aa + 0.5f, 0.0f, 1.0f);
+}
+
 // Screen-pixel distance from the glyph silhouette, positive inside.
 float msdfDistance()
 {
@@ -214,6 +239,8 @@ void main()
         }
 
         float band = opacity - clamp(inner + 0.5f, 0.0f, 1.0f);
+        if (fragEdgeDash > 0.0f && fragType != MTSDF_CONTROL)
+            band *= dashCoverage(fragLocal, fragHalfExtent, fragRadius, fragEdgeDash, aa);
         vec3 edgeColor = fragEdgeColor;
         if (isGradient(fragEdgePaint))
         {

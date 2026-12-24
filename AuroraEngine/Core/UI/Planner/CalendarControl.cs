@@ -99,6 +99,7 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly PartsControl card;
         private readonly PartsControl cardName;
         private readonly PartsControl cardTexts;
+        private readonly PartsControl found;
         private readonly PartsControl outline;
 
         // what slides sideways with the days, and what does so on the pinned header
@@ -154,8 +155,9 @@ namespace ArctisAurora.Core.UI.Planner
             card = Parts("Calendar.Card");
             cardName = Parts("Calendar.CardName");
             cardTexts = Parts("Calendar.CardTexts");
+            found = Parts("Calendar.Found");
             outline = Parts("Calendar.Outline");
-            sliding = new Control[] { lines, weekStarts, todayWash, todayDot, blocks, attachments, blockNames, numbers, nowMarks, card, cardName, cardTexts };
+            sliding = new Control[] { lines, weekStarts, todayWash, todayDot, blocks, attachments, blockNames, numbers, nowMarks, card, cardName, cardTexts, found };
             slidingHeader = new Control[] { headerGround, todayPill, dayNames, stripBlocks, stripNames };
 
             Rezoom();
@@ -475,6 +477,7 @@ namespace ArctisAurora.Core.UI.Planner
             if (IsMonth) ArrangeMonth();
             else ArrangeWeek(view);
             ArrangeExpanded(view);
+            ArrangeFound(view);
             ArrangeSelection(view);
 
             for (int i = 0; i < children.Count; i++)
@@ -697,6 +700,32 @@ namespace ArctisAurora.Core.UI.Planner
             ground.Arrange(expandedRect);
             string name = !IsMonth || Long(ticket) ? ticket.name : DateFormats.Time(ticket.time.start) + " " + ticket.name;
             PartsControl.PlaceStart(cardName.Next(new TextPart(name)), expandedRect with { height = LabelSize });
+        }
+
+        // A ring round every block of a ticket search found something in that is not under the pinned header.
+        private void ArrangeFound(LayoutRect view)
+        {
+            if (!editor.hasFound) return;
+
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                Piece piece = pieces[i];
+                if (piece.rect.width <= 0f || piece.kind == PieceKind.Timed && piece.rect.y < view.y + TopHeight || !editor.IsFound(piece.ticket, out _)) continue;
+
+                bool isExpanded = ReferenceEquals(piece.ticket, editor.expanded) && expandedRect.width > 0f && piece.rect.x == expandedRect.x && piece.rect.y == expandedRect.y;
+                found.Next().Arrange(isExpanded ? expandedRect : piece.rect);
+            }
+        }
+
+        // Where a ticket sits on the scrolled grid, with the pinned header's height above it; null for one that does not scroll.
+        internal LayoutRect? ScrollRect(PlannerTicket ticket)
+        {
+            if (IsMonth) return null;
+
+            for (int i = 0; i < pieces.Count; i++)
+                if (ReferenceEquals(pieces[i].ticket, ticket) && pieces[i].kind == PieceKind.Timed && pieces[i].rect.width > 0f)
+                    return new LayoutRect(pieces[i].rect.x, pieces[i].rect.y - TopHeight, pieces[i].rect.width, pieces[i].rect.height + TopHeight);
+            return null;
         }
 
         // An outline around the selected ticket's first block that is not under the pinned header, or its expanded card.

@@ -392,34 +392,7 @@ namespace ArctisAurora.Core.Threading
             {
                 long last = Stopwatch.GetTimestamp();
                 while (_running)
-                {
-                    long frameStart = Stopwatch.GetTimestamp();
-                    double dtMs = (frameStart - last) * 1000.0 / Stopwatch.Frequency;
-                    last = frameStart;
-
-                    Profiling.Frame.Begin("Main", Frame);
-                    for (int s = 0; s < _stages.Length; s++)
-                        RunStage(_stages[s], dtMs);
-                    for (int i = 0; i < _scheduled.Count; i++)
-                        _scheduled[i].EndFrame();
-                    _produced.Set();
-
-                    IReadOnlyList<DataPool> pools = DataManager.Pools;
-                    for (int i = 0; i < pools.Count; i++)
-                        Profiling.Frame.Pool(pools[i].Name, pools[i].Count, pools[i].Capacity, pools[i].ReservedBytes);
-                    Profiling.Frame.End();
-                    Profiling.Report();
-
-                    Volatile.Write(ref _frame, _frame + 1);
-                    Resumed = false;
-                    if (_running && _settings.idle.wait && _main != null && !_main.Pending(out double wakeAt))
-                    {
-                        _main.IdleWait(wakeAt);
-                        Resumed = true;
-                    }
-                    else
-                        ThreadedSystem.WaitOut(frameStart, CapPeriodMs);
-                }
+                    RunFrame(ref last);
             }
             catch (Exception exception)
             {
@@ -431,6 +404,37 @@ namespace ArctisAurora.Core.Threading
             foreach (ThreadedSystem system in _scheduled)
                 system.StopScheduled();
             _produced.Set();
+        }
+
+        // One frame's steps, then the wait for the next.
+        private static void RunFrame(ref long last)
+        {
+            long frameStart = Stopwatch.GetTimestamp();
+            double dtMs = (frameStart - last) * 1000.0 / Stopwatch.Frequency;
+            last = frameStart;
+
+            Profiling.Frame.Begin("Main", Frame);
+            for (int s = 0; s < _stages.Length; s++)
+                RunStage(_stages[s], dtMs);
+            for (int i = 0; i < _scheduled.Count; i++)
+                _scheduled[i].EndFrame();
+            _produced.Set();
+
+            IReadOnlyList<DataPool> pools = DataManager.Pools;
+            for (int i = 0; i < pools.Count; i++)
+                Profiling.Frame.Pool(pools[i].Name, pools[i].Count, pools[i].Capacity, pools[i].ReservedBytes);
+            Profiling.Frame.End();
+            Profiling.Report();
+
+            Volatile.Write(ref _frame, _frame + 1);
+            Resumed = false;
+            if (_running && _settings.idle.wait && _main != null && !_main.Pending(out double wakeAt))
+            {
+                _main.IdleWait(wakeAt);
+                Resumed = true;
+            }
+            else
+                ThreadedSystem.WaitOut(frameStart, CapPeriodMs);
         }
 
         public static void Stop()

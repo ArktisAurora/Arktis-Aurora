@@ -96,6 +96,8 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly PartsControl bars;
         private readonly PartsControl attachments;
         private readonly PartsControl description;
+        private readonly PartsControl found;
+        private readonly PartsControl foundNames;
         private readonly PartsControl outline;
         private readonly Control today;
         private readonly Control nameGround;
@@ -151,6 +153,8 @@ namespace ArctisAurora.Core.UI.Planner
             bars = Parts("Gantt.Bars");
             attachments = Parts("Gantt.Attachments");
             description = Parts("Gantt.Description");
+            found = Parts("Gantt.Found");
+            foundNames = Parts("Gantt.FoundNames");
             outline = Parts("Gantt.Outline");
             today = FindByName("Gantt.Today");
             nameGround = FindByName("Gantt.NameGround");
@@ -423,6 +427,7 @@ namespace ArctisAurora.Core.UI.Planner
             ArrangeLinks(firstRow, lastRow);
             ArrangeBars(firstRow, lastRow);
             ArrangeDescription(view, firstRow, lastRow);
+            ArrangeFound(view, firstRow, lastRow);
             ArrangeSelection();
             ArrangeToday(view);
             ArrangeNames(view, firstRow, lastRow);
@@ -524,6 +529,36 @@ namespace ArctisAurora.Core.UI.Planner
                 linkLines.Next().Arrange(new LayoutRect(bendX, MathF.Min(fromY, toY), hairline, MathF.Abs(toY - fromY) + hairline));
                 linkLines.Next().Arrange(new LayoutRect(MathF.Min(bendX, endX), toY, MathF.Abs(endX - bendX), hairline));
             }
+        }
+
+        // A ring round the bar of every ticket search found something in, and round the name of every category.
+        private void ArrangeFound(LayoutRect view, int firstRow, int lastRow)
+        {
+            if (!editor.hasFound) return;
+
+            for (int r = firstRow; r <= lastRow; r++)
+            {
+                if (rows[r].ticket is PlannerTicket ticket)
+                {
+                    if (editor.IsFound(ticket, out _)) found.Next().Arrange(BarRect(ticket));
+                }
+                else if (editor.IsFound(rows[r].category, out _)) foundNames.Next().Arrange(new LayoutRect(view.x, RowTop(r), nameWidth, RowSize));
+            }
+        }
+
+        // Where a ticket's bar or a category's row sits, with the pinned names left of it and the header above; null for one not here.
+        internal LayoutRect? ScrollRect(object holder)
+        {
+            LayoutRect view = Viewport();
+            if (holder is PlannerTicket ticket && RowOf(ticket) >= 0)
+            {
+                LayoutRect bar = BarRect(ticket);
+                return new LayoutRect(bar.x - nameWidth, bar.y - HeaderSize, MathF.Min(bar.width + nameWidth, view.width), bar.height + HeaderSize);
+            }
+
+            for (int r = 0; r < rows.Count; r++)
+                if (rows[r].ticket == null && ReferenceEquals(rows[r].category, holder)) return new LayoutRect(view.x, RowTop(r) - HeaderSize, 0f, RowSize + HeaderSize);
+            return null;
         }
 
         // An outline around the selected ticket's bar.

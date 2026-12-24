@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Tex;
@@ -477,7 +478,7 @@ namespace ArctisAurora.Core.UI.Text
 
             LayoutRect rect = root.arrangedRect;
             Vector2 point = window!.isInWindow ? root.ToDesignSpace(window.mousePos, window.os.windowSize) : new Vector2(rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f);
-            ContextMenus.Open(DocumentToolbarControl.ViewSizeEntries(editor, current), editor, point);
+            ContextMenus.Open(BarMenus.ViewEntries(editor, current), editor, point);
         }
 
         [A_XSDActionDependency("Notes.EncryptBlocks", "Input", "Asks for a password and encrypts the paragraphs and tables the selection touches")]

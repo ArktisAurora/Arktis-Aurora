@@ -41,13 +41,14 @@ namespace ArctisAurora.Core.UI
             return c is WindowRoot root ? root.scale : 1f;
         }
 
-        // Re-lays a window's tree at its current scale.
+        // Re-lays a window's tree at its current scale, and keeps the window as wide as the tree needs.
         public static void Apply(RenderWindow window)
         {
             WindowRoot? root = window.ui?.uiRoot;
             if (root == null) return;
 
             root.scale = For(window);
+            if (root.minWidth > 0f) window.os.SetLeastWidth((int)MathF.Ceiling(root.minWidth * root.scale));
             root.FitTo(window.os.windowSize);
         }
 

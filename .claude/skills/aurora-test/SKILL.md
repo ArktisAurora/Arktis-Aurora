@@ -1,14 +1,25 @@
 ---
 name: aurora-test
-description: Run Aurora's in-engine test suite and get pass/fail back with one command, `_Build/test.sh [Suite]`. Also the entry point for writing a test or suite, golden-image checks, looking at what the app draws, and driving a running app through `--send` instead of SetCursorPos, keybd_event, SendKeys or capture.ps1 — those are in this skill's writing.md.
+description: Run Aurora's in-engine tests and get pass/fail back with one command, `_Build/test.sh` — named suites or tests, only what changed (`--new`), or everything — and approve golden images without a rerun (`--approve`). Also the entry point for writing a test or suite, golden-image checks, looking at what the app draws, and driving a running app through `--send` instead of SetCursorPos, keybd_event, SendKeys or capture.ps1 — those are in this skill's writing.md.
 ---
 
 # Running Aurora's tests
 
 ```bash
-bash _Build/test.sh [Suite]
+bash _Build/test.sh --new Sheet Planner     # after a change: new and edited tests, plus the suites that cover it
+bash _Build/test.sh EditingBar.Looks 'Sheet.Paste*'   # single tests, a prefix
+bash _Build/test.sh --failed                # what failed or was new in the last run
+bash _Build/test.sh --approve [name…]       # the last run's pictures become the goldens; no build, no launch
+bash _Build/test.sh                         # everything: checkpoints only
 ```
 
+- **`--new`** is every test whose method, class helpers, suite line or goldens differ from when it last passed
+  (`%TEMP%\aurora-test\passed-<App>.txt`; with no record that is all of them). It does not see engine changes or
+  helpers in other files: name the suites that cover those. `Perf` is never in it.
+- **`--approve`** takes every failed or new picture of the last run, or those of a suite, a test or `<Test>.<Shot>`.
+  Look at each `actual.png` first. It refuses a picture whose golden changed after the run, and a throwaway's.
+- A full run splits its suites over 3 processes, each with its own settings, user data and results folder;
+  `--jobs=n` sets the number for any run. `--baseline` and `Perf` always run in one.
 - Builds Debug, runs Thorium (Carbon when `Thorium/` is absent; `--app=Name` picks one, `--app=all` runs Thorium then
   Carbon) and prints only what is not expected. The last line is
   `U unexpected; N passed, M failed, K skipped, J new — <results.axml>`. **`0 unexpected` is the pass**, whatever M says.
@@ -27,8 +38,9 @@ bash _Build/test.sh [Suite]
 A step costs the whole conversation again, however small its output. Testing at 300k of context is expensive because
 of the number of steps, not the runs.
 
-- **Full suites once, last** (CLAUDE.md §4): after `aurora-codereview` and its fixes. If something is fixed after
-  that, rerun the suites that cover it, not everything.
+- **`--new` plus the covering suites, once, last** (CLAUDE.md §4): after `aurora-codereview` and its fixes.
+- **Everything only at a checkpoint:** before a commit, a ship or a `--baseline`, or when the user asks. If something
+  is fixed after that, run `--failed` or the suites that cover it, not everything.
 - **Batch the reads.** One command that greps every signature a test needs, then write the whole test, then run it.
 - **Timings only when the plan names them**, through `aurora-perf`. A bare run leaves the `Perf` suite out.
 - Run a full suite in the background and go on with work that does not touch the source.
@@ -43,8 +55,8 @@ For a change that must not alter how something looks, or must alter only some of
 2. Look at two or three of the pictures. A wrong "before" makes the comparison worthless.
 3. After the change and the review: `bash _Build/test.sh Throwaway<Topic> --against=<name>`. It lists only the
    pictures that differ. Read those, not the rest.
-4. **Keep the throwaway suite until every edit is finished**, then `bash _Build/test.sh --drop=Throwaway<Topic>`, then the
-   full suites.
+4. **Keep the throwaway suite until every edit is finished**, then `bash _Build/test.sh --drop=Throwaway<Topic>`, then
+   the run above.
 
 `--save=<name>` and `--against=<name>` use `%TEMP%\aurora-test\shots\<App>\<name>`; saving again replaces the set, so
 use a name of your own. They see the pictures a run writes, which a golden that passes does not.
@@ -67,5 +79,5 @@ apt-get install -y dotnet-sdk-10.0 mesa-vulkan-drivers libvulkan1 libglfw3 xvfb 
 
 ## Everything else
 
-Read `writing.md` in this folder before writing a test or suite, reading or approving a golden (`--test-approve`),
+Read `writing.md` in this folder before writing a test or suite, reading or approving a golden,
 taking a throwaway screenshot, running a host other than Thorium, or sending console commands to a running app.

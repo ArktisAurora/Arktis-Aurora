@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
@@ -41,6 +42,8 @@ namespace ArctisAurora.Core.UI.Text
         private XmlReplaceEdit? openEdit;
 
         bool IFileEditor.isDirty => valid && target != null ? target.dirty : source.session?.isDirty == true;
+
+        IFindable? IFileEditor.findable => ((IFileEditor)source).findable;
 
         public XmlEditorControl()
         {

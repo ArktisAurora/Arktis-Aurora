@@ -360,6 +360,7 @@ namespace ArctisAurora.Core.UI
         private uint EdgePaint(PaletteDefinition scheme) =>
             edgeRole >= PaletteRole.Ground && edgeRole <= PaletteRole.Danger
                 ? Palettes.Surface(scheme, edgeRole)
+                : edgeRole >= PaletteRole.Drained ? Palettes.Drained(scheme, edgeRole)
                 : Palettes.EdgeAccent(scheme);
 
         [A_XSDElementProperty("EdgeRole", "UI", "The palette surface colour this control's edges paint with. EdgeColorHex wins over it; EdgeAccent when left out.")]
@@ -378,6 +379,13 @@ namespace ArctisAurora.Core.UI
         {
             get => visual.edgeThickness;
             set => visual.edgeThickness = value;
+        }
+
+        [A_XSDElementProperty("EdgeDash", "UI", "Length of the dashes the border is broken into, in design-space pixels. Zero draws it unbroken.")]
+        public float edgeDash
+        {
+            get => visual.edgeDash;
+            set => visual.edgeDash = value;
         }
 
         // Which of the three quad kinds this control draws, and so what its sampler means.
@@ -604,6 +612,7 @@ namespace ArctisAurora.Core.UI
             PaletteRole.None or PaletteRole.Clear => ground,
             PaletteRole.Ink => Palettes.Ink(scheme, ground, false),
             PaletteRole.MutedInk => Palettes.Ink(scheme, ground, true),
+            >= PaletteRole.Drained => Palettes.Drained(scheme, role),
             >= PaletteRole.Doc => Palettes.FileKind(scheme, role),
             _ => Palettes.Surface(scheme, role)
         };

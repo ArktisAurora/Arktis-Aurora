@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Find and replace in the open document: what to look for and how, how many were found, and a row per hit. The switches
+	 are filled with SearchSwitchItem and the rows in view with SearchHitRow. A dashed scope is one that is not there yet.
+	 A row's width is the panel's, less the line down its side. -->
+<SearchPanel Orientation="Vertical" Padding="0,1,0,0" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line">
+
+	<StackPanel Orientation="Vertical" Alpha="0" Padding="16,15,12,16" Spacing="8">
+		<Label Text="Search" FontSize="14" Role="Ink"/>
+
+		<StackPanel Orientation="Horizontal" Padding="2" Spacing="2" CornerRole="Control" Role="Ground">
+			<Panel WidthStar="1" Height="26" CornerRole="Control" Role="SubField" AccentRole="Under">
+				<Label Text="This document" FontSize="12" Role="Accent" HitTestable="false"/>
+			</Panel>
+			<Overlay WidthStar="1" Height="26">
+				<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+				<Label Text="This vault" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+			</Overlay>
+			<Overlay WidthStar="1" Height="26">
+				<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+				<Label Text="All open vaults" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+			</Overlay>
+		</StackPanel>
+
+		<StackPanel Orientation="Horizontal" Alpha="0" Spacing="6">
+			<ToolButton Width="24" Height="28" CornerRole="Control" Role="Clear" PlaysParts="true" onPress="Search.ToggleReplace">
+				<Overlay Width="24" Height="28" HitTestable="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Icon Name="SearchPanel.ReplaceShut" Icon="chevron-right" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
+					<Icon Name="SearchPanel.ReplaceOpen" Icon="chevron-down" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk" Hidden="true"/>
+				</Overlay>
+			</ToolButton>
+			<Overlay WidthStar="1" Height="28">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+				<Panel Name="SearchPanel.ProblemEdge" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Field" CornerRole="Control" EdgeRole="Danger" EdgeThickness="1" Hidden="true"/>
+				<StackPanel Orientation="Horizontal" Alpha="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0,3,0,2">
+					<TextBox Name="SearchPanel.Query" WidthStar="1" Height="28" Padding="6,0" FontSize="13" Role="Clear" Hint="Find in this document"/>
+					<StackPanel Name="SearchPanel.Switches" Orientation="Horizontal" Alpha="0" Height="28" Spacing="2">
+						<Template When="isIcon">
+							<ToolButton Width="26" Height="22" VerticalAlignment="Center" CornerRole="Control" Bind="Role=ground, AccentRole=accent" onPress="Search.Switch">
+								<Icon Width="14" Height="14" HitTestable="false" Bind="Icon=icon, Role=ink"/>
+							</ToolButton>
+						</Template>
+						<Template>
+							<ToolButton Width="26" Height="22" VerticalAlignment="Center" CornerRole="Control" Bind="Role=ground, AccentRole=accent" onPress="Search.Switch">
+								<Label FontSize="12" HitTestable="false" Bind="Text=text, Role=ink"/>
+							</ToolButton>
+						</Template>
+					</StackPanel>
+				</StackPanel>
+			</Overlay>
+		</StackPanel>
+
+		<Reveal Name="SearchPanel.Replace" Hidden="true" Amount="0">
+			<StackPanel Orientation="Vertical" Alpha="0" Padding="0,0,0,30" Spacing="8">
+				<TextBox Name="SearchPanel.With" Height="28" Padding="6,0" FontSize="13" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Hint="Replace with"/>
+				<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8">
+					<Panel WidthStar="1" Height="28" Alpha="0" HitTestable="false"/>
+					<ToolButton Height="28" Padding="12,0" CornerRole="Control" Role="Ground" HoverClip="underline" EdgeRole="Accent" onPress="Search.Replace">
+						<Label Text="Replace" FontSize="13" Role="Ink" HitTestable="false"/>
+					</ToolButton>
+					<ToolButton Height="28" Padding="12,0" CornerRole="Control" Role="Ground" HoverClip="underline" EdgeRole="Accent" onPress="Search.ReplaceAll">
+						<Label Text="Replace all" FontSize="13" Role="Ink" HitTestable="false"/>
+					</ToolButton>
+				</StackPanel>
+			</StackPanel>
+		</Reveal>
+
+		<StackPanel Orientation="Horizontal" Alpha="0" Spacing="4">
+			<Label Name="SearchPanel.Count" WidthStar="1" Height="24" FontSize="12" MaxLines="1" HorizontalPos="0" Role="MutedInk"/>
+			<Label Name="SearchPanel.Problem" WidthStar="1" Height="24" FontSize="12" MaxLines="1" HorizontalPos="0" Role="Danger" Hidden="true"/>
+			<ToolButton Width="28" Height="24" CornerRole="Control" Role="Clear" PlaysParts="true" onPress="Search.Previous">
+				<Overlay Width="28" Height="24" HitTestable="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Icon Icon="chevron-up" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
+				</Overlay>
+			</ToolButton>
+			<ToolButton Width="28" Height="24" CornerRole="Control" Role="Clear" PlaysParts="true" onPress="Search.Next">
+				<Overlay Width="28" Height="24" HitTestable="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Icon Icon="chevron-down" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
+				</Overlay>
+			</ToolButton>
+		</StackPanel>
+	</StackPanel>
+
+	<Panel Height="1" Role="Line"/>
+	<Scrollable HeightStar="1" Role="Surface">
+		<SearchHits Name="SearchPanel.Hits" RowHeight="52" Before="22" After="60">
+			<Parts Name="SearchHits.Hover">
+				<Template><Panel Role="SubField" Alpha="0.5"/></Template>
+			</Parts>
+			<Parts Name="SearchHits.Picked">
+				<Template><Panel Role="SubField" AccentRole="Row"/></Template>
+			</Parts>
+			<Parts Name="SearchHits.Rows">
+				<Template When="hasTag">
+					<StackPanel Orientation="Vertical" Alpha="0" Width="359" Padding="16,8" Spacing="4">
+						<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8">
+							<Panel Width="10" Height="10" CornerRadius="2" VerticalAlignment="Center" Bind="Role=colour"/>
+							<Label WidthStar="1" Height="16" FontSize="13" MaxLines="1" HorizontalPos="0" Role="Ink" Bind="Text=section"/>
+							<Overlay Height="16">
+								<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="8" EdgeThickness="1" EdgeRole="Line"/>
+								<Label FontSize="11" Margin="6,0" VerticalAlignment="Center" Role="MutedInk" Bind="Text=tag"/>
+							</Overlay>
+							<Label Height="16" FontSize="12" Role="MutedInk" Bind="Text=where"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="0,0,0,18">
+							<Label Height="16" FontSize="12" Role="MutedInk" Bind="Text=before"/>
+							<Overlay Height="16">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="2" Role="Accent" Alpha="0.3"/>
+								<Label Height="16" FontSize="12" Role="Ink" Bind="Text=hit"/>
+							</Overlay>
+							<Label WidthStar="1" Height="16" FontSize="12" MaxLines="1" HorizontalPos="0" Role="MutedInk" Bind="Text=after"/>
+						</StackPanel>
+					</StackPanel>
+				</Template>
+				<Template>
+					<StackPanel Orientation="Vertical" Alpha="0" Width="359" Padding="16,8" Spacing="4">
+						<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8">
+							<Panel Width="10" Height="10" CornerRadius="2" VerticalAlignment="Center" Bind="Role=colour"/>
+							<Label WidthStar="1" Height="16" FontSize="13" MaxLines="1" HorizontalPos="0" Role="Ink" Bind="Text=section"/>
+							<Label Height="16" FontSize="12" Role="MutedInk" Bind="Text=where"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="0,0,0,18">
+							<Label Height="16" FontSize="12" Role="MutedInk" Bind="Text=before"/>
+							<Overlay Height="16">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="2" Role="Accent" Alpha="0.3"/>
+								<Label Height="16" FontSize="12" Role="Ink" Bind="Text=hit"/>
+							</Overlay>
+							<Label WidthStar="1" Height="16" FontSize="12" MaxLines="1" HorizontalPos="0" Role="MutedInk" Bind="Text=after"/>
+						</StackPanel>
+					</StackPanel>
+				</Template>
+			</Parts>
+		</SearchHits>
+	</Scrollable>
+</SearchPanel>

@@ -2,10 +2,12 @@ using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
 using Image = Arctis.Imaging.Image;
@@ -16,7 +18,7 @@ namespace ArctisAurora.Core.UI.Sheets
 {
     // One open sheet: the scroll viewport, the grid under it, the page tabs, and the file behind them.
     [A_XSDType("SheetEditor", "UI")]
-    public sealed class SheetEditorControl : StackPanelControl, IClipboardTarget, IFileEditor
+    public sealed class SheetEditorControl : StackPanelControl, IClipboardTarget, IFileEditor, IFindable
     {
         public SheetDocument document { get; private set; } = null!;
         public string? path { get; private set; }
@@ -62,9 +64,8 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly LabelControl cellName;
         private readonly TextBoxControl formula;
 
-        // the tab-row tools, built the first time a tab asks
-        private TabToolsControl? sheetTools;
-        public Control tools => sheetTools ??= BuildTools();
+        // what the editing bar's tools do here, made the first time a bar asks
+        public BarFunctions? bar => field ??= new SheetBar(this);
 
         [A_XSDElementProperty("Bare", "UI", "Shows the cells alone: no formula bar, headers, page tabs or selection.")]
         public bool bare
@@ -98,7 +99,6 @@ namespace ArctisAurora.Core.UI.Sheets
         public override void OnDestroy()
         {
             SheetBook.changed -= BookChanged;
-            sheetTools?.Destroy();
             base.OnDestroy();
         }
 
@@ -112,6 +112,7 @@ namespace ArctisAurora.Core.UI.Sheets
         public void Load(SheetDocument loaded)
         {
             document = loaded;
+            version++;
             Build(0);
         }
 
@@ -131,6 +132,7 @@ namespace ArctisAurora.Core.UI.Sheets
             sheet.field.onCancel = CancelEdit;
             scroller.AddChild(sheet);
             scroller.SetScrollOffset(Vector2.Zero);
+            GatherFound();
             if (active) UIEngine.SetActiveControl(sheet);
             strip.Sync();
             SyncFormula();
@@ -155,6 +157,7 @@ namespace ArctisAurora.Core.UI.Sheets
         private void BookChanged(SheetDocument? edited)
         {
             if (ReferenceEquals(edited, document)) document.unsaved = true;
+            version++;
             if (sheet == null || destroyed) return;
 
             int index = document.pages.IndexOf(sheet.page);
@@ -458,29 +461,7 @@ namespace ArctisAurora.Core.UI.Sheets
         }
         #endregion
 
-        #region ---- tools and formula bar ----
-        private TabToolsControl BuildTools()
-        {
-            TabToolsControl row = new TabToolsControl();
-            row.Icon("bold", _ => On(SheetActions.Bold));
-            row.Separator();
-            row.Text("Format", owner => TabToolsControl.Drop(owner, new List<ContextMenuEntry>
-            {
-                new ContextMenuButton("General", () => On(SheetActions.FormatGeneral)),
-                new ContextMenuButton("Number", () => On(SheetActions.FormatNumber)),
-                new ContextMenuButton("Percent", () => On(SheetActions.FormatPercent)),
-                new ContextMenuButton("Currency", () => On(SheetActions.FormatCurrency))
-            }), true);
-            row.Text("Fill", owner => TabToolsControl.Drop(owner, DocumentToolbarControl.highlightOptions
-                .Select(option => (ContextMenuEntry)new ContextMenuButton(option.caption, () => On(() => SetFill(option.hex))))
-                .ToList()), true);
-            row.Separator();
-            row.Text("Paste link", _ => On(() => PasteLink()));
-            row.Separator();
-            row.Text("Sum", _ => On(AutoSum));
-            return row;
-        }
-
+        #region ---- sums and formula bar ----
         // Writes =SUM() of the unbroken run of numbers above the active cell, or left of it when there are none above.
         public void AutoSum()
         {
@@ -509,7 +490,7 @@ namespace ArctisAurora.Core.UI.Sheets
         private bool IsNumber(int row, int column) =>
             row >= 0 && column >= 0 && SheetBook.calc.Value(sheet!.page, row, column).kind == SheetValueKind.Number;
 
-        // Gives this sheet's grid the active control, then acts, so a pane's tools act on their own sheet.
+        // Gives this sheet's grid the active control, then acts, so a tool acts on its own sheet.
         internal void On(Action action)
         {
             if (sheet != null && !editing) UIEngine.SetActiveControl(sheet);
@@ -543,6 +524,14 @@ namespace ArctisAurora.Core.UI.Sheets
             if (editing || sheet == null) return;
             bool on = !sheet.page.Format(activeRow, activeColumn).bold;
             Restyle("Bold", format => format with { bold = on });
+        }
+
+        // Has search find the selection's formulas by their results, or no longer when the active cell's is.
+        public void ToggleFindable()
+        {
+            if (editing || sheet == null) return;
+            bool on = !sheet.page.Format(activeRow, activeColumn).isFindable;
+            Restyle("Find by result", format => format with { isFindable = on });
         }
 
         public void SetFill(string? hex) => Restyle("Fill", format => format with { fill = string.IsNullOrEmpty(hex) ? null : hex });
@@ -715,6 +704,155 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         public bool PasteImage(Image image) => false;
+        #endregion
+
+        #region ---- search ----
+        IFindable? IFileEditor.findable => sheet != null && !bare ? this : null;
+
+        // goes up with every change to a cell here or to one a formula here may read
+        private int version;
+
+        int IFindable.version => version;
+
+        bool IFindable.canReplace => true;
+
+        // the sheet's text as search reads it, and the version it is of
+        private FindPiece[] pieces = Array.Empty<FindPiece>();
+        private int piecesVersion = -1;
+
+        // what search found, and the cells of the shown page it is in
+        private FindResult? found;
+        private int foundPicked;
+        private readonly HashSet<long> foundCells = new HashSet<long>();
+        private long pickedCell = -1;
+
+        // Each page's name, then its cells as typed; a formula only by its result, and only once it is marked for that.
+        FindPiece[] IFindable.Pieces()
+        {
+            if (piecesVersion == version) return pieces;
+
+            piecesVersion = version;
+            List<FindPiece> read = new List<FindPiece>(pieces.Length + 16);
+            HashSet<long> covered = new HashSet<long>();
+            for (int p = 0; p < document.pages.Count; p++)
+            {
+                SheetPage page = document.pages[p];
+                read.Add(new FindPiece(page.name, page, p, -1, FindPart.Name));
+                covered.Clear();
+                for (int l = page.layers.Count - 1; l >= 0; l--)
+                {
+                    SheetLayer layer = page.layers[l];
+                    if (!layer.visible) continue;
+
+                    foreach ((long key, SheetCell cell) in layer.cells)
+                    {
+                        if (page.layers.Count > 1 && !covered.Add(key)) continue;
+                        if (!SheetFormula.IsFormula(cell.raw))
+                        {
+                            read.Add(new FindPiece(cell.raw, page, p, key));
+                            continue;
+                        }
+
+                        SheetFormat format = page.Format(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key));
+                        if (!format.isFindable) continue;
+
+                        string? shown = SheetBook.calc.Value(page, SheetDocument.RowOf(key), SheetDocument.ColumnOf(key)).Display(format.number);
+                        if (shown != null) read.Add(new FindPiece(shown, page, p, key, FindPart.Result));
+                    }
+                }
+            }
+            return pieces = read.ToArray();
+        }
+
+        string IFindable.WhereOf(in FindPiece piece) =>
+            piece.part == FindPart.Name ? "" : SheetDocument.Address(SheetDocument.RowOf(piece.place), SheetDocument.ColumnOf(piece.place));
+
+        void IFindable.Mark(FindResult? result, int picked)
+        {
+            found = result;
+            foundPicked = picked;
+            GatherFound();
+            sheet?.InvalidateArrange();
+        }
+
+        // The found cells of the shown page.
+        private void GatherFound()
+        {
+            foundCells.Clear();
+            pickedCell = -1;
+            if (found == null || sheet == null) return;
+
+            ReadOnlySpan<FindHit> hits = found.hits;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                ref readonly FindPiece piece = ref found.pieces[hits[i].piece];
+                if (piece.part == FindPart.Name || !ReferenceEquals(piece.holder, sheet.page)) continue;
+
+                foundCells.Add(piece.place);
+                if (i == foundPicked) pickedCell = piece.place;
+            }
+        }
+
+        internal bool IsFound(int row, int column, out bool isPicked)
+        {
+            long key = SheetDocument.Key(row, column);
+            isPicked = key == pickedCell;
+            return foundCells.Count > 0 && foundCells.Contains(key);
+        }
+
+        void IFindable.Show(FindResult result, int hit)
+        {
+            FindPiece piece = result.pieces[result.hits[hit].piece];
+            if (editing) sheet!.field.Commit();
+            ShowPage(document.pages.IndexOf((SheetPage)piece.holder));
+            if (piece.part != FindPart.Name) Select(SheetDocument.RowOf(piece.place), SheetDocument.ColumnOf(piece.place), false);
+        }
+
+        // Each layer's cells are one edit, and all of them one step.
+        void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
+        {
+            if (editing) sheet!.field.Commit();
+
+            List<(SheetPage page, SheetLayer layer, List<(int, int, string?, string?)> cells)> edits = new List<(SheetPage, SheetLayer, List<(int, int, string?, string?)>)>(2);
+            for (int i = 0; i < hits.Length;)
+            {
+                int first = i;
+                int index = result.hits[hits[i]].piece;
+                while (i < hits.Length && result.hits[hits[i]].piece == index) i++;
+
+                FindPiece piece = result.pieces[index];
+                if (piece.IsFixed) continue;
+
+                SheetPage page = (SheetPage)piece.holder;
+                int row = SheetDocument.RowOf(piece.place);
+                int column = SheetDocument.ColumnOf(piece.place);
+                SheetLayer? layer = page.layers.FindLast(l => l.visible && l.cells.ContainsKey(piece.place));
+                if (layer == null) continue;
+
+                string after = result.Replaced(hits[first..i], replacement);
+                int at = edits.FindIndex(edit => edit.layer == layer);
+                if (at < 0)
+                {
+                    at = edits.Count;
+                    edits.Add((page, layer, new List<(int, int, string?, string?)>()));
+                }
+                edits[at].cells.Add((row, column, layer.Get(row, column), after.Length == 0 ? null : after));
+            }
+            if (edits.Count == 0) return;
+
+            using (undo.Begin("Replace"))
+                foreach ((SheetPage page, SheetLayer layer, List<(int, int, string?, string?)> cells) in edits)
+                {
+                    SheetCellEdit edit = new SheetCellEdit(document, page, layer, cells);
+                    edit.Redo();
+                    undo.Push(edit);
+                }
+        }
+
+        void IFindable.TakeFocus()
+        {
+            if (sheet != null) UIEngine.SetActiveControl(sheet);
+        }
         #endregion
 
         #region ---- view ----

@@ -1,13 +1,14 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.Tex;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
-using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
@@ -66,17 +67,15 @@ namespace ArctisAurora.Core.UI.Tex
         private XElement? shown;
         private bool exportWaiting;
 
-        // tab-row tools: whether edits recompile, the error count and the preview's zoom
-        private static readonly int[] zoomSteps = { 50, 75, 90, 100, 125, 150, 200 };
-        private TabToolsControl? texTools;
-        private LabelControl? liveCaption;
-        private LabelControl? errorCaption;
-        private LabelControl? zoomCaption;
-        private bool live = true;
+        // whether edits recompile, and the errors of the last compile
+        internal bool live { get; private set; } = true;
+        internal int errorTotal { get; private set; }
         private bool errorsCollapsed;
-        private int errorTotal;
 
-        public Control tools => texTools ??= BuildTools();
+        // what the editing bar's tools do here, made the first time a bar asks
+        public BarFunctions? bar => field ??= new TexBar(this);
+
+        IFindable? IFileEditor.findable => ((IFileEditor)source).findable;
 
         public string? path => source.path;
 
@@ -107,7 +106,6 @@ namespace ArctisAurora.Core.UI.Tex
         public override void OnDestroy()
         {
             if (source.session != null) source.activeDocument.changed -= Edited;
-            texTools?.Destroy();
             base.OnDestroy();
         }
 
@@ -248,7 +246,6 @@ namespace ArctisAurora.Core.UI.Tex
         private void ShowErrors(List<TexError> found)
         {
             errorTotal = found.Count;
-            if (errorCaption != null) errorCaption.text = ErrorText();
 
             TexErrorItem[] items = new TexErrorItem[found.Count];
             for (int i = 0; i < items.Length; i++)
@@ -273,36 +270,18 @@ namespace ArctisAurora.Core.UI.Tex
         #endregion
 
         #region ---- tools ----
-        private TabToolsControl BuildTools()
-        {
-            TabToolsControl row = new TabToolsControl();
-            row.Text("Build", _ => Recompile());
-            liveCaption = row.Text("Live", _ => SetLive(!live));
-            Light(liveCaption, live);
-            row.Separator();
-            errorCaption = row.Text(ErrorText(), _ => ToggleErrors());
-            row.Separator();
-            row.Text("Sync", _ => SyncPreview());
-            zoomCaption = row.Text(preview.zoomOverride is float zoom ? $"{MathF.Round(zoom * 100f)}%" : "Zoom", owner => TabToolsControl.Drop(owner,
-                zoomSteps.Select(step => (ContextMenuEntry)new ContextMenuButton($"{step}%", () => SetPreviewZoom(step))).ToList()), true);
-            return row;
-        }
-
         // Live recompiles a moment after each edit; off, only Build and a save do.
         public void SetLive(bool on)
         {
             live = on;
-            if (liveCaption != null) Light(liveCaption, on);
             if (on && editedAt > compiledAt) Recompile();
         }
 
-        public void SetPreviewZoom(int percent)
-        {
-            preview.zoomOverride = percent / 100f;
-            if (zoomCaption != null) zoomCaption.text = $"{percent}%";
-        }
+        public void SetPreviewZoom(int percent) => preview.zoomOverride = percent / 100f;
 
-        private void ToggleErrors()
+        internal bool ShowsErrors => errorTotal > 0 && !errorsCollapsed;
+
+        internal void ToggleErrors()
         {
             errorsCollapsed = !errorsCollapsed;
             if (errorTotal == 0 || errorsCollapsed) errors.Hide();
@@ -321,13 +300,6 @@ namespace ArctisAurora.Core.UI.Tex
             if (best >= 0) preview.GoTo(best, 0);
         }
 
-        private string ErrorText() => errorTotal switch { 0 => "No errors", 1 => "1 error", _ => $"{errorTotal} errors" };
-
-        private static void Light(LabelControl caption, bool on)
-        {
-            caption.PaintOr(null, on ? PaletteRole.Accent : PaletteRole.MutedInk);
-            caption.InvalidateLayout();
-        }
         #endregion
 
         #region ---- click to source ----

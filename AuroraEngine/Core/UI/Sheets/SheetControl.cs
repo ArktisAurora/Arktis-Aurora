@@ -49,8 +49,11 @@ namespace ArctisAurora.Core.UI.Sheets
 
         // what it draws, in Sheet.ui.axml
         private readonly PartsControl fills;
+        private readonly PartsControl found;
+        private readonly PartsControl foundPicked;
         private readonly PartsControl lines;
         private readonly PartsControl cells;
+        private readonly PartsControl findable;
         private readonly Control selection;
         private readonly PartsControl outline;
         internal readonly TextBoxControl field;
@@ -87,8 +90,11 @@ namespace ArctisAurora.Core.UI.Sheets
             this.page = page;
             ParseXML("sheet", this);
             fills = Parts("SheetGrid.Fills");
+            found = Parts("SheetGrid.Found");
+            foundPicked = Parts("SheetGrid.FoundPicked");
             lines = Parts("SheetGrid.Lines");
             cells = Parts("SheetGrid.Cells");
+            findable = Parts("SheetGrid.Findable");
             selection = FindByName("SheetGrid.Selection");
             outline = Parts("SheetGrid.Outline");
             field = (TextBoxControl)FindByName("SheetGrid.Field");
@@ -299,17 +305,29 @@ namespace ArctisAurora.Core.UI.Sheets
                 for (int c = firstColumn; c <= lastColumn; c++)
                 {
                     SheetFormat format = page.Format(r, c);
-                    if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(CellRect(r, c));
+                    LayoutRect cell = CellRect(r, c);
+                    if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(cell);
+                    if (editor.IsFound(r, c, out bool isPicked)) (isPicked ? foundPicked : found).Next().Arrange(cell);
 
                     if (editor.editing && r == editor.editRow && c == editor.editColumn) continue;
+                    if (format.isFindable && !editor.bare) cell.width -= PlaceAtEnd(findable.Next(), cell);
 
                     SheetValue value = SheetBook.calc.Value(page, r, c);
                     string? text = value.Display(format.number);
                     if (string.IsNullOrEmpty(text)) continue;
                     if (editor.bare && text == SheetFormula.reference) text = SheetFormula.skipped;
 
-                    PlaceCell(cells.Next(new TextPart(text, isBold: format.bold)), CellRect(r, c), value.kind == SheetValueKind.Number);
+                    PlaceCell(cells.Next(new TextPart(text, isBold: format.bold)), cell, value.kind == SheetValueKind.Number);
                 }
+        }
+
+        // A mark at the end of a cell; what it takes of the cell's width.
+        private static float PlaceAtEnd(Control mark, LayoutRect cell)
+        {
+            Vector2 size = mark.Measure(unbounded);
+            float room = size.X + mark.margin.right;
+            mark.Arrange(new LayoutRect(cell.Right - room, cell.y + (cell.height - size.Y) * 0.5f, size.X, size.Y));
+            return room;
         }
 
         // Shaded range, outlined active cell, and the field over the cell being edited.

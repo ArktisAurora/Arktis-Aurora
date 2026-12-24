@@ -4,6 +4,10 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="View.SplitRight" />
       <xs:enumeration value="View.SplitDown" />
+      <xs:enumeration value="Search.Open" />
+      <xs:enumeration value="Search.OpenReplace" />
+      <xs:enumeration value="Search.Next" />
+      <xs:enumeration value="Search.Previous" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="UI">
@@ -32,9 +36,15 @@
           <xs:enumeration value="Settings.Save" />
           <xs:enumeration value="Settings.Apply" />
           <xs:enumeration value="Settings.ShowCategory" />
+          <xs:enumeration value="Search.ToggleReplace" />
+          <xs:enumeration value="Search.Switch" />
+          <xs:enumeration value="Search.Replace" />
+          <xs:enumeration value="Search.ReplaceAll" />
           <xs:enumeration value="LinkSuggest.Take" />
           <xs:enumeration value="Toc.Show" />
           <xs:enumeration value="Files.OpenRow" />
+          <xs:enumeration value="EditingBar.Pick" />
+          <xs:enumeration value="CommandBox.Take" />
           <xs:enumeration value="Session.Reset" />
           <xs:enumeration value="Tab.Close" />
           <xs:enumeration value="Tab.CloseOthers" />
@@ -336,6 +346,12 @@
           <xs:enumeration value="Perf.Planner.Gantt.Edit" />
           <xs:enumeration value="Perf.Planner.Gantt.Load" />
           <xs:enumeration value="Perf.Planner.Gantt.Save" />
+          <xs:enumeration value="Search.NameOrder" />
+          <xs:enumeration value="Search.Folding" />
+          <xs:enumeration value="Search.Switches" />
+          <xs:enumeration value="Search.Patterns" />
+          <xs:enumeration value="Search.KeepsShown" />
+          <xs:enumeration value="Search.NamesFollowDisk" />
           <xs:enumeration value="Svg.InheritedFill" />
           <xs:enumeration value="Svg.Unrendered" />
           <xs:enumeration value="Svg.Transform" />

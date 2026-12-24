@@ -50,8 +50,8 @@ namespace ArctisAurora.Core.Testing
         public float allocKB { get; set; } = -1f;
     }
 
-    // --test runs every Data/XML/Documents/Tests/<Suite>.tests.axml, --test=<Suite> the one named, and exits
-    // with the failure count.
+    // --test runs every Data/XML/Documents/Tests/<Suite>.tests.axml but Perf, --test=<a,b,…> the suites, tests
+    // and Prefix* tests named, and exits with the failure count. --test-worker=<n> keeps state of its own.
     [A_XSDType("TestSuite", "Test")]
     internal static class TestRunner
     {
@@ -75,6 +75,7 @@ namespace ArctisAurora.Core.Testing
         private static string? _runDirectory;
         private static DateTime _started;
         private static bool _approve;
+        private static int worker;
 
         private sealed class Result
         {
@@ -92,7 +93,7 @@ namespace ArctisAurora.Core.Testing
 
         public static void Arm()
         {
-            string? filter = null;
+            string[]? picks = null;
             foreach (string arg in Environment.GetCommandLineArgs())
             {
                 if (arg == "--test") active = true;
@@ -100,8 +101,10 @@ namespace ArctisAurora.Core.Testing
                 else if (arg.StartsWith("--test=", StringComparison.Ordinal))
                 {
                     active = true;
-                    filter = arg.Substring("--test=".Length);
+                    picks = arg.Substring("--test=".Length).Split(',');
                 }
+                else if (arg.StartsWith("--test-worker=", StringComparison.Ordinal))
+                    worker = int.Parse(arg.AsSpan("--test-worker=".Length), CultureInfo.InvariantCulture);
             }
             if (!active) return;
 
@@ -113,17 +116,18 @@ namespace ArctisAurora.Core.Testing
             _resultsRoot = Path.Combine(parent ?? AppContext.BaseDirectory, "Tests");
             if (parent != null)
             {
-                string settings = Path.Combine(parent, "TestSettings");
+                string state = worker == 0 ? parent : Path.Combine(parent, "TestWorkers", worker.ToString(CultureInfo.InvariantCulture));
+                string settings = Path.Combine(state, "TestSettings");
                 if (Directory.Exists(settings)) Directory.Delete(settings, true);
                 SettingsRegistry.SetWriteRoot(settings);
 
-                string userData = Path.Combine(parent, "TestUserData");
+                string userData = Path.Combine(state, "TestUserData");
                 if (Directory.Exists(userData)) Directory.Delete(userData, true);
                 Paths.RedirectUserData(userData);
             }
 
             Discover();
-            Load(filter);
+            Load(picks);
             Engine.Post(() => new Session());
         }
 
@@ -134,15 +138,14 @@ namespace ArctisAurora.Core.Testing
                     _actions[attr.Name] = method;
         }
 
-        private static void Load(string? filter)
+        private static void Load(string[]? picks)
         {
-            bool found = false;
+            bool[] found = new bool[picks == null ? 0 : picks.Length];
             foreach (string path in VirtualFileSystem.EnumerateAll("XML/Documents/Tests", "*.tests.axml"))
             {
                 string suite = Paths.DocName(path);
-                if (filter != null && !string.Equals(suite, filter, StringComparison.OrdinalIgnoreCase)) continue;
-                if (filter == null && string.Equals(suite, "Perf", StringComparison.OrdinalIgnoreCase)) continue;
-                found = true;
+                if (picks == null && string.Equals(suite, "Perf", StringComparison.OrdinalIgnoreCase)) continue;
+                bool isWhole = picks == null || IsPicked(picks, suite, found);
 
                 XElement root = DataFiles.LoadXml(path);
                 XNamespace ns = root.GetDefaultNamespace();
@@ -150,6 +153,7 @@ namespace ArctisAurora.Core.Testing
                 {
                     string? action = test.Attribute("Action")?.Value;
                     if (action == null) continue;
+                    if (picks != null && !IsPicked(picks, action, found) && !isWhole) continue;
                     int timeoutMs = int.TryParse(test.Attribute("Timeout")?.Value, out int ms) ? ms : defaultTimeoutMs;
                     List<TestBudget> budgets = test.Elements(ns + "Budget").Select(b => new TestBudget
                     {
@@ -164,8 +168,26 @@ namespace ArctisAurora.Core.Testing
                 }
             }
 
-            if (filter != null && !found)
-                Record(filter, filter, 0, new() { ($"no suite named {filter}", "", 0) });
+            for (int i = 0; i < found.Length; i++)
+                if (!found[i])
+                    Record(picks![i], picks[i], 0, new() { ($"no suite or test named {picks[i]}", "", 0) });
+        }
+
+        // Whether a pick names this suite or test, marking every pick that does.
+        private static bool IsPicked(string[] picks, string name, bool[] found)
+        {
+            bool isPicked = false;
+            for (int i = 0; i < picks.Length; i++)
+            {
+                string pick = picks[i];
+                bool isMatch = pick.EndsWith('*')
+                    ? name.AsSpan().StartsWith(pick.AsSpan(0, pick.Length - 1), StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(name, pick, StringComparison.OrdinalIgnoreCase);
+                if (!isMatch) continue;
+                found[i] = true;
+                isPicked = true;
+            }
+            return isPicked;
         }
 
         private static float Limit(XElement budget, string name) =>
@@ -196,6 +218,7 @@ namespace ArctisAurora.Core.Testing
             if (_runDirectory != null) return _runDirectory;
 
             string stamp = _started.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            if (worker > 0) stamp += "-w" + worker.ToString(CultureInfo.InvariantCulture);
             string directory = Path.Combine(_resultsRoot, stamp);
             for (int i = 2; Directory.Exists(directory); i++)
                 directory = Path.Combine(_resultsRoot, stamp + "-" + i.ToString(CultureInfo.InvariantCulture));

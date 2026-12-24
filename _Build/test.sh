@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 # Builds Debug, runs an app's tests and prints only what is not expected.
-# Usage: test.sh [Suite] [--app=Name|all] [--baseline] [--save=name] [--against=name]
+# Usage: test.sh [name…] [--new] [--failed] [--jobs=n] [--app=Name|all] [--baseline] [--save=name] [--against=name]
+#        test.sh --approve [name…] [--app=Name|all]
 #        test.sh --drop=ThrowawayName
+#   name         a suite, a test or 'Prefix*'; no name at all runs every suite but Perf
+#   --new        the tests added or edited since they last passed, plus any named
+#   --failed     what failed or was new in the last run, plus any named
+#   --jobs       split the suites over n processes; on Windows 3 for a full run or over 100 names, otherwise 1
+#   --approve    make the last run's failed and new pictures the goldens: all, or those of a suite, test or test.shot
 #   --baseline   record this full run's error kinds and failures as the known ones
 #   --save       keep the run's pictures under this name
 #   --against    compare the run's pictures with the ones saved under this name
 #   --drop       delete a throwaway test: its .cs, its suite file and their bin copies
 root="$(cd "$(dirname "$0")/.." && pwd)"
-suite=""
+picks=()
+changed=0
+failed=0
+approve=0
+jobs=""
 baseline=0
 save=""
 against=""
@@ -18,15 +28,22 @@ pass=()
 for a in "$@"; do
 	case "$a" in
 		--app=*) app="${a#--app=}"; continue ;;
+		--new) changed=1 ;;
+		--failed) failed=1 ;;
+		--approve) approve=1 ;;
+		--jobs=*) jobs="${a#--jobs=}" ;;
 		--baseline) baseline=1 ;;
 		--save=*) save="${a#--save=}" ;;
 		--against=*) against="${a#--against=}" ;;
 		--drop=*) drop="${a#--drop=}" ;;
 		--*) echo "unknown option $a"; exit 255 ;;
-		*) suite="$a" ;;
+		*) picks+=("$a") ;;
 	esac
 	pass+=("$a")
 done
+case "$jobs" in
+	*[!0-9]*|0) echo "--jobs takes a number from 1"; exit 255 ;;
+esac
 for name in "$save" "$against" "$drop"; do
 	case "$name" in
 		*[!A-Za-z0-9_-]*) echo "'$name': letters, digits, - and _ only"; exit 255 ;;
@@ -65,13 +82,38 @@ if [ "$app" = all ]; then
 	exit $total
 fi
 
-if [ $baseline -eq 1 ] && [ -n "$suite" ]; then
-	echo "--baseline needs a full run, not one suite"
+full=0
+[ ${#picks[@]} -eq 0 ] && [ $changed -eq 0 ] && [ $failed -eq 0 ] && full=1
+if [ $baseline -eq 1 ] && [ $full -eq 0 ]; then
+	echo "--baseline needs a full run, not some of the tests"
 	exit 255
 fi
 
 out="${TEMP:-/tmp}/aurora-test"
 mkdir -p "$out"
+python=$(command -v python || command -v python3)
+if [ -z "$python" ]; then
+	echo "python is not on the path"
+	exit 255
+fi
+testpick() { "$python" "$root/_Build/testpick.py" "$root" "$out" "$app" "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; }
+
+if [ $approve -eq 1 ]; then
+	testpick approve "${picks[@]}"
+	exit $?
+fi
+
+for command in new failed; do
+	[ $command = new ] && [ $changed -eq 0 ] && continue
+	[ $command = failed ] && [ $failed -eq 0 ] && continue
+	names=$(testpick $command) || exit 255
+	while IFS= read -r name; do [ -n "$name" ] && picks+=("$name"); done <<< "$names"
+done
+if [ $full -eq 0 ] && [ ${#picks[@]} -eq 0 ]; then
+	echo "nothing to run"
+	exit 0
+fi
+
 log="$out/run.txt"
 base="$root/$app/test-baseline.txt"
 known="$root/$app/test-failures.txt"
@@ -82,6 +124,7 @@ bin="$root/$app/bin/Debug/net10.0-windows10.0.22621.0"
 
 sln="$root/$app/$app.sln"
 [ -f "$sln" ] || sln="$root/AuroraEngine/ArctisAurora.sln"
+testpick snapshot || exit 255
 if [ $linux -eq 1 ]; then
 	bin="$root/$app/bin/Debug/net10.0"
 	build=$(dotnet build "$root/$app/$app.csproj" -f net10.0 -v q -nologo -p:EnableWindowsTargeting=true 2>&1)
@@ -94,16 +137,57 @@ if [ $? -ne 0 ]; then
 	exit 255
 fi
 
-arg="--test"
-[ -n "$suite" ] && arg="--test=$suite"
-if [ $linux -eq 1 ]; then
-	VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" "$bin/$app" "$arg" > "$log" 2>&1
-else
-	"$bin/$app.exe" "$arg" > "$log" 2>&1
+if [ -z "$jobs" ]; then
+	jobs=1
+	[ $linux -eq 0 ] && { [ $full -eq 1 ] || [ ${#picks[@]} -gt 100 ]; } && jobs=3
 fi
-code=$?
+# timings and the known lists come from one process alone
+[ $baseline -eq 1 ] && jobs=1
+for name in "${picks[@]}"; do
+	case "${name,,}" in perf*) jobs=1 ;; esac
+done
+
+# launch <arguments…> > log
+launch() {
+	if [ $linux -eq 1 ]; then
+		VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" "$bin/$app" "$@"
+	else
+		"$bin/$app.exe" "$@"
+	fi
+}
+
+rm -f "$out"/worker-*.txt "$out/last-$app.txt"
+if [ $jobs -eq 1 ]; then
+	arg="--test"
+	[ $full -eq 0 ] && arg="--test=$(IFS=,; echo "${picks[*]}")"
+	launch "$arg" > "$out/worker-1.txt" 2>&1
+else
+	shares=()
+	while IFS= read -r share; do shares+=("$share"); done < <(testpick split "$jobs" "${picks[@]}")
+	pids=()
+	for i in "${!shares[@]}"; do
+		launch "--test=${shares[$i]}" "--test-worker=$((i + 1))" > "$out/worker-$((i + 1)).txt" 2>&1 &
+		pids+=($!)
+		# the first process writes any stale schema or import before the others read them
+		if [ $i -eq 0 ]; then
+			while kill -0 "${pids[0]}" 2> /dev/null && ! grep -aqE '\[Test\] (PASS|FAIL) Boot' "$out/worker-1.txt"; do sleep 0.2; done
+		fi
+	done
+	wait "${pids[@]}"
+fi
+cat "$out"/worker-*.txt > "$log"
 cp "$log" "$out/run-$app.txt"
-summary=$(grep -aE '\[Test\] [0-9]+ passed' "$log" | tr -d '\r' | sed -E 's/^.*\[Test\] //; s/  @[^ ]+$//')
+
+results=()
+died=()
+for f in "$out"/worker-*.txt; do
+	path=$(grep -aE '\[Test\] [0-9]+ passed' "$f" | tr -d '\r' | grep -oE '([A-Za-z]:\\|/).*results\.axml')
+	if [ -n "$path" ]; then results+=("$path"); else died+=("$f"); fi
+done
+summary=""
+[ ${#results[@]} -gt 0 ] && summary=$(testpick record "${results[@]}")
+code=$(echo "$summary" | sed -nE 's/^.* ([0-9]+) failed.*$/\1/p')
+[ ${#died[@]} -gt 0 ] && summary=""
 
 # Every line of one outcome: "<Suite>/<Test> — <message>".
 lines() {
@@ -148,24 +232,26 @@ else
 			unexpected=$((unexpected + $(echo "$verdict" | grep -cE '^(FAIL|CHANGED) ')))
 		fi
 	fi
-	grep -aE '\[Test\] (NEW|APPROVED) ' "$log" | sed -E 's/^.*\[Test\] //; s/  @[^ ]+$//' | cut -c1-250
+	lines NEW | sed 's/^/NEW /; s/; approve with --test-approve$//' | cut -c1-250
 	code=$unexpected
 	[ $code -gt 250 ] && code=250
 fi
 
 if [ -z "$summary" ]; then
-	echo "no results line - the run died, log: $log"
+	echo "no results line - the run died, log: ${died[*]}"
 	exit 254
 fi
 
 if [ -n "$save$against" ]; then
-	run=$(echo "$summary" | grep -oE '([A-Za-z]:\\|/).*results\.axml')
-	[ $linux -eq 0 ] && run=$(cygpath -u "$run")
-	run=$(dirname "$run")
+	runs=()
+	for path in "${results[@]}"; do
+		[ $linux -eq 0 ] && path=$(cygpath -u "$path")
+		runs+=("$(dirname "$path")")
+	done
 	now="$out/shots/$app/.now"
 	rm -rf "$now"
 	mkdir -p "$now"
-	find "$run" -name '*.actual.png' | while IFS= read -r f; do
+	find "${runs[@]}" -name '*.actual.png' | while IFS= read -r f; do
 		cp "$f" "$now/$(basename "$(dirname "$f")").$(basename "$f" .actual.png).png"
 	done
 

@@ -43,12 +43,13 @@ struct VulkanControl
     vec4 cornerRadius;
     uint edgePaint;
     vec4 edgeThickness;
+    float edgeDash;
     float state;
     uint effect;
     float effectStart;
 };
 
-// 96-byte stride, same reasoning as above
+// 100-byte stride, same reasoning as above
 layout(set = 1, binding = 2, scalar) readonly buffer ControlBuffer {
     VulkanControl rows[];
 } CTRL;
@@ -193,6 +194,7 @@ layout(location = 10) out flat uint fragType;
 layout(location = 11) out flat uint fragPaint;
 layout(location = 12) out flat vec4 fragGradientRect;
 layout(location = 13) out flat uint fragEdgePaint;
+layout(location = 14) out flat float fragEdgeDash;
 
 void main() {
     mat4 model = GEO.rows[gl_InstanceIndex].matrix;
@@ -229,6 +231,7 @@ void main() {
     fragTint = resolveStatePaint(CTRL.rows[gl_InstanceIndex].paint, CTRL.rows[gl_InstanceIndex].state) * vec4(1.0f, 1.0f, 1.0f, CTRL.rows[gl_InstanceIndex].alpha * effectAlpha);
     fragEdgeColor = resolvePaint(CTRL.rows[gl_InstanceIndex].edgePaint).rgb;
     fragEdgeThickness = CTRL.rows[gl_InstanceIndex].edgeThickness;
+    fragEdgeDash = CTRL.rows[gl_InstanceIndex].edgeDash;
 
     // the atlas cell, cut per row — a text run hands each of its glyphs a different one
     fragUV = CTRL.rows[gl_InstanceIndex].uvs[gl_VertexIndex];

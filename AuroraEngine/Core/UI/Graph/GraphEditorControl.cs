@@ -246,7 +246,7 @@ namespace ArctisAurora.Core.UI.Graph
 
         private string PinKey(string key) => index != null && !key.StartsWith('?') ? Path.GetRelativePath(index.vault, key) : key;
 
-        private static PaletteRole RoleOf(string file) => FileTypes.KindOf(file) switch
+        internal static PaletteRole RoleOf(string file) => FileTypes.KindOf(file) switch
         {
             FileKind.Sheet => PaletteRole.Sheet,
             FileKind.Planner => PaletteRole.Planner,

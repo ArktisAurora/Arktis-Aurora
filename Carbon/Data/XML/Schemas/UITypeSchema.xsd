@@ -4,7 +4,7 @@
   <xs:import schemaLocation="AllTypesSchema.xsd" namespace="http://arctisaurora/AuroraTypes" />
   <xs:import schemaLocation="EntityRegistryTypeSchema.xsd" namespace="http://arctisaurora/AuroraEntityRegistryTypes" />
   <xs:simpleType name="UI">
-    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:FileKind types:FontStyle types:Orientation" />
+    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:BarTool types:SlotMenu types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:FileKind types:FontStyle types:Orientation" />
   </xs:simpleType>
   <xs:attributeGroup name="DepthPanel.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
@@ -200,6 +200,8 @@
       <xs:enumeration value="TexInk" />
       <xs:enumeration value="GraphInk" />
       <xs:enumeration value="FolderInk" />
+      <xs:enumeration value="Drained" />
+      <xs:enumeration value="DrainedLine" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="CornerRole">
@@ -274,6 +276,8 @@
     <xs:attribute name="TexInk" type="xs:string" />
     <xs:attribute name="GraphInk" type="xs:string" />
     <xs:attribute name="FolderInk" type="xs:string" />
+    <xs:attribute name="Drained" type="xs:string" />
+    <xs:attribute name="DrainedLine" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="KindSet" type="types:KindSet" />
   <xs:group name="FolderSwatch.Children">
@@ -338,6 +342,8 @@
     <xs:attribute name="TexInk" type="xs:string" />
     <xs:attribute name="GraphInk" type="xs:string" />
     <xs:attribute name="FolderInk" type="xs:string" />
+    <xs:attribute name="Drained" type="xs:string" />
+    <xs:attribute name="DrainedLine" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="Palette" type="types:Palette" />
   <xs:group name="IPaletteChild.Children">
@@ -480,6 +486,22 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:SheetPageStrip.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="SearchHits.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="RowHeight" type="xs:float" />
+    <xs:attribute name="Before" type="xs:int" />
+    <xs:attribute name="After" type="xs:int" />
+  </xs:attributeGroup>
+  <xs:element name="SearchHits" type="types:SearchHits" />
+  <xs:complexType name="SearchHits">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:SearchHits.Attributes" />
+  </xs:complexType>
+  <xs:element name="SearchPanel" type="types:SearchPanel" />
+  <xs:complexType name="SearchPanel">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="Calendar.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="GutterWidth" type="xs:float" />
@@ -585,11 +607,6 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:NoteProperties.Attributes" />
   </xs:complexType>
-  <xs:element name="NoteTools" type="types:NoteTools" />
-  <xs:complexType name="NoteTools">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
-  </xs:complexType>
   <xs:element name="Sealed" type="types:Sealed" />
   <xs:complexType name="Sealed">
     <xs:sequence />
@@ -679,6 +696,200 @@
   <xs:complexType name="GraphEditor">
     <xs:sequence />
     <xs:attributeGroup ref="types:GraphEditor.Attributes" />
+  </xs:complexType>
+  <xs:simpleType name="BarTool">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Undo" />
+      <xs:enumeration value="Redo" />
+      <xs:enumeration value="Cut" />
+      <xs:enumeration value="Copy" />
+      <xs:enumeration value="Paste" />
+      <xs:enumeration value="CopyFormatting" />
+      <xs:enumeration value="Style" />
+      <xs:enumeration value="Font" />
+      <xs:enumeration value="TextSize" />
+      <xs:enumeration value="Bold" />
+      <xs:enumeration value="Italic" />
+      <xs:enumeration value="Underline" />
+      <xs:enumeration value="Strikethrough" />
+      <xs:enumeration value="MoreText" />
+      <xs:enumeration value="TextColour" />
+      <xs:enumeration value="Highlight" />
+      <xs:enumeration value="ClearFormatting" />
+      <xs:enumeration value="AlignLeft" />
+      <xs:enumeration value="AlignCentre" />
+      <xs:enumeration value="AlignRight" />
+      <xs:enumeration value="Justify" />
+      <xs:enumeration value="Bullets" />
+      <xs:enumeration value="Numbers" />
+      <xs:enumeration value="Checklist" />
+      <xs:enumeration value="LessIndent" />
+      <xs:enumeration value="MoreIndent" />
+      <xs:enumeration value="LineSpacing" />
+      <xs:enumeration value="Paragraph" />
+      <xs:enumeration value="NumberFormat" />
+      <xs:enumeration value="FewerDecimals" />
+      <xs:enumeration value="MoreDecimals" />
+      <xs:enumeration value="Table" />
+      <xs:enumeration value="Picture" />
+      <xs:enumeration value="Shape" />
+      <xs:enumeration value="TextBox" />
+      <xs:enumeration value="Chart" />
+      <xs:enumeration value="Diagram" />
+      <xs:enumeration value="File" />
+      <xs:enumeration value="Formula" />
+      <xs:enumeration value="Symbol" />
+      <xs:enumeration value="Link" />
+      <xs:enumeration value="Reference" />
+      <xs:enumeration value="Footnote" />
+      <xs:enumeration value="Cite" />
+      <xs:enumeration value="Contents" />
+      <xs:enumeration value="Caption" />
+      <xs:enumeration value="Break" />
+      <xs:enumeration value="Block" />
+      <xs:enumeration value="Field" />
+      <xs:enumeration value="Embed" />
+      <xs:enumeration value="Form" />
+      <xs:enumeration value="Macro" />
+      <xs:enumeration value="RowAbove" />
+      <xs:enumeration value="RowBelow" />
+      <xs:enumeration value="ColumnLeft" />
+      <xs:enumeration value="ColumnRight" />
+      <xs:enumeration value="DeleteCells" />
+      <xs:enumeration value="Cells" />
+      <xs:enumeration value="ClearCells" />
+      <xs:enumeration value="MergeCells" />
+      <xs:enumeration value="TableSize" />
+      <xs:enumeration value="HideCells" />
+      <xs:enumeration value="GroupCells" />
+      <xs:enumeration value="Freeze" />
+      <xs:enumeration value="Borders" />
+      <xs:enumeration value="TableStyle" />
+      <xs:enumeration value="VerticalAlign" />
+      <xs:enumeration value="TextDirection" />
+      <xs:enumeration value="WrapText" />
+      <xs:enumeration value="CellMargins" />
+      <xs:enumeration value="TablePlace" />
+      <xs:enumeration value="ConvertTable" />
+      <xs:enumeration value="ObjectSize" />
+      <xs:enumeration value="Crop" />
+      <xs:enumeration value="Rotate" />
+      <xs:enumeration value="ObjectWrap" />
+      <xs:enumeration value="ObjectPlace" />
+      <xs:enumeration value="Order" />
+      <xs:enumeration value="LineUp" />
+      <xs:enumeration value="GroupObjects" />
+      <xs:enumeration value="Outline" />
+      <xs:enumeration value="Effects" />
+      <xs:enumeration value="Adjust" />
+      <xs:enumeration value="ObjectStyle" />
+      <xs:enumeration value="ChangeObject" />
+      <xs:enumeration value="ShapeText" />
+      <xs:enumeration value="ChartData" />
+      <xs:enumeration value="ChartParts" />
+      <xs:enumeration value="DiagramParts" />
+      <xs:enumeration value="Description" />
+      <xs:enumeration value="Paged" />
+      <xs:enumeration value="Pageless" />
+      <xs:enumeration value="View" />
+      <xs:enumeration value="Paper" />
+      <xs:enumeration value="Portrait" />
+      <xs:enumeration value="Landscape" />
+      <xs:enumeration value="Margins" />
+      <xs:enumeration value="Columns" />
+      <xs:enumeration value="Header" />
+      <xs:enumeration value="PageNumbers" />
+      <xs:enumeration value="Section" />
+      <xs:enumeration value="Look" />
+      <xs:enumeration value="LineNumbers" />
+      <xs:enumeration value="Hyphens" />
+      <xs:enumeration value="PrintArea" />
+      <xs:enumeration value="RepeatRows" />
+      <xs:enumeration value="Fit" />
+      <xs:enumeration value="Print" />
+      <xs:enumeration value="SheetPage" />
+      <xs:enumeration value="Layer" />
+      <xs:enumeration value="Sum" />
+      <xs:enumeration value="Function" />
+      <xs:enumeration value="Names" />
+      <xs:enumeration value="FillCells" />
+      <xs:enumeration value="Trace" />
+      <xs:enumeration value="Recalculate" />
+      <xs:enumeration value="Sort" />
+      <xs:enumeration value="Filter" />
+      <xs:enumeration value="Rules" />
+      <xs:enumeration value="ColourByValue" />
+      <xs:enumeration value="CleanUp" />
+      <xs:enumeration value="Subtotals" />
+      <xs:enumeration value="PivotTable" />
+      <xs:enumeration value="WhatIf" />
+      <xs:enumeration value="Csv" />
+      <xs:enumeration value="OtherFiles" />
+      <xs:enumeration value="FindByResult" />
+      <xs:enumeration value="Spelling" />
+      <xs:enumeration value="Language" />
+      <xs:enumeration value="Swaps" />
+      <xs:enumeration value="WordCount" />
+      <xs:enumeration value="Accessibility" />
+      <xs:enumeration value="Comment" />
+      <xs:enumeration value="Reply" />
+      <xs:enumeration value="Resolve" />
+      <xs:enumeration value="CommentBefore" />
+      <xs:enumeration value="CommentAfter" />
+      <xs:enumeration value="ShowComments" />
+      <xs:enumeration value="Pen" />
+      <xs:enumeration value="ChangeBefore" />
+      <xs:enumeration value="ChangeAfter" />
+      <xs:enumeration value="Accept" />
+      <xs:enumeration value="Reject" />
+      <xs:enumeration value="ShowChanges" />
+      <xs:enumeration value="Protect" />
+      <xs:enumeration value="Sign" />
+      <xs:enumeration value="Build" />
+      <xs:enumeration value="BuildOnSave" />
+      <xs:enumeration value="Engine" />
+      <xs:enumeration value="Problems" />
+      <xs:enumeration value="Packages" />
+      <xs:enumeration value="CommentOut" />
+      <xs:enumeration value="SyncPreview" />
+      <xs:enumeration value="PreviewZoom" />
+      <xs:enumeration value="PlannerView" />
+      <xs:enumeration value="PlannerShow" />
+      <xs:enumeration value="PlannerDepth" />
+      <xs:enumeration value="PlannerOnTop" />
+      <xs:enumeration value="PlannerArchive" />
+      <xs:enumeration value="PlannerColour" />
+      <xs:enumeration value="PlannerZoom" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="SlotMenu">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None" />
+      <xs:enumeration value="Whole" />
+      <xs:enumeration value="Beside" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:attributeGroup name="BarSlot.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Menu" type="types:SlotMenu" />
+    <xs:attribute name="Icon" type="xs:string" />
+    <xs:attribute name="Text" type="xs:string" />
+    <xs:attribute name="Slot" type="types:BarTool" />
+  </xs:attributeGroup>
+  <xs:element name="BarSlot" type="types:BarSlot" />
+  <xs:complexType name="BarSlot">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:BarSlot.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="EditingBar.Attributes">
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attribute name="ShowsInspector" type="xs:boolean" />
+    <xs:attribute name="ConvertCsv" type="actions:UI" />
+  </xs:attributeGroup>
+  <xs:element name="EditingBar" type="types:EditingBar" />
+  <xs:complexType name="EditingBar">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:EditingBar.Attributes" />
   </xs:complexType>
   <xs:simpleType name="ListMarker">
     <xs:restriction base="xs:string">
@@ -775,20 +986,6 @@
   <xs:complexType name="DocumentPage">
     <xs:sequence />
     <xs:attributeGroup ref="types:DocumentPage.Attributes" />
-  </xs:complexType>
-  <xs:attributeGroup name="DocumentToolbar.Attributes">
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
-    <xs:attribute name="HoverColorHex" type="xs:string" />
-    <xs:attribute name="PressColorHex" type="xs:string" />
-    <xs:attribute name="IdleInkColorHex" type="xs:string" />
-    <xs:attribute name="ActiveInkColorHex" type="xs:string" />
-    <xs:attribute name="SeparatorColorHex" type="xs:string" />
-    <xs:attribute name="FieldColorHex" type="xs:string" />
-  </xs:attributeGroup>
-  <xs:element name="DocumentToolbar" type="types:DocumentToolbar" />
-  <xs:complexType name="DocumentToolbar">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:DocumentToolbar.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Document.Attributes">
     <xs:attribute name="Name" type="xs:string" />
@@ -1041,6 +1238,18 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:ColorPicker.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="CommandBox.Attributes">
+    <xs:attributeGroup ref="types:TextBox.Attributes" />
+    <xs:attribute name="Menus" type="xs:string" />
+    <xs:attribute name="MenuRows" type="xs:int" />
+    <xs:attribute name="Gap" type="xs:float" />
+    <xs:attribute name="FocusEdge" type="types:PaletteRole" />
+  </xs:attributeGroup>
+  <xs:element name="CommandBox" type="types:CommandBox" />
+  <xs:complexType name="CommandBox">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:CommandBox.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="Console.Attributes">
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
     <xs:attribute name="MaxRows" type="xs:int" />
@@ -1240,20 +1449,12 @@
   <xs:attributeGroup name="Reveal.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="Amount" type="xs:float" />
+    <xs:attribute name="Orientation" type="types:Orientation" />
   </xs:attributeGroup>
   <xs:element name="Reveal" type="types:Reveal" />
   <xs:complexType name="Reveal">
     <xs:sequence />
     <xs:attributeGroup ref="types:Reveal.Attributes" />
-  </xs:complexType>
-  <xs:attributeGroup name="Ribbon.Attributes">
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
-    <xs:attribute name="ConvertCsv" type="actions:UI" />
-  </xs:attributeGroup>
-  <xs:element name="Ribbon" type="types:Ribbon" />
-  <xs:complexType name="Ribbon">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:Ribbon.Attributes" />
   </xs:complexType>
   <xs:simpleType name="ScrollDirection">
     <xs:restriction base="xs:string">
@@ -1277,6 +1478,21 @@
   <xs:complexType name="Scrollable">
     <xs:sequence />
     <xs:attributeGroup ref="types:Scrollable.Attributes" />
+  </xs:complexType>
+  <xs:element name="SideRail" type="types:SideRail" />
+  <xs:complexType name="SideRail">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="RailButton.Attributes">
+    <xs:attributeGroup ref="types:Button.Attributes" />
+    <xs:attribute name="Icon" type="xs:string" />
+    <xs:attribute name="Panel" type="xs:string" />
+  </xs:attributeGroup>
+  <xs:element name="RailButton" type="types:RailButton" />
+  <xs:complexType name="RailButton">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:RailButton.Attributes" />
   </xs:complexType>
   <xs:element name="Splitter" type="types:Splitter" />
   <xs:complexType name="Splitter">
@@ -1463,6 +1679,11 @@
   <xs:complexType name="MenuRow">
     <xs:sequence />
     <xs:attributeGroup ref="types:MenuRow.Attributes" />
+  </xs:complexType>
+  <xs:element name="FindMarks" type="types:FindMarks" />
+  <xs:complexType name="FindMarks">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
   </xs:complexType>
   <xs:element name="ExpanderGrip" type="types:ExpanderGrip" />
   <xs:complexType name="ExpanderGrip">

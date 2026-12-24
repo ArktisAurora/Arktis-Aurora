@@ -2,6 +2,8 @@ using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Notes;
@@ -622,6 +624,9 @@ namespace ArctisAurora.Core.UI.Document
 
         internal DocumentAddress AnchorAddress => AddressOf(anchor.block, anchor.offset);
 
+        internal CaretSlot AnchorSlot => anchor;
+        internal CaretSlot CaretSlot => new CaretSlot(caretBlock, caretOffset);
+
         // Puts a selection back by address; equal ends leave only a caret.
         internal void Select(DocumentAddress from, DocumentAddress to)
         {
@@ -745,12 +750,7 @@ namespace ArctisAurora.Core.UI.Document
                 int end = Math.Min(to, lineEnd);
                 if (end <= start) continue;
 
-                // A wrapped line's end slot belongs to the line below, so CaretAt would answer for
-                // the wrong line — the line's own width is the right edge in that case.
-                float left = start == lineStart ? line.left : block.CaretAt(start).x;
-                float right = end == lineEnd ? line.left + line.width : block.CaretAt(end).x;
-
-                LayoutRect box = new LayoutRect(origin.X + left, origin.Y + line.top, right - left, line.height);
+                LayoutRect box = LineBox(block, line, start, end, lineStart, lineEnd, origin);
                 if (viewport != null) box = LayoutRect.Intersect(box, viewport.arrangedRect);
                 if (box.width <= 0f) continue;
 
@@ -758,6 +758,16 @@ namespace ArctisAurora.Core.UI.Document
             }
 
             return used;
+        }
+
+        // The box round characters start..end of one line.
+        private static LayoutRect LineBox(BlockControl block, TextLine line, int start, int end, int lineStart, int lineEnd, Vector2 origin)
+        {
+            // A wrapped line's end slot belongs to the line below, so CaretAt would answer for
+            // the wrong line — the line's own width is the right edge in that case.
+            float left = start == lineStart ? line.left : block.CaretAt(start).x;
+            float right = end == lineEnd ? line.left + line.width : block.CaretAt(end).x;
+            return new LayoutRect(origin.X + left, origin.Y + line.top, right - left, line.height);
         }
 
         // Highlights live at the head of the child list so they draw behind the blocks — paint order
@@ -775,6 +785,141 @@ namespace ArctisAurora.Core.UI.Document
                 box.Measure(arrange.measuredOffer);
             }
             return highlights[index];
+        }
+        #endregion
+
+        #region ---- found text ----
+        // what search found here and the note's blocks then, a block per piece, and the boxes over the hits in view
+        private FindResult? found;
+        private int foundPicked;
+        private List<BlockControl>? foundBlocks;
+        private FindMarks? findMarks;
+
+        // Shows where each hit is; null shows none.
+        internal void MarkFound(FindResult? result, int picked)
+        {
+            if (result is { hits.Length: 0 }) result = null;
+            if (!ReferenceEquals(found, result))
+            {
+                found = result;
+                foundBlocks = result == null ? null : Blocks();
+            }
+            foundPicked = picked;
+
+            if (found != null && findMarks == null)
+            {
+                findMarks = new FindMarks { parent = this };
+                children.Insert(pages.Count, findMarks);
+                MarkTreeOrderDirty();
+                findMarks.Measure(arrange.measuredOffer);
+            }
+            InvalidateArrange();
+        }
+
+        // A box over every line of every hit in the blocks in view that are still what they were when it was found.
+        private void ArrangeFound()
+        {
+            if (findMarks == null) return;
+
+            LayoutRect view = ((Control)parent).arrangedRect;
+            findMarks.Arrange(view);
+            if (found != null)
+            {
+                List<BlockControl> blocks = foundBlocks!;
+                FindPiece[] pieces = found.pieces;
+                ReadOnlySpan<FindHit> hits = found.hits;
+                int count = Math.Min(blocks.Count, pieces.Length);
+                for (int piece = 0; piece < count; piece++)
+                {
+                    BlockControl block = blocks[piece];
+                    if (block.destroyed || !block.arrangedRect.Overlaps(view)) continue;
+
+                    int first = found.FirstFrom(piece, 0);
+                    int end = first;
+                    while (end < hits.Length && hits[end].piece == piece) end++;
+                    if (end > first && ReferenceEquals(block.note, pieces[piece].holder) && !IsFoldedAway(block)) MarkBlock(block, first, end, view);
+                }
+            }
+            findMarks.Settle(view);
+        }
+
+        // Hits and lines both run down the block, so neither is looked at twice.
+        private void MarkBlock(BlockControl block, int first, int end, LayoutRect view)
+        {
+            IReadOnlyList<TextLine> lines = block.Lines;
+            if (lines == null) return;
+
+            ReadOnlySpan<FindHit> hits = found!.hits;
+            Vector2 origin = block.TextOrigin;
+            if (TableViewport(block) is ScrollableControl viewport) view = LayoutRect.Intersect(view, viewport.arrangedRect);
+            int hit = first;
+            for (int l = 0; l < lines.Count && hit < end; l++)
+            {
+                TextLine line = lines[l];
+                if (line.segments.Count == 0) continue;
+
+                LineSegment last = line.segments[^1];
+                int lineStart = line.segments[0].charStart;
+                int lineEnd = last.charStart + last.charCount;
+                while (hit < end && hits[hit].End <= lineStart) hit++;
+
+                float top = origin.Y + line.top;
+                if (top > view.Bottom) return;
+                if (top + line.height < view.y) continue;
+
+                for (int h = hit; h < end && hits[h].start < lineEnd; h++)
+                {
+                    int from = Math.Max(hits[h].start, lineStart);
+                    int to = Math.Min(hits[h].End, lineEnd);
+                    if (to <= from) continue;
+
+                    LayoutRect box = LayoutRect.Intersect(LineBox(block, line, from, to, lineStart, lineEnd, origin), view);
+                    if (box.width > 0f) findMarks!.Next(h == foundPicked).Arrange(box);
+                }
+            }
+        }
+
+        // The boxes over what search found, the picked hit's in another look.
+        [A_XSDType("FindMarks", "UI")]
+        public sealed class FindMarks : ContainerControl
+        {
+            private readonly PartsControl hits;
+            private readonly PartsControl picked;
+
+            public FindMarks()
+            {
+                ControlParts.Build(this);
+                hits = (PartsControl)FindByName("FindMarks.Hits");
+                picked = (PartsControl)FindByName("FindMarks.Picked");
+            }
+
+            internal Control Next(bool isPicked) => (isPicked ? picked : hits).Next();
+
+            // Hides the boxes this pass did not take.
+            internal void Settle(LayoutRect rect)
+            {
+                hits.Settle(rect);
+                picked.Settle(rect);
+                SetFlag(ArrangeFlags.ArrangeDirty, true);
+                Arrange(rect);
+            }
+
+            protected override Vector2 MeasureCore(Vector2 availableSize)
+            {
+                hits.Measure(availableSize);
+                picked.Measure(availableSize);
+                arrange.desired = availableSize;
+                SetFlag(ArrangeFlags.MeasureDirty, false);
+                return availableSize;
+            }
+
+            protected override void ArrangeCore(LayoutRect finalRect)
+            {
+                WriteArranged(finalRect);
+                hits.Arrange(finalRect);
+                picked.Arrange(finalRect);
+                SetFlag(ArrangeFlags.ArrangeDirty, false);
+            }
         }
         #endregion
 
@@ -1079,6 +1224,7 @@ namespace ArctisAurora.Core.UI.Document
             }
             foreach (PanelControl box in highlights)
                 box.Measure(availableSize);
+            findMarks?.Measure(availableSize);
             foreach (PanelControl sheet in pages)
                 sheet.Measure(availableSize);
 
@@ -1120,6 +1266,7 @@ namespace ArctisAurora.Core.UI.Document
             // after the blocks, so every line's geometry is this frame's
             Profiling.Zone.Start("Document.ArrangeOverlays");
             ArrangeFloats(textX, top);
+            ArrangeFound();
             ArrangeSelection();
             ArrangePictureFrame();
             ArrangeCaret();
@@ -1170,6 +1317,7 @@ namespace ArctisAurora.Core.UI.Document
 
             foreach (PanelControl box in highlights)
                 walked += UIEngine.Collect(box, z);
+            if (findMarks != null && UIEngine.recorder == null) walked += UIEngine.Collect(findMarks, z);
             foreach (FloatingPicture view in behindViews)
                 walked += UIEngine.Collect(view, z);
             if (header != null) walked += UIEngine.Collect(header, z);

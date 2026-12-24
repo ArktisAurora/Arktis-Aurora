@@ -373,6 +373,14 @@ namespace ArctisAurora.EngineWork.Rendering
         [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
 
+        // Keeps the window from being sized below a width, or below its screen's where that is narrower.
+        internal void SetLeastWidth(int width)
+        {
+            _glfw.GetWindowPos(handle, out int x, out int y);
+            (_, _, int screenWidth, _) = WorkAreaAt(x, y);
+            _glfw.SetWindowSizeLimits(handle, Math.Min(width, screenWidth), Glfw.DontCare, Glfw.DontCare, Glfw.DontCare);
+        }
+
         internal void SetOpacity(float opacity) => _glfw.SetWindowOpacity(handle, opacity);
 
         internal void Show()

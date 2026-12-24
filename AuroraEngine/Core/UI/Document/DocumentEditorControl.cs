@@ -4,11 +4,13 @@ using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Planner;
@@ -26,7 +28,7 @@ namespace ArctisAurora.Core.UI.Document
 {
     // One open note: the scroll viewport, the document under it, and the session behind that.
     [A_XSDType("DocumentEditor", "UI")]
-    public class DocumentEditorControl : ScrollableControl, IContext, IClipboardTarget, IFileEditor
+    public class DocumentEditorControl : ScrollableControl, IContext, IClipboardTarget, IFileEditor, IFindable
     {
         public RichTextDocument activeDocument { get; private set; } = null!;
         public DocumentEditSession session { get; private set; }
@@ -88,13 +90,14 @@ namespace ArctisAurora.Core.UI.Document
             SheetBook.changed -= BookChanged;
             if (activeDocument != null) activeDocument.changed -= NoteChanged;
             ReleaseSession();
-            noteTools?.Destroy();
             base.OnDestroy();
         }
 
-        // the tab-row tools, built the first time a tab asks
-        private NoteToolsControl? noteTools;
-        public Control tools => noteTools ??= new NoteToolsControl(this);
+        // what the editing bar's tools do here, made the first time a bar asks
+        public BarFunctions? bar => field ??= new DocumentBar(this);
+
+        // goes up with every change to the note
+        internal int version { get; private set; }
 
         // plain text view: pageless at the viewport's width, no properties header
         private static readonly float barePadMm = 8f / PageLayout.PxPerMm;
@@ -123,6 +126,7 @@ namespace ArctisAurora.Core.UI.Document
 
         private void NoteChanged(NoteChange change)
         {
+            version++;
             if (change.kind == NoteChangeKind.Replaced)
             {
                 Control? active = UIEngine.activeControl;
@@ -185,6 +189,7 @@ namespace ArctisAurora.Core.UI.Document
             if (activeDocument != null) activeDocument.changed -= NoteChanged;
             activeDocument = document;
             document.changed += NoteChanged;
+            version++;
 
             // Only the content: the scroll thumbs are children too, and the fields holding them are
             // never rebuilt.
@@ -316,6 +321,96 @@ namespace ArctisAurora.Core.UI.Document
         }
         #endregion
 
+        #region ---- search ----
+        IFindable? IFileEditor.findable => activeDocument != null ? this : null;
+
+        int IFindable.version => version;
+
+        bool IFindable.canReplace => Writable;
+
+        // the note's blocks as search reads them, and the version they are of
+        private FindPiece[] pieces = Array.Empty<FindPiece>();
+        private int piecesVersion = -1;
+
+        // A piece per block, at the block's flat index.
+        FindPiece[] IFindable.Pieces()
+        {
+            if (piecesVersion == version) return pieces;
+
+            piecesVersion = version;
+            List<NoteBlock> blocks = activeDocument.Blocks();
+            pieces = new FindPiece[blocks.Count];
+            for (int i = 0; i < blocks.Count; i++)
+                pieces[i] = new FindPiece(blocks[i].run.text ?? string.Empty, blocks[i], 0, i, NoteHeadings.IsHeading(blocks[i].stylingType) ? FindPart.Heading : FindPart.Body);
+            return pieces;
+        }
+
+        string IFindable.WhereOf(in FindPiece piece) => (Source ? "line " : "paragraph ") + (piece.place + 1);
+
+        void IFindable.Mark(FindResult? result, int picked) => content?.MarkFound(result, picked);
+
+        void IFindable.Show(FindResult result, int hit)
+        {
+            if (content == null) return;
+
+            FindHit shown = result.hits[hit];
+            content.Select(new DocumentAddress(shown.piece, shown.start), new DocumentAddress(shown.piece, shown.End));
+            RequestScrollToCaret();
+            if (!HasFocus()) content.Blur();
+        }
+
+        private bool HasFocus()
+        {
+            for (Control? control = UIEngine.activeControl; control != null; control = control.parent as Control)
+                if (ReferenceEquals(control, this)) return true;
+
+            return false;
+        }
+
+        // Rewrites the blocks from the first hit's to the last hit's, each from its end back so its hits stay where they are.
+        void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
+        {
+            if (content == null || !Writable || hits.Length == 0) return;
+
+            FindHit[] replaced = new FindHit[hits.Length];
+            for (int i = 0; i < hits.Length; i++) replaced[i] = result.hits[hits[i]];
+
+            int first = replaced[0].piece;
+            int last = replaced[^1].piece;
+            int block = first;
+            int next = 0;
+            using (BeginStep("Replace"))
+            {
+                List<BlockSnapshot> before = content.SnapshotBlocks(first, last);
+                activeDocument.ChangeBlocks(first, last, changed =>
+                {
+                    int from = next;
+                    while (next < replaced.Length && replaced[next].piece == block) next++;
+                    block++;
+                    if (next > from) Replace(changed.run, replaced.AsSpan(from, next - from), result.query, replacement);
+                });
+                session?.undo.Push(new BlockStateEdit(activeDocument, first, before, content.SnapshotBlocks(first, last)));
+            }
+            content.DisarmStyle();
+            MarkDirty();
+        }
+
+        // The new text goes in after a hit's first character and so takes its look.
+        private static void Replace(TextRunData run, ReadOnlySpan<FindHit> hits, TextQuery query, string replacement)
+        {
+            string[] filled = query.Replacements(run.text, hits, replacement);
+            for (int i = hits.Length - 1; i >= 0; i--)
+            {
+                int start = hits[i].start;
+                run.InsertText(start + 1, filled[i]);
+                run.RemoveText(start + 1 + filled[i].Length, hits[i].length - 1);
+                run.RemoveText(start, 1);
+            }
+        }
+
+        void IFindable.TakeFocus() => FocusCaret();
+        #endregion
+
         #region ---- encryption ----
         // Asks for a new password and seals the note-level entries the caret or selection touches; .axml notes only.
         public void EncryptBlocks()
@@ -394,6 +489,25 @@ namespace ArctisAurora.Core.UI.Document
 
         public bool? SelectionAll(Func<StyleSpan, bool> test) => content?.SelectionAll(test);
 
+        internal SelectionMix Mix() => content?.Mix() ?? SelectionMix.None;
+
+        // The selection's two ends as they stand, in no order; false with nothing selected.
+        internal bool SelectionEnds(out CaretSlot anchor, out CaretSlot caret)
+        {
+            anchor = content?.AnchorSlot ?? default;
+            caret = content?.CaretSlot ?? default;
+            return content?.HasSelection == true;
+        }
+
+        // whether the note can be changed, and whether it holds more than plain characters
+        internal bool IsWritable => Writable;
+        internal bool TakesStyles => content != null && !Source && Kind != FileKind.PlainText;
+
+        // where the caret or the selection is
+        internal bool IsInTable => content?.caretBlock?.parent is StackPanelControl { parent: TableControl };
+        internal bool IsOutsideTable => content?.caretBlock is BlockControl block && block.parent == content;
+        internal bool HasPictureSelected => content?.SelectedPicture(out _, out _) == true;
+
         public TextStyleType CaretBlockStyling => content?.CaretBlockStyling ?? TextStyleType.Text;
 
         public void ApplyStyle(StyleDelta delta)
@@ -447,20 +561,20 @@ namespace ArctisAurora.Core.UI.Document
                 if (content.SetBlockAlignment(alignment)) MarkDirty();
         }
 
-        public void ToggleBullets()
+        public void ToggleBullets(ListMarker marker = ListMarker.Disc)
         {
             if (!Writable) return;
 
             using (BeginStep("Bulleted list"))
-                if (content.ToggleBullets()) MarkDirty();
+                if (content.ToggleList(ListKind.Bullet, marker == ListMarker.Disc ? null : marker)) MarkDirty();
         }
 
-        public void ToggleNumbers()
+        public void ToggleNumbers(ListMarker marker = ListMarker.Decimal)
         {
             if (!Writable) return;
 
             using (BeginStep("Numbered list"))
-                if (content.ToggleList(ListKind.Bullet, ListMarker.Decimal)) MarkDirty();
+                if (content.ToggleList(ListKind.Bullet, marker)) MarkDirty();
         }
 
         public void ToggleTasks()
@@ -517,7 +631,22 @@ namespace ArctisAurora.Core.UI.Document
             return false;
         }
 
-        private FileKind? Kind => FileTypes.KindOf(session?.path);
+        // the note's kind, and the path it was worked out from
+        private FileKind? kind;
+        private string? kindPath;
+
+        private FileKind? Kind
+        {
+            get
+            {
+                string? path = session?.path;
+                if (ReferenceEquals(path, kindPath)) return kind;
+
+                kindPath = path;
+                kind = FileTypes.KindOf(path);
+                return kind;
+            }
+        }
 
         // shown as code lines: a .tex file, or any file opened as its source
         private bool Source => activeDocument?.sourceLanguage != null || Kind == FileKind.Tex;

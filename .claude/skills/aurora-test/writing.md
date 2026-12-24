@@ -15,11 +15,9 @@ you looked at yourself **shot-verified**.
 
 ## Running tests
 
-`bash _Build/test.sh [Suite]`, described in `SKILL.md`. Below is what it leaves behind and what a run does.
+`bash _Build/test.sh`, described in `SKILL.md`. Below is what it leaves behind and what a run does.
 
-- Only approving goldens needs the exe itself: after a `test.sh` run,
-  `Thorium/bin/Debug/net10.0-windows10.0.22621.0/Thorium.exe --test=<Suite> --test-approve` (see Golden images).
-- `results.axml` lands in `%APPDATA%\Arktis\<Host>\Tests\<yyyyMMdd-HHmmss>\`: `<Test Suite Name Result Ticks>`, with
+- `results.axml` lands in `%APPDATA%\Arktis\<Host>\Tests\<yyyyMMdd-HHmmss>\` (`…-w<n>` per process of a split run): `<Test Suite Name Result Ticks>`, with
   `<Failure Message File Line>` and `<Shot Name Result Golden Actual Diff>` children. A shot's PNGs are in
   `<run>\<Action>\`.
 - **Boot** is always first: the host's own UI runs 60 ticks, and Boot fails on any `Error`/`Fatal` logged since
@@ -74,7 +72,8 @@ private static IEnumerator<int> StarChildCrossSize(TestContext t)
 ```
 
 `Timeout` is milliseconds of test-clock time, default 10000. A suite line naming no test fails, and so does
-`--test=<Suite>` naming no suite. New file → `_Build/GenerateNamespaces.cmd`.
+a name given to `test.sh` that is no suite or test. Suites run in separate processes at once, so a temp file two
+suites could both write needs a GUID in its name. New file → `_Build/GenerateNamespaces.cmd`.
 
 ## Golden images
 
@@ -88,8 +87,8 @@ yield return t.Golden("Default", panel);   // leave the control out for the whol
   compositor, before present), crops to the control's rect and compares **exactly** with
   `<suite file's folder>/Goldens/<Action>.<Shot>.png` — engine suites' goldens sit in `AuroraEngine/Data/…/Tests/Goldens/`.
 - No golden → the test reports `NEW` and writes `<run>\<Action>\<Shot>.actual.png` only. **Read that PNG** (the Read
-  tool shows images) and check it is what the fixture should draw, then run again with `--test --test-approve` from a
-  **Debug** build — Debug resolves `Data` to the source tree, Release to its `bin` copy. Commit the golden PNG.
+  tool shows images) and check it is what the fixture should draw, then `bash _Build/test.sh --approve <Test>`, which
+  copies it to the goldens without a run. Commit the golden PNG.
 - A mismatch fails with `N px differ, max channel delta d` (or `size WxH, golden WxH`) and writes `actual.png` and
   `diff.png` — the golden greyed, differing pixels red. Read the diff before deciding the golden is stale; approve only
   a change you meant.

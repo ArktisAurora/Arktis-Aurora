@@ -19,6 +19,9 @@
 			</Template>
 		</WrapPanel>
 	</StackPanel>
+	<!-- round a card search found something in, and the picked hit's -->
+	<Ring Name="PlannerCard.Found" Hidden="true" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeRole="Accent" HitTestable="false"/>
+	<Ring Name="PlannerCard.FoundPicked" Hidden="true" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="3" EdgeRole="Accent" HitTestable="false"/>
 	<Template>
 		<Panel Height="4" HorizontalAlignment="Stretch" VerticalPos="0" CornerRole="Control" ColorHex="#000000" HitTestable="false" Bind="ColorHex=color"/>
 	</Template>

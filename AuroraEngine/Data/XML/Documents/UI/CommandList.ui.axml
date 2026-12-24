@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CommandBox: the files, folders and menu entries it found, filled with CommandRow. The width is the box's 360,
+     less the menu's padding of 4 a side. -->
+<StackPanel Orientation="Vertical" Width="352">
+
+	<Template When="isFilesHeading">
+		<Panel Height="22" Padding="0,8,0,8" Role="Clear" HorizontalAlignment="Stretch">
+			<Label Text="Files and folders" FontSize="11" HorizontalPos="0" Role="MutedInk"/>
+		</Panel>
+	</Template>
+
+	<Template When="isMenusHeading">
+		<Panel Height="22" Padding="0,8,0,8" Role="Clear" HorizontalAlignment="Stretch">
+			<Label Text="Menus" FontSize="11" HorizontalPos="0" Role="MutedInk"/>
+		</Panel>
+	</Template>
+
+	<Template When="isLine">
+		<Panel Height="1" Margin="4,0,4,0" Role="Line" HorizontalAlignment="Stretch"/>
+	</Template>
+
+	<Template>
+		<Button Width="352" Height="28" Padding="0,8,0,8" CornerRole="Control" Bind="Role=ground, AccentRole=accent" onRelease="CommandBox.Take">
+			<StackPanel Orientation="Horizontal" Width="336" Spacing="8" HitTestable="false">
+				<Panel Width="10" Height="10" CornerRadius="2" VerticalAlignment="Center" Bind="Role=colour"/>
+				<Label WidthStar="3" Height="28" FontSize="13" MaxLines="1" HorizontalPos="0" Role="Ink" Bind="Text=name"/>
+				<Label WidthStar="2" Height="28" FontSize="12" MaxLines="1" TextAlign="Right" Role="MutedInk" Bind="Text=place"/>
+			</StackPanel>
+		</Button>
+	</Template>
+</StackPanel>

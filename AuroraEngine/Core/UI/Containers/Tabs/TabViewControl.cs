@@ -440,7 +440,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         {
             IFileEditor? editor = activeItem != null ? FileEditorOf(activeItem) : null;
             if (editor is DocumentEditorControl document) document.bare = bare;
-            Control? wanted = bare || RibbonControl.Covers(this, editor) ? null : editor?.tools;
+            Control? wanted = bare ? null : editor?.tools;
             if (ReferenceEquals(wanted, tools) && (wanted == null || ReferenceEquals(wanted.parent, this))) return;
 
             if (tools != null && ReferenceEquals(tools.parent, this)) base.RemoveChild(tools);

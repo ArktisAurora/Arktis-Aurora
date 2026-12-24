@@ -17,7 +17,7 @@ namespace ArctisAurora.Core.UI.Notes
         // the file a press opens; null when the link names none
         public readonly string? opens;
 
-        // its place in the list, as one file can link to another more than once
+        // its place in the list
         public object Key { get; }
 
         public LinkItem(int place, string heading)
@@ -47,44 +47,56 @@ namespace ArctisAurora.Core.UI.Notes
             if (ItemList.TryItem(button, out LinkItem item) && item.opens != null) LinkIndex.openFile?.Invoke(item.opens);
         };
 
+        // the rows being shown, reused from one file to the next
+        private LinkItem[] links = Array.Empty<LinkItem>();
+
         public LinksPanelControl() => ControlParts.Build(this);
 
         // Refreshes the indexes the file's links live in and fills the rows.
         public void Show(string? path)
         {
-            LinkItem[] items = Items(path);
-            Fill<LinkItem>(items);
-            for (int i = 0; i < items.Length; i++)
-                if (!items[i].isHeading) ((TabToolsControl.TabToolButton)((Control)children[i]).FindByName("LinksPanel.Open")).pressed = open;
+            int count = Collect(path);
+            Fill<LinkItem>(links.AsSpan(0, count));
+            for (int i = 0; i < count; i++)
+                if (!links[i].isHeading) ((TabToolsControl.TabToolButton)((Control)children[i]).FindByName("LinksPanel.Open")).pressed = open;
         }
 
-        private static LinkItem[] Items(string? path)
+        // Puts a file's rows in links and says how many there are.
+        private int Collect(string? path)
         {
-            if (path == null) return Array.Empty<LinkItem>();
+            if (path == null) return 0;
 
-            List<LinkIndex> indexes = new List<LinkIndex>();
-            foreach (string home in new[] { path }.Concat(SheetBook.referencingVaults?.Invoke(path) ?? Enumerable.Empty<string>()))
-                if (LinkIndex.indexOf?.Invoke(home) is LinkIndex index && !indexes.Contains(index))
-                {
-                    index.Refresh();
-                    indexes.Add(index);
-                }
-            if (indexes.Count == 0) return Array.Empty<LinkItem>();
+            List<LinkIndex> indexes = new List<LinkIndex>(4);
+            AddIndex(path, indexes);
+            if (SheetBook.referencingVaults?.Invoke(path) is IEnumerable<string> homes)
+                foreach (string home in homes) AddIndex(home, indexes);
+            if (indexes.Count == 0) return 0;
 
-            List<LinkEdge> incoming = indexes.SelectMany(index => index.Incoming(path)).ToList();
+            List<LinkEdge> incoming = new List<LinkEdge>(16);
+            for (int i = 0; i < indexes.Count; i++) incoming.AddRange(indexes[i].Incoming(path));
             IReadOnlyList<LinkEdge> outgoing = indexes[0].Outgoing(path);
 
-            LinkItem[] items = new LinkItem[incoming.Count + outgoing.Count + 2];
+            int count = incoming.Count + outgoing.Count + 2;
+            if (links.Length < count) links = new LinkItem[count];
             int at = 0;
-            items[at] = new LinkItem(at++, $"Backlinks ({incoming.Count})");
+            links[at] = new LinkItem(at++, $"Backlinks ({incoming.Count})");
             for (int i = 0; i < incoming.Count; i++)
-                items[at] = new LinkItem(at++, NameOf(incoming[i].source), incoming[i].kind, incoming[i].source);
+                links[at] = new LinkItem(at++, NameOf(incoming[i].source), incoming[i].kind, incoming[i].source);
 
-            items[at] = new LinkItem(at++, $"Outgoing ({outgoing.Count})");
+            links[at] = new LinkItem(at++, $"Outgoing ({outgoing.Count})");
             for (int i = 0; i < outgoing.Count; i++)
-                items[at] = new LinkItem(at++, outgoing[i].resolved is string target ? NameOf(target) : outgoing[i].target,
+                links[at] = new LinkItem(at++, outgoing[i].resolved is string target ? NameOf(target) : outgoing[i].target,
                     outgoing[i].kind, outgoing[i].resolved);
-            return items;
+            return count;
+        }
+
+        // Refreshes the index of a file or vault and adds it, once.
+        private static void AddIndex(string home, List<LinkIndex> indexes)
+        {
+            if (LinkIndex.indexOf?.Invoke(home) is not LinkIndex index || indexes.Contains(index)) return;
+
+            index.Refresh();
+            indexes.Add(index);
         }
 
         // A file's name without its type's suffix.

@@ -336,7 +336,7 @@ namespace ArctisAurora.Core.UI
             }
         }
 
-        // How many windows hold the point, and which one when that is exactly one.
+        // How many shown windows hold the point, and which one when that is exactly one.
         private static unsafe int WindowsAt(Vector2 screen, out RenderWindow single)
         {
             single = null;
@@ -346,6 +346,7 @@ namespace ArctisAurora.Core.UI
             {
                 // the preview sits under the pointer by definition, so it is never a drop target
                 if (window.closeRequested || window.isGhost) continue;
+                if (!AGlfwWindow._glfw.GetWindowAttrib(window.os.handle, Silk.NET.GLFW.WindowAttributeGetter.Visible)) continue;
 
                 AGlfwWindow._glfw.GetWindowPos(window.os.handle, out int x, out int y);
                 Extent2D size = window.os.windowSize;

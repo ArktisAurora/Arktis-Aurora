@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Search;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
@@ -34,7 +35,7 @@ namespace ArctisAurora.Core.UI.Planner
 
     // One open planner: a toolbar over the Gantt chart or the board, and the file behind them.
     [A_XSDType("PlannerEditor", "UI")]
-    public sealed class PlannerEditorControl : StackPanelControl, IFileEditor
+    public sealed class PlannerEditorControl : StackPanelControl, IFileEditor, IFindable
     {
         public PlannerDocument document { get; private set; } = null!;
         public string? path { get; private set; }
@@ -86,10 +87,19 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly Func<PointerEvent, bool> pickZoom;
         private readonly Func<PointerEvent, bool> pickSpan;
 
+        // the choice last pressed in each track, and the work that press posts
+        private int pickedView;
+        private int pickedZoom;
+        private int pickedSpan;
+        private readonly Action showPickedView;
+        private readonly Action setPickedZoom;
+        private readonly Action showPickedSpan;
+
         // honoured at the end of the scroller's Arrange
         private SessionTab? pendingView;
         private DateTime? pendingLeft;
         private float? pendingTop;
+        private object? pendingShown;
 
         public PlannerEditorControl()
         {
@@ -103,9 +113,12 @@ namespace ArctisAurora.Core.UI.Planner
             views = (ContainerControl)tools.FindByName("PlannerTools.Views");
             zooms = (ContainerControl)tools.FindByName("PlannerTools.Zooms");
             spans = (ContainerControl)tools.FindByName("PlannerTools.Spans");
-            pickView = e => Pick(e, value => ShowView((PlannerView)value));
-            pickZoom = e => Pick(e, value => SetZoom((PlannerZoom)value));
-            pickSpan = e => Pick(e, value => ShowSpan((CalendarSpan)value));
+            showPickedView = () => { if (!destroyed) ShowView((PlannerView)pickedView); };
+            setPickedZoom = () => { if (!destroyed) SetZoom((PlannerZoom)pickedZoom); };
+            showPickedSpan = () => { if (!destroyed) ShowSpan((CalendarSpan)pickedSpan); };
+            pickView = e => Pick(in e, ref pickedView, showPickedView);
+            pickZoom = e => Pick(in e, ref pickedZoom, setPickedZoom);
+            pickSpan = e => Pick(in e, ref pickedSpan, showPickedSpan);
 
             addButton = Tool("PlannerTools.AddTicket", AddTicket);
             addCategoryButton = Tool("PlannerTools.AddCategory", AddCategory);
@@ -129,6 +142,7 @@ namespace ArctisAurora.Core.UI.Planner
             Release();
             document = loaded;
             document.changed += DocumentChanged;
+            version++;
             selected = null;
             expanded = null;
             Build();
@@ -154,6 +168,7 @@ namespace ArctisAurora.Core.UI.Planner
         private void DocumentChanged()
         {
             document.unsaved = true;
+            version++;
             if (selected != null && !document.tickets.Contains(selected)) selected = null;
             if (expanded != null && (!document.tickets.Contains(expanded) || expanded.description.Length == 0)) expanded = null;
             chart?.RowsChanged();
@@ -482,6 +497,134 @@ namespace ArctisAurora.Core.UI.Planner
         }
         #endregion
 
+        #region ---- search ----
+        IFindable? IFileEditor.findable => document != null ? this : null;
+
+        // goes up with every change to the planner
+        private int version;
+
+        int IFindable.version => version;
+
+        bool IFindable.canReplace => true;
+
+        // the planner's text as search reads it, and the version it is of
+        private FindPiece[] pieces = Array.Empty<FindPiece>();
+        private int piecesVersion = -1;
+
+        // the tickets and categories search found something in, and the picked hit's
+        private readonly HashSet<object> foundHolders = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        private object? pickedHolder;
+
+        internal bool hasFound => foundHolders.Count > 0;
+
+        internal bool IsFound(object holder, out bool isPicked)
+        {
+            isPicked = ReferenceEquals(holder, pickedHolder);
+            return foundHolders.Contains(holder);
+        }
+
+        // Each category's name, then its tickets in board order: a name at an even place, its description at the odd one after.
+        FindPiece[] IFindable.Pieces()
+        {
+            if (piecesVersion == version) return pieces;
+
+            piecesVersion = version;
+            List<FindPiece> read = new List<FindPiece>(document.categories.Count + document.tickets.Count * 2);
+            for (int c = 0; c < document.categories.Count; c++)
+            {
+                PlannerCategory category = document.categories[c];
+                read.Add(new FindPiece(category.name, category, c, 0, FindPart.Heading));
+                int place = 2;
+                foreach (PlannerTicket ticket in document.TicketsIn(category))
+                {
+                    read.Add(new FindPiece(ticket.name, ticket, c, place));
+                    read.Add(new FindPiece(ticket.description, ticket, c, place + 1));
+                    place += 2;
+                }
+            }
+            return pieces = read.ToArray();
+        }
+
+        string IFindable.WhereOf(in FindPiece piece) => piece.holder is PlannerTicket ticket ? DateFormats.DayMonth(ticket.time.start, false) : "";
+
+        void IFindable.Mark(FindResult? result, int picked)
+        {
+            foundHolders.Clear();
+            pickedHolder = null;
+            if (result is { hits.Length: > 0 })
+            {
+                for (int i = 0; i < result.hits.Length; i++) foundHolders.Add(result.pieces[result.hits[i].piece].holder);
+                pickedHolder = result.pieces[result.hits[picked].piece].holder;
+            }
+            chart?.InvalidateArrange();
+            calendar?.InvalidateArrange();
+            board?.ShowFound();
+        }
+
+        // Selects the hit's ticket, opened when the hit is in its description; the calendar turns to its day when it is not in view.
+        void IFindable.Show(FindResult result, int hit)
+        {
+            FindPiece piece = result.pieces[result.hits[hit].piece];
+            if (piece.holder is PlannerTicket ticket)
+            {
+                Select(ticket);
+                Expand((piece.place & 1) == 1 ? ticket : null);
+                if (calendar != null && calendar.BlockRect(ticket) == null)
+                {
+                    anchorDay = DateOnly.FromDateTime(ticket.time.start);
+                    unsnapped = false;
+                    calendar.Changed();
+                }
+            }
+            pendingShown = piece.holder;
+            scroller.InvalidateArrange();
+        }
+
+        // Where a ticket or a category sits in the shown view, with room for what is pinned over it.
+        private LayoutRect? ScrollRect(object holder) =>
+            chart != null ? chart.ScrollRect(holder)
+            : board != null ? board.ScrollRect(holder)
+            : holder is PlannerTicket ticket ? calendar?.ScrollRect(ticket) : null;
+
+        // The tickets are one edit and each category another, all of them one step.
+        void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
+        {
+            List<(PlannerTicket ticket, PlannerTicket before, PlannerTicket after)> tickets = new List<(PlannerTicket, PlannerTicket, PlannerTicket)>();
+            List<IEditRecord> edits = new List<IEditRecord>();
+            for (int i = 0; i < hits.Length;)
+            {
+                int first = i;
+                int index = result.hits[hits[i]].piece;
+                while (i < hits.Length && result.hits[hits[i]].piece == index) i++;
+
+                FindPiece piece = result.pieces[index];
+                string changed = result.Replaced(hits[first..i], replacement);
+                if (piece.holder is PlannerCategory category)
+                {
+                    edits.Add(new PlannerCategoryEdit(document, category, (category.name, category.colorHex), (changed, category.colorHex)));
+                    continue;
+                }
+
+                PlannerTicket ticket = (PlannerTicket)piece.holder;
+                if (tickets.Count == 0 || !ReferenceEquals(tickets[^1].ticket, ticket)) tickets.Add((ticket, ticket.Clone(), ticket.Clone()));
+                PlannerTicket after = tickets[^1].after;
+                if ((piece.place & 1) == 1) after.description = changed;
+                else after.name = changed;
+            }
+            if (tickets.Count > 0) edits.Add(new PlannerTicketEdit(document, tickets));
+            if (edits.Count == 0) return;
+
+            using (undo.Begin("Replace"))
+                foreach (IEditRecord edit in edits)
+                {
+                    edit.Redo();
+                    undo.Push(edit);
+                }
+        }
+
+        void IFindable.TakeFocus() => UIEngine.SetActiveControl(this);
+        #endregion
+
         #region ---- file ----
         public void Save()
         {
@@ -511,12 +654,13 @@ namespace ArctisAurora.Core.UI.Planner
             return tool;
         }
 
-        // Hands on the choice a left press in a track landed on.
-        private bool Pick(PointerEvent e, Action<int> pick)
+        // Keeps the choice a left press in a track landed on and posts what applies it.
+        private static bool Pick(in PointerEvent e, ref int picked, Action apply)
         {
             if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out ChoiceItem choice)) return false;
 
-            Engine.Post(() => { if (!destroyed) pick(choice.value); });
+            picked = choice.value;
+            Engine.Post(apply);
             return true;
         }
 
@@ -607,6 +751,11 @@ namespace ArctisAurora.Core.UI.Planner
                 {
                     editor.pendingTop = null;
                     SetScrollOffset(new Vector2(0f, top));
+                }
+                else if (editor.pendingShown is object holder)
+                {
+                    editor.pendingShown = null;
+                    if (editor.ScrollRect(holder) is LayoutRect rect) ScrollIntoView(rect);
                 }
 
                 if (GetScrollOffset() != before) base.ArrangeCore(finalRect);

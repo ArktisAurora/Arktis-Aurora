@@ -21,7 +21,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Pane", "UI", "UI document holding one empty pane, which a restored session splits to rebuild its arrangement.")]
         public string paneDocument = "";
 
-        // the ribbon's picked category and whether the inspector shows
+        // the editing bar's picked category and whether the inspector shows
         public string ribbonCategory = firstCategory;
         public bool inspectorShown;
 
@@ -91,6 +91,10 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         public TabViewControl? FocusedView() =>
             lastFocused is TabViewControl last && !last.destroyed && ReferenceEquals(Of(last), this) ? last : FirstView(this);
 
+        // What the focused pane's active tab holds, or null for a tab with no file.
+        public IFileEditor? FocusedEditor() =>
+            FocusedView()?.activeItem is TabItemControl item ? TabViewControl.FileEditorOf(item) : null;
+
         private static TabViewControl? FirstView(Control control)
         {
             if (control is TabViewControl view) return view;
@@ -107,7 +111,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDActionDependency("Focus", "Console")]
         private static string Focus()
         {
-            switch (RibbonControl.Target(In(Engine.primary.ui.uiRoot)))
+            switch (In(Engine.primary.ui.uiRoot)?.FocusedEditor())
             {
                 case TexEditorControl tex: tex.source.FocusCaret(); break;
                 case DocumentEditorControl note: note.FocusCaret(); break;

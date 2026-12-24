@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the editing bar's size tool opens: a field for any size. -->
+<StackPanel Orientation="Horizontal" Spacing="24" Padding="4,6,4,10" Alpha="0">
+	<Label Text="Any size" Height="24" FontSize="13" VerticalAlignment="Center" Role="Ink" HitTestable="false"/>
+	<TextBox Name="TextSize.Field" Width="76" Height="24" FontSize="13" Role="Field"/>
+</StackPanel>

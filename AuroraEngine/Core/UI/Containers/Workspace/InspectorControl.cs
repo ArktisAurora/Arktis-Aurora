@@ -3,6 +3,7 @@ using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Sheets;
@@ -11,7 +12,7 @@ using ArctisAurora.Core.UI.Text;
 namespace ArctisAurora.Core.UI.Containers.Workspace
 {
     // The column beside the panes: Paragraph and Page for a note, Cell and Layers for a sheet, all reflecting
-    // and acting on the ribbon's target editor.
+    // and acting on the focused pane's editor.
     [A_XSDType("Inspector", "UI")]
     public class InspectorControl : StackPanelControl
     {
@@ -80,7 +81,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             docs.AddChild(paragraph);
 
             TabToolsControl style = Tools();
-            styleCaption = style.Text("Text", owner => DropNote(owner, DocumentToolbarControl.StylingEntries), true);
+            styleCaption = style.Text("Text", owner => DropNote(owner, BarMenus.StyleEntries), true);
             paragraph.AddChild(Row("Style", style));
 
             TabToolsControl align = Tools();
@@ -121,7 +122,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             page.AddChild(Row("Layout", layout));
 
             TabToolsControl size = Tools();
-            sizeCaption = size.Text("A4", owner => DropPage(owner, DocumentToolbarControl.SizeEntries), true);
+            sizeCaption = size.Text("A4", owner => DropPage(owner, BarMenus.PaperEntries), true);
             page.AddChild(Row("Size", size));
 
             TabToolsControl orientationTools = Tools();
@@ -129,7 +130,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             landscape = orientationTools.Text("Landscape", _ => SetPage(p => p.landscape = true));
             page.AddChild(Row("Orientation", orientationTools));
 
-            var sides = RibbonControl.MarginSides();
+            var sides = BarMenus.MarginSides();
             for (int pair = 0; pair < 2; pair++)
             {
                 StackPanelControl fields = new StackPanelControl { orientation = Orientation.Horizontal, Spacing = 4f, alpha = 0f };
@@ -137,7 +138,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 {
                     (string side, _, Action<PageLayout, float> set) = sides[i];
                     fields.AddChild(Caption(side, PaletteRole.MutedInk));
-                    margins[i] = RibbonControl.MarginField(NoteTarget, set);
+                    margins[i] = BarMenus.MarginField(NoteTarget, set);
                     fields.AddChild(margins[i]);
                 }
                 page.AddChild(Row(pair == 0 ? "Margins" : "", fields));
@@ -153,16 +154,16 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             sheets.AddChild(cell);
 
             TabToolsControl number = Tools();
-            numberCaption = number.Text("General", owner => TabToolsControl.Drop(owner, RibbonControl.NumberEntries(SheetTarget)), true);
+            numberCaption = number.Text("General", owner => TabToolsControl.Drop(owner, BarMenus.NumberEntries(SheetTarget)), true);
             cell.AddChild(Row("Format", number));
 
             StackPanelControl fills = new StackPanelControl { alpha = 0f, Spacing = 2f };
             TabToolsControl fillRow = Tools();
-            for (int i = 0; i < DocumentToolbarControl.highlightOptions.Length; i++)
+            for (int i = 0; i < BarMenus.highlightOptions.Length; i++)
             {
                 if (i == 4) { fills.AddChild(fillRow); fillRow = Tools(); }
-                string hex = DocumentToolbarControl.highlightOptions[i].hex;
-                fillRow.AddChild(RibbonControl.Swatch(hex, () => Sheet(editor => editor.SetFill(hex))));
+                string hex = BarMenus.highlightOptions[i].hex;
+                fillRow.AddChild(Swatch(hex, () => Sheet(editor => editor.SetFill(hex))));
             }
             fills.AddChild(fillRow);
             cell.AddChild(Row("Fill", fills));
@@ -218,9 +219,9 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             return index > 0 ? host.children[index - 1] as SplitterControl : null;
         }
 
-        private DocumentEditorControl? NoteTarget() => RibbonControl.Target(Workspace()) as DocumentEditorControl;
+        private DocumentEditorControl? NoteTarget() => Workspace()?.FocusedEditor() as DocumentEditorControl;
 
-        private SheetEditorControl? SheetTarget() => RibbonControl.Target(Workspace()) as SheetEditorControl;
+        private SheetEditorControl? SheetTarget() => Workspace()?.FocusedEditor() as SheetEditorControl;
 
         private void Note(Action<DocumentEditorControl> action)
         {
@@ -241,7 +242,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         {
             DocumentEditorControl? editor = NoteTarget();
             PageLayout? current = editor?.Page;
-            if (editor != null && current != null) DocumentToolbarControl.ChangePage(editor, current, change);
+            if (editor != null && current != null) BarMenus.ChangePage(editor, current, change);
         }
 
         private void DropNote(Control owner, Func<DocumentEditorControl, List<ContextMenuEntry>> entries)
@@ -263,7 +264,8 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             base.OnTick();
 
             WorkspaceControl? shell = Workspace();
-            if (shell == null || !shell.inspectorShown || RibbonControl.KindOf(RibbonControl.Target(shell)) is not EditorTools kind)
+            IFileEditor? editor = shell?.inspectorShown == true ? shell.FocusedEditor() : null;
+            if (editor is not (DocumentEditorControl or SheetEditorControl))
             {
                 Hide();
                 Grip()?.Hide();
@@ -272,19 +274,19 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             Show();
             Grip()?.Show();
 
-            if (kind == EditorTools.Docs)
+            if (editor is DocumentEditorControl note)
             {
                 docs.Show();
                 sheets.Hide();
-                ReflectNote(NoteTarget());
+                ReflectNote(note);
             }
             else
             {
                 sheets.Show();
                 docs.Hide();
-                ReflectSheet(SheetTarget());
+                ReflectSheet((SheetEditorControl)editor);
             }
-            ReflectLinks(RibbonControl.Target(shell));
+            ReflectLinks(editor);
         }
 
         #region ---- reflection ----
@@ -306,7 +308,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             if (shownStyle != styling)
             {
                 shownStyle = styling;
-                styleCaption.text = DocumentToolbarControl.CaptionFor(styling);
+                styleCaption.text = BarMenus.StyleCaption(styling);
             }
 
             TextAlignment? alignment = editor?.CanAlign == true ? editor.CaretBlockAlignment : null;
@@ -338,16 +340,16 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             if (shownPage == state) return;
 
             shownPage = state;
-            RibbonControl.LightCaption(paged, page?.mode == PageMode.Paged);
-            RibbonControl.LightCaption(pageless, page?.mode == PageMode.Pageless);
-            RibbonControl.LightCaption(portrait, page != null && !page.landscape);
-            RibbonControl.LightCaption(landscape, page?.landscape == true);
+            LightCaption(paged, page?.mode == PageMode.Paged);
+            LightCaption(pageless, page?.mode == PageMode.Pageless);
+            LightCaption(portrait, page != null && !page.landscape);
+            LightCaption(landscape, page?.landscape == true);
             Mark(numbersMark, page?.pageNumbers == true);
             sizeCaption.text = SizeCaption(page);
 
-            var sides = RibbonControl.MarginSides();
+            var sides = BarMenus.MarginSides();
             for (int i = 0; i < margins.Length; i++)
-                if (!margins[i].isEditing) margins[i].text = page == null ? string.Empty : RibbonControl.Mm(sides[i].Item2(page));
+                if (!margins[i].isEditing) margins[i].text = page == null ? string.Empty : BarMenus.Mm(sides[i].Item2(page));
         }
 
         private static ListShape ShapeOf(DocumentEditorControl? editor)
@@ -381,10 +383,10 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
         private static string SizeCaption(PageLayout? page)
         {
-            if (page == null || page.size == PageSize.Custom) return RibbonControl.SizeCaption(page);
+            if (page == null || page.size == PageSize.Custom) return BarMenus.PaperCaption(page);
 
             System.Numerics.Vector2 mm = page.SizePx() / PageLayout.PxPerMm;
-            return $"{page.size}, {RibbonControl.Mm(mm.X)} x {RibbonControl.Mm(mm.Y)}";
+            return $"{page.size}, {BarMenus.Mm(mm.X)} x {BarMenus.Mm(mm.Y)}";
         }
 
         private void ReflectSheet(SheetEditorControl? editor)
@@ -424,7 +426,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
             shownCell = state;
             cellName.text = SheetDocument.Address(editor.activeRow, editor.activeColumn);
-            numberCaption.text = RibbonControl.NumberCaption(format.number);
+            numberCaption.text = BarMenus.NumberCaption(format.number);
             reference.text = link;
             Mark(boldMark, format.bold);
         }
@@ -513,6 +515,41 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             button.pressed = _ => press();
             button.AddChild(mark);
             return mark;
+        }
+
+        // A fill chip; the empty hex is no fill and shows the field colour.
+        private static TabToolsControl.TabToolButton Swatch(string hex, Action press)
+        {
+            PanelControl chip = new PanelControl
+            {
+                preferredWidth = 14f,
+                preferredHeight = 14f,
+                hitTestable = false,
+                horizontalPosition = 0.5f,
+                verticalPosition = 0.5f,
+                edgeThickness = new Thickness(1f),
+                edgeRole = PaletteRole.Line
+            };
+            chip.PaintOr(string.IsNullOrEmpty(hex) ? null : hex, PaletteRole.Field);
+
+            TabToolsControl.TabToolButton button = new TabToolsControl.TabToolButton
+            {
+                preferredWidth = 20f,
+                preferredHeight = 20f,
+                verticalAlignment = VerticalAlignment.Center,
+                cornerRole = CornerRole.Control
+            };
+            button.PaintOr(null, PaletteRole.Clear);
+            button.pressed = _ => press();
+            button.AddChild(chip);
+            return button;
+        }
+
+        // Accent when on, ink when off.
+        private static void LightCaption(LabelControl caption, bool on)
+        {
+            caption.PaintOr(null, on ? PaletteRole.Accent : PaletteRole.Ink);
+            caption.InvalidateLayout();
         }
 
         private static void Mark(PanelControl mark, bool on) => mark.PaintOr(null, on ? PaletteRole.Accent : PaletteRole.Field);

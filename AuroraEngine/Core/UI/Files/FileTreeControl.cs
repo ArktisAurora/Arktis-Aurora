@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Animation;
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.UI.Containers;
 
 namespace ArctisAurora.Core.UI.Files
 {
@@ -37,6 +38,29 @@ namespace ArctisAurora.Core.UI.Files
 
         // Opens a folder without rebuilding, so a caller that is about to rebuild anyway does it once.
         protected void Expand(string path) => expanded.Add(path);
+
+        // Opens the folders down to an entry, and the entry itself when it is one, highlights it and scrolls to it.
+        public void Reveal(string path)
+        {
+            if (Directory.Exists(path)) expanded.Add(path);
+            for (int end = CutOf(path); end > RootPath.Length; end = CutOf(path[..end])) expanded.Add(path[..end]);
+            SetCurrent(path);
+            Rebuild();
+
+            int row = RowOf(path);
+            if (row < 0) return;
+
+            UIEngine.ResolveLayout();
+            for (Control? c = parent as Control; c != null; c = c.parent as Control)
+                if (c is ScrollableControl around)
+                {
+                    around.ScrollIntoView(ButtonAt(row).arrangedRect);
+                    return;
+                }
+        }
+
+        // Where a path's last part starts, its separator included.
+        private static int CutOf(string path) => path.LastIndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
 
         protected override void Press(FileObject file)
         {

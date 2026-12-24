@@ -128,8 +128,7 @@ namespace ArctisAurora.EngineWork.Rendering.Modules
                 _uiRoot = value;
                 if (value == null) return;
 
-                value.scale = UIScaling.For(window);
-                value.FitTo(window.os.windowSize);
+                UIScaling.Apply(window);
             }
         }
 

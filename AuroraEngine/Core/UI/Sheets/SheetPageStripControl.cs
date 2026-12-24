@@ -42,6 +42,11 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly Func<PointerEvent, bool> show;
         private readonly Func<PointerEvent, bool> rename;
 
+        // the page last pressed, and the work a press posts
+        private SheetPage? pressed;
+        private readonly Action showPressed;
+        private readonly Action addPage;
+
         static SheetPageStripControl() => ContextMenus.Register("sheet-page", new ContextMenu
         {
             entries =
@@ -62,6 +67,8 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             show = ShowPage;
             rename = e => e.tapCount == 2 && BeginRename(e.target);
+            showPressed = () => { if (!destroyed) editor.ShowPage(editor.document.pages.IndexOf(pressed!)); };
+            addPage = () => { if (!destroyed) editor.AddPage(); };
         }
 
         // Wires the parts to the editor whose pages they show.
@@ -72,7 +79,7 @@ namespace ArctisAurora.Core.UI.Sheets
             ((Control)FindByName("SheetPageStrip.Add")).RegisterOnPress(e =>
             {
                 if (e.button != PointerEvent.leftButton) return false;
-                editor.AddPage();
+                Engine.Post(addPage);
                 return true;
             });
 
@@ -116,7 +123,8 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out PageItem item)) return false;
 
-            Engine.Post(() => { if (!destroyed) editor.ShowPage(editor.document.pages.IndexOf(item.page)); });
+            pressed = item.page;
+            Engine.Post(showPressed);
             return true;
         }
 

@@ -7,12 +7,23 @@
 	<Parts Name="SheetGrid.Fills">
 		<Template><Panel ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
+	<!-- the cells search found something in, and the one of the picked hit -->
+	<Parts Name="SheetGrid.Found">
+		<Template><Panel Alpha="0.22" Role="Accent"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.FoundPicked">
+		<Template><Panel Alpha="0.5" Role="Accent"/></Template>
+	</Parts>
 	<Parts Name="SheetGrid.Lines">
 		<Template><Panel Role="Line"/></Template>
 	</Parts>
 	<Parts Name="SheetGrid.Cells">
 		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
 		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<!-- at the end of a cell that search finds by its result -->
+	<Parts Name="SheetGrid.Findable">
+		<Template><Icon Width="10" Height="10" Margin="0,2,0,0" Icon="find-by-result" Role="MutedInk"/></Template>
 	</Parts>
 
 	<!-- the selected range, the active cell, and the field over the cell being edited -->

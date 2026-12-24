@@ -27,6 +27,10 @@
 	<Parts Name="Gantt.Description">
 		<Template><WrappingLabel FontSize="13" Margin="0,8,8,8" Role="Ink" Bind="Text=text"/></Template>
 	</Parts>
+	<!-- round the bars of the tickets search found something in -->
+	<Parts Name="Gantt.Found">
+		<Template><Ring CornerRole="Control" EdgeThickness="2" EdgeRole="Accent"/></Template>
+	</Parts>
 	<Parts Name="Gantt.Outline">
 		<Template><Panel Role="Ink"/></Template>
 	</Parts>
@@ -41,6 +45,10 @@
 	</Parts>
 	<Parts Name="Gantt.TicketNames">
 		<Template><Label FontSize="13" Margin="0,8,0,24" Role="Ink" Bind="Text=text"/></Template>
+	</Parts>
+	<!-- round the names of the categories search found something in -->
+	<Parts Name="Gantt.FoundNames">
+		<Template><Ring EdgeThickness="2" EdgeRole="Accent"/></Template>
 	</Parts>
 
 	<!-- the date header -->

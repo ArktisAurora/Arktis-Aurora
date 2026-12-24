@@ -38,12 +38,14 @@
 	<Asset Type="UIDocumentAsset" Name="planner-ticket"   Source="XML/Documents/UI/PlannerTicket.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-category" Source="XML/Documents/UI/PlannerCategory.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="link-suggest"     Source="XML/Documents/UI/LinkSuggest.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="command-list"     Source="XML/Documents/UI/CommandList.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="note-properties"  Source="XML/Documents/UI/NoteProperties.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="locked-file"      Source="XML/Documents/UI/LockedFile.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="tex-editor"       Source="XML/Documents/UI/TexEditor.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="sheet-editor"     Source="XML/Documents/UI/SheetEditor.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-editor"   Source="XML/Documents/UI/PlannerEditor.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-tools"    Source="XML/Documents/UI/PlannerTools.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="text-size"        Source="XML/Documents/UI/TextSize.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="gantt"            Source="XML/Documents/UI/Gantt.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="calendar"         Source="XML/Documents/UI/Calendar.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-board"    Source="XML/Documents/UI/PlannerBoard.ui.axml"/>
@@ -52,6 +54,7 @@
 	<Asset Type="UIDocumentAsset" Name="sheet"            Source="XML/Documents/UI/Sheet.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="graph"            Source="XML/Documents/UI/Graph.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="table"            Source="XML/Documents/UI/Table.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="search-panel"     Source="XML/Documents/UI/SearchPanel.ui.axml"/>
 
 	<!-- context menus on the new stack, named by a control's ContextMenu attribute -->
 	<Asset Type="ContextMenuAsset" Name="view" Source="XML/Documents/Menus/View.menu.axml"/>

@@ -273,8 +273,8 @@ namespace ArctisAurora.Core.UI.Sheets
         public string raw = "";
     }
 
-    // How a cell draws; number is a .NET numeric format, null for General.
-    public readonly record struct SheetFormat(bool bold, string? fill, string? number);
+    // How a cell draws, and whether search finds its formula by the result; number is a .NET numeric format, null for General.
+    public readonly record struct SheetFormat(bool bold, string? fill, string? number, bool isFindable = false);
 
     [A_XSDType("SheetGrow", "Settings")]
     public class SheetGrowSetting : Setting

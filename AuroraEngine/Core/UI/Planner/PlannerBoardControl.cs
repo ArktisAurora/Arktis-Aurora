@@ -178,7 +178,7 @@ namespace ArctisAurora.Core.UI.Planner
                 cardStarts.Add(first);
                 foreach (PlannerTicket ticket in document.TicketsIn(category))
                     cards.Add(new CardItem(ticket));
-                columns.Add(new ColumnItem(category, category.width * Zoom, $"{category.name}  {cards.Count - first}"));
+                columns.Add(new ColumnItem(category, category.width * Zoom, $"{category.name}  {cards.Count - first}", RestEdge(category)));
             }
             cardStarts.Add(cards.Count);
 
@@ -219,6 +219,33 @@ namespace ArctisAurora.Core.UI.Planner
                 chips.Add(new CardChip(chips.Count, assignee.initials));
             card.chips.Fill<CardChip>(CollectionsMarshal.AsSpan(chips));
             card.chips.hidden = chips.Count == 0;
+            card.ShowFound(editor.IsFound(ticket, out bool isPicked), isPicked);
+        }
+
+        // Rings the cards search found something in, and edges the columns whose names it did.
+        internal void ShowFound()
+        {
+            if (columns.Count != children.Count) return;
+
+            for (int i = 0; i < columns.Count; i++)
+            {
+                if (i != markedColumn && columns[i].edge != RestEdge(columns[i].category)) SetColumn(i, columns[i].width, RestEdge(columns[i].category));
+                foreach (Entity child in Column(i).children)
+                    if (child is TicketCard card) card.ShowFound(editor.IsFound(card.ticket, out bool isPicked), isPicked);
+            }
+        }
+
+        // A column's edge while no card is dragged over it.
+        private PaletteRole RestEdge(PlannerCategory category) => editor.IsFound(category, out _) ? PaletteRole.Accent : PaletteRole.Chrome;
+
+        // Where a ticket's card or a category's heading sits; null for one not here.
+        internal LayoutRect? ScrollRect(object holder)
+        {
+            if (holder is PlannerTicket ticket) return CardOf(ticket)?.arrangedRect;
+
+            for (int i = 0; i < columns.Count; i++)
+                if (ReferenceEquals(columns[i].category, holder)) return Column(i).arrangedRect with { height = 0f };
+            return null;
         }
 
         // Shows a column at another width or with another edge.
@@ -321,7 +348,7 @@ namespace ArctisAurora.Core.UI.Planner
 
         private void Unmark()
         {
-            if (markedColumn >= 0) SetColumn(markedColumn,columns[markedColumn].width, PaletteRole.Chrome);
+            if (markedColumn >= 0) SetColumn(markedColumn, columns[markedColumn].width, RestEdge(columns[markedColumn].category));
             if (markedCard != null) markedCard.margin = new Thickness(0f);
             markedColumn = -1;
             markedCard = null;
@@ -432,6 +459,8 @@ namespace ArctisAurora.Core.UI.Planner
             // its parts, in PlannerCard.ui.axml
             internal readonly ContainerControl lines;
             internal readonly ContainerControl chips;
+            private readonly Control found;
+            private readonly Control foundPicked;
 
             private Vector2 grab;
             private bool armed;
@@ -441,6 +470,21 @@ namespace ArctisAurora.Core.UI.Planner
                 ParseXML("planner-card", this);
                 lines = (ContainerControl)FindByName("PlannerCard.Lines");
                 chips = (ContainerControl)FindByName("PlannerCard.Chips");
+                found = FindByName("PlannerCard.Found");
+                foundPicked = FindByName("PlannerCard.FoundPicked");
+            }
+
+            // Rings the card when search found something in it, more strongly for the picked hit's.
+            internal void ShowFound(bool isFound, bool isPicked)
+            {
+                Show(found, isFound && !isPicked);
+                Show(foundPicked, isFound && isPicked);
+            }
+
+            private static void Show(Control ring, bool isShown)
+            {
+                if (ring.hidden != isShown) return;
+                if (isShown) ring.Show(); else ring.Hide();
             }
 
             public override bool OnPointerPress(PointerEvent e)

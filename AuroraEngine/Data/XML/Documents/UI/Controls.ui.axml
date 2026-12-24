@@ -49,6 +49,31 @@
 		</StackPanel>
 	</ColorPicker>
 
+	<!-- the icon as it is at rest, and over it as it is while the button's panel is open -->
+	<RailButton Width="34" Height="34" HorizontalAlignment="Center" CornerRole="Control" Role="Clear" PlaysParts="true">
+		<Overlay Width="34" Height="34" HitTestable="false">
+			<Panel Name="RailButton.Lit" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="SubField" Hidden="true"/>
+			<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
+			<Icon Name="RailButton.Ink" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
+			<Icon Name="RailButton.LitInk" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Accent" Hidden="true"/>
+		</Overlay>
+	</RailButton>
+
+	<!-- a wash over each place search found, the picked one's stronger and underlined -->
+	<FindMarks HitTestable="false">
+		<Parts Name="FindMarks.Hits">
+			<Template><Panel Alpha="0.22" Role="Accent"/></Template>
+		</Parts>
+		<Parts Name="FindMarks.Picked">
+			<Template>
+				<Overlay Alpha="0">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Alpha="0.5" Role="Accent"/>
+					<Panel Height="2" HorizontalAlignment="Stretch" VerticalPos="1" Role="Accent"/>
+				</Overlay>
+			</Template>
+		</Parts>
+	</FindMarks>
+
 	<!-- the content between two rules, each on the row above the edge it marks, and over them the two halves of one
 		 round grip, cut off at the rules -->
 	<Expander>
@@ -169,8 +194,6 @@
 
 	<TabTools Orientation="Horizontal" Spacing="2" Alpha="0" Padding="0,4,0,8"/>
 
-	<NoteTools Orientation="Horizontal" Spacing="2" Alpha="0" Padding="0,4,0,8"/>
-
 	<IconTool Width="20" Height="20" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
 		<Icon Name="IconTool.Ink" Width="12" Height="12" Role="MutedInk" HitTestable="false"/>
 	</IconTool>
@@ -183,6 +206,268 @@
 	</TextTool>
 
 	<ToolLine Width="1" Height="14" Margin="0,4,0,4" VerticalAlignment="Center" Role="Line"/>
+
+	<!-- one tool of the editing bar: its two presses, what it shows while held, the tool, then the outline of one that
+		 cannot be used; the room keeps the arrow's place whether the arrow shows or not -->
+	<BarSlot Height="26" MinWidth="24" VerticalAlignment="Center">
+		<ToolButton Name="BarSlot.Press" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Clear" CornerRole="Control"/>
+		<ToolButton Name="BarSlot.More" Width="12" HorizontalPos="1" VerticalAlignment="Stretch" Role="Clear" CornerRole="Control"/>
+		<Panel Name="BarSlot.Held" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="SubField" CornerRole="Control" AccentRole="Under" HitTestable="false"/>
+		<StackPanel Orientation="Horizontal" Alpha="0" Padding="4,0" HorizontalPos="0" HitTestable="false">
+			<Icon Name="BarSlot.Icon" Width="14" Height="14" VerticalAlignment="Center" Role="Ink"/>
+			<Label Name="BarSlot.Caption" Height="20" FontSize="13" MaxLines="1" VerticalAlignment="Center" Role="Ink"/>
+			<Panel Name="BarSlot.Room" Width="9" Height="1" Alpha="0"/>
+		</StackPanel>
+		<Panel Name="BarSlot.Colour" Width="13" Height="3" Margin="0,0,3,6" HorizontalPos="0" VerticalPos="1" HitTestable="false"/>
+		<Icon Name="BarSlot.Arrow" Width="7" Height="7" Margin="0,2,0,0" HorizontalPos="1" Icon="chevron-down" Role="Ink" HitTestable="false"/>
+		<Ring Name="BarSlot.Outline" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+	</BarSlot>
+
+	<!-- the categories are filled with BarCategoryItem, the rows with BarRowItem -->
+	<EditingBar Orientation="Vertical" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line" HorizontalAlignment="Stretch" Padding="0,0,1,0">
+		<TabTools Height="28" Padding="14,0">
+			<TabTools Name="EditingBar.Always" Spacing="1" Padding="0">
+				<BarSlot Slot="Undo" Icon="undo" Height="22"/>
+				<BarSlot Slot="Redo" Icon="redo" Height="22"/>
+				<ToolLine Height="20"/>
+				<BarSlot Slot="Cut" Icon="cut" Height="22"/>
+				<BarSlot Slot="Copy" Icon="copy" Height="22"/>
+				<BarSlot Slot="Paste" Icon="paste" Menu="Beside" Height="22"/>
+				<BarSlot Slot="CopyFormatting" Icon="copy-formatting" Height="22"/>
+			</TabTools>
+			<TabTools Name="EditingBar.Categories" Spacing="20" Padding="0,0,0,20">
+				<Template When="isPicked">
+					<ToolButton VerticalAlignment="Stretch" Role="Ground" AccentRole="Under">
+						<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=name"/>
+					</ToolButton>
+				</Template>
+				<Template>
+					<ToolButton VerticalAlignment="Stretch" Role="Ground" onPress="EditingBar.Pick">
+						<Label FontSize="13" Role="MutedInk" HitTestable="false" Bind="Text=name"/>
+					</ToolButton>
+				</Template>
+			</TabTools>
+			<Panel WidthStar="1" Alpha="0" HitTestable="false"/>
+			<ToolButton Name="EditingBar.Inspector" Width="20" Height="20" VerticalAlignment="Center" Role="Clear" CornerRole="Control">
+				<Icon Name="EditingBar.InspectorInk" Width="12" Height="12" Icon="panel-right" Role="MutedInk" HitTestable="false"/>
+			</ToolButton>
+		</TabTools>
+		<Panel Height="1" Role="Line" HitTestable="false"/>
+		<TabTools Name="EditingBar.Rows" Height="38" Padding="14,0">
+			<Template When="isFormat">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Style" Text="Style" Menu="Whole" Width="74"/>
+					<BarSlot Slot="Font" Text="Font" Menu="Whole" Width="72"/>
+					<BarSlot Slot="TextSize" Text="Size" Menu="Whole" Width="44"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Bold" Icon="bold"/>
+					<BarSlot Slot="Italic" Icon="italic"/>
+					<BarSlot Slot="Underline" Icon="underline" Menu="Beside"/>
+					<BarSlot Slot="Strikethrough" Icon="strikethrough"/>
+					<BarSlot Slot="MoreText" Text="Aa" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="TextColour" Text="A" Menu="Beside"/>
+					<BarSlot Slot="Highlight" Icon="highlight" Menu="Beside"/>
+					<BarSlot Slot="ClearFormatting" Icon="clear-formatting"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="AlignLeft" Icon="align-left"/>
+					<BarSlot Slot="AlignCentre" Icon="align-center"/>
+					<BarSlot Slot="AlignRight" Icon="align-right"/>
+					<BarSlot Slot="Justify" Icon="align-justify"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Bullets" Icon="list-bullet" Menu="Beside"/>
+					<BarSlot Slot="Numbers" Icon="list-numbered" Menu="Beside"/>
+					<BarSlot Slot="Checklist" Icon="list-task" Menu="Beside"/>
+					<BarSlot Slot="LessIndent" Icon="outdent"/>
+					<BarSlot Slot="MoreIndent" Icon="indent"/>
+					<BarSlot Slot="LineSpacing" Icon="line-spacing" Menu="Whole"/>
+					<BarSlot Slot="Paragraph" Icon="paragraph" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="NumberFormat" Text="Format" Menu="Whole" Width="80"/>
+					<BarSlot Slot="FewerDecimals" Text=".0"/>
+					<BarSlot Slot="MoreDecimals" Text=".00"/>
+				</TabTools>
+			</Template>
+			<Template When="isInsert">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Table" Icon="table" Menu="Whole"/>
+					<BarSlot Slot="Picture" Icon="picture" Menu="Whole"/>
+					<BarSlot Slot="Shape" Icon="shape" Menu="Whole"/>
+					<BarSlot Slot="TextBox" Icon="text-box"/>
+					<BarSlot Slot="Chart" Icon="chart" Menu="Whole"/>
+					<BarSlot Slot="Diagram" Icon="diagram" Menu="Whole"/>
+					<BarSlot Slot="File" Icon="attach" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Formula" Icon="sigma" Menu="Beside"/>
+					<BarSlot Slot="Symbol" Icon="symbol" Menu="Whole"/>
+					<BarSlot Slot="Link" Icon="link" Menu="Whole"/>
+					<BarSlot Slot="Reference" Text="Reference" Menu="Whole"/>
+					<BarSlot Slot="Footnote" Icon="footnote" Menu="Beside"/>
+					<BarSlot Slot="Cite" Text="Cite" Menu="Whole"/>
+					<BarSlot Slot="Contents" Icon="contents" Menu="Whole"/>
+					<BarSlot Slot="Caption" Text="Caption" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Break" Text="Break" Menu="Whole"/>
+					<BarSlot Slot="Block" Text="Block" Menu="Whole"/>
+					<BarSlot Slot="Field" Icon="field" Menu="Whole"/>
+					<BarSlot Slot="Embed" Text="Embed" Menu="Whole"/>
+					<BarSlot Slot="Form" Text="Form" Menu="Whole"/>
+					<BarSlot Slot="Macro" Icon="macro" Menu="Whole"/>
+				</TabTools>
+			</Template>
+			<Template When="isTable">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="RowAbove" Icon="row-above"/>
+					<BarSlot Slot="RowBelow" Icon="row-below"/>
+					<BarSlot Slot="ColumnLeft" Icon="column-left"/>
+					<BarSlot Slot="ColumnRight" Icon="column-right"/>
+					<BarSlot Slot="DeleteCells" Icon="table-delete" Menu="Whole"/>
+					<BarSlot Slot="Cells" Text="Cells" Menu="Whole"/>
+					<BarSlot Slot="ClearCells" Text="Clear" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="MergeCells" Icon="table-merge" Menu="Beside"/>
+					<BarSlot Slot="TableSize" Text="Size" Menu="Whole"/>
+					<BarSlot Slot="HideCells" Text="Hide" Menu="Whole"/>
+					<BarSlot Slot="GroupCells" Text="Group" Menu="Beside"/>
+					<BarSlot Slot="Freeze" Text="Freeze" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Borders" Icon="borders" Menu="Whole"/>
+					<BarSlot Slot="TableStyle" Text="Style" Menu="Whole"/>
+					<BarSlot Slot="VerticalAlign" Icon="vertical-align" Menu="Whole"/>
+					<BarSlot Slot="TextDirection" Icon="text-direction" Menu="Whole"/>
+					<BarSlot Slot="WrapText" Icon="wrap-text" Menu="Beside"/>
+					<BarSlot Slot="CellMargins" Icon="cell-margins" Menu="Whole"/>
+					<BarSlot Slot="TablePlace" Text="Place" Menu="Whole"/>
+					<BarSlot Slot="ConvertTable" Text="Convert" Menu="Whole"/>
+				</TabTools>
+			</Template>
+			<Template When="isObject">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="ObjectSize" Text="Size" Menu="Whole"/>
+					<BarSlot Slot="Crop" Icon="crop" Menu="Beside"/>
+					<BarSlot Slot="Rotate" Icon="rotate" Menu="Whole"/>
+					<BarSlot Slot="ObjectWrap" Text="Wrap" Menu="Whole"/>
+					<BarSlot Slot="ObjectPlace" Text="Place" Menu="Whole"/>
+					<BarSlot Slot="Order" Icon="bring-order" Menu="Whole"/>
+					<BarSlot Slot="LineUp" Icon="line-up" Menu="Whole"/>
+					<BarSlot Slot="GroupObjects" Icon="group-objects" Menu="Beside"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Outline" Icon="shape-outline" Menu="Whole"/>
+					<BarSlot Slot="Effects" Text="Effects" Menu="Whole"/>
+					<BarSlot Slot="Adjust" Text="Adjust" Menu="Whole"/>
+					<BarSlot Slot="ObjectStyle" Text="Style" Menu="Whole"/>
+					<BarSlot Slot="ChangeObject" Text="Change" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="ShapeText" Icon="shape-text" Menu="Whole"/>
+					<BarSlot Slot="ChartData" Text="Data" Menu="Whole"/>
+					<BarSlot Slot="ChartParts" Text="Parts" Menu="Whole"/>
+					<BarSlot Slot="DiagramParts" Text="Nodes" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Description" Text="Alt text" Menu="Whole"/>
+				</TabTools>
+			</Template>
+			<Template When="isPage">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Paged" Text="Paged"/>
+					<BarSlot Slot="Pageless" Text="Pageless"/>
+					<BarSlot Slot="View" Text="View" Menu="Whole"/>
+					<BarSlot Slot="Paper" Text="Paper" Menu="Whole" Width="58"/>
+					<BarSlot Slot="Portrait" Icon="portrait"/>
+					<BarSlot Slot="Landscape" Icon="landscape"/>
+					<BarSlot Slot="Margins" Text="Margins" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Columns" Icon="columns" Menu="Whole"/>
+					<BarSlot Slot="Header" Text="Header" Menu="Whole"/>
+					<BarSlot Slot="PageNumbers" Icon="page-numbers" Menu="Whole"/>
+					<BarSlot Slot="Section" Text="Section" Menu="Whole"/>
+					<BarSlot Slot="Look" Text="Look" Menu="Whole"/>
+					<BarSlot Slot="LineNumbers" Icon="line-numbers" Menu="Whole"/>
+					<BarSlot Slot="Hyphens" Text="a-" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="PrintArea" Icon="print-area" Menu="Whole"/>
+					<BarSlot Slot="RepeatRows" Icon="repeat-rows" Menu="Whole"/>
+					<BarSlot Slot="Fit" Text="Fit" Menu="Whole"/>
+					<BarSlot Slot="Print" Icon="print" Menu="Whole"/>
+					<BarSlot Slot="SheetPage" Text="Pages" Menu="Whole"/>
+					<BarSlot Slot="Layer" Text="Layers" Menu="Whole"/>
+				</TabTools>
+			</Template>
+			<Template When="isData">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Sum" Icon="sigma" Menu="Beside"/>
+					<BarSlot Slot="Function" Text="fx" Menu="Whole"/>
+					<BarSlot Slot="Names" Text="Names" Menu="Whole"/>
+					<BarSlot Slot="FillCells" Text="Fill" Menu="Whole"/>
+					<BarSlot Slot="Trace" Text="Trace" Menu="Whole"/>
+					<BarSlot Slot="Recalculate" Icon="recalculate" Menu="Beside"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Sort" Icon="sort" Menu="Whole"/>
+					<BarSlot Slot="Filter" Icon="filter" Menu="Beside"/>
+					<BarSlot Slot="Rules" Text="Rules" Menu="Whole"/>
+					<BarSlot Slot="ColourByValue" Text="Colour by" Menu="Whole"/>
+					<BarSlot Slot="CleanUp" Text="Clean" Menu="Whole"/>
+					<BarSlot Slot="Subtotals" Text="Totals" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="PivotTable" Text="Pivot" Menu="Whole"/>
+					<BarSlot Slot="WhatIf" Text="What if" Menu="Whole"/>
+					<BarSlot Slot="Csv" Text="CSV" Menu="Whole"/>
+					<BarSlot Slot="OtherFiles" Text="Links" Menu="Whole"/>
+					<BarSlot Slot="FindByResult" Icon="find-by-result"/>
+				</TabTools>
+			</Template>
+			<Template When="isReview">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Spelling" Text="Spelling" Menu="Beside"/>
+					<BarSlot Slot="Language" Text="Language" Menu="Whole"/>
+					<BarSlot Slot="Swaps" Text="Swaps" Menu="Whole"/>
+					<BarSlot Slot="WordCount" Text="Words" Menu="Whole"/>
+					<BarSlot Slot="Accessibility" Icon="accessibility"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Comment" Icon="comment" Menu="Beside"/>
+					<BarSlot Slot="Reply" Icon="reply"/>
+					<BarSlot Slot="Resolve" Icon="resolve" Menu="Beside"/>
+					<BarSlot Slot="CommentBefore" Icon="comment-before"/>
+					<BarSlot Slot="CommentAfter" Icon="comment-after"/>
+					<BarSlot Slot="ShowComments" Text="Show" Menu="Whole"/>
+					<BarSlot Slot="Pen" Icon="pen" Menu="Beside"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="ChangeBefore" Icon="change-before"/>
+					<BarSlot Slot="ChangeAfter" Icon="change-after"/>
+					<BarSlot Slot="Accept" Text="Accept" Menu="Beside"/>
+					<BarSlot Slot="Reject" Text="Reject" Menu="Beside"/>
+					<BarSlot Slot="ShowChanges" Text="Marks" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="Protect" Text="Protect" Menu="Whole"/>
+					<BarSlot Slot="Sign" Text="Sign" Menu="Whole"/>
+				</TabTools>
+			</Template>
+			<Template When="isLatex">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="Build" Icon="build"/>
+					<BarSlot Slot="BuildOnSave" Icon="build-on-save"/>
+					<BarSlot Slot="Engine" Text="pdfLaTeX" Menu="Whole" Width="84"/>
+					<BarSlot Slot="Problems" Text="Problems" Width="76"/>
+					<BarSlot Slot="Packages" Text="Packages" Menu="Whole"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="CommentOut" Text="%"/>
+					<ToolLine Height="20"/>
+					<BarSlot Slot="SyncPreview" Icon="sync"/>
+					<BarSlot Slot="PreviewZoom" Text="Zoom" Menu="Whole" Width="58"/>
+				</TabTools>
+			</Template>
+			<Template When="isPlanner">
+				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
+					<BarSlot Slot="PlannerView" Text="View" Menu="Whole"/>
+					<BarSlot Slot="PlannerShow" Text="Show" Menu="Whole"/>
+					<BarSlot Slot="PlannerDepth" Text="Depth" Menu="Whole"/>
+					<BarSlot Slot="PlannerOnTop" Text="On top" Menu="Whole"/>
+					<BarSlot Slot="PlannerArchive" Text="Archive" Menu="Whole"/>
+					<BarSlot Slot="PlannerColour" Text="Colour" Menu="Whole"/>
+					<BarSlot Slot="PlannerZoom" Text="Zoom" Menu="Whole"/>
+				</TabTools>
+			</Template>
+		</TabTools>
+	</EditingBar>
 
 	<!-- filled with MenuItem; a hosted control goes in the box its item makes -->
 	<MenuPanel Clip="menu-open" Orientation="Vertical" Padding="4" Role="Ground" CornerRole="Popup" EdgeRole="Line" EdgeThickness="1" StopsContextMenu="true">

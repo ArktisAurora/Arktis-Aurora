@@ -3,6 +3,14 @@ using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI.Document
 {
+    // The parts of a selection's look that differ inside it.
+    [Flags]
+    internal enum SelectionMix
+    {
+        None = 0, Bold = 1, Italic = 2, Underline = 4, Strikethrough = 8, Code = 16, Highlight = 32, Font = 64, Size = 128,
+        Style = 256, Alignment = 512
+    }
+
     public partial class DocumentControl
     {
         #region ---- formulas ----
@@ -164,6 +172,53 @@ namespace ArctisAurora.Core.UI.Document
             return true;
         }
 
+        // What the selected characters and paragraphs do not all share with the first of them.
+        internal SelectionMix Mix()
+        {
+            SelectionMix mix = SelectionMix.None;
+            if (!OrderedSelection(out DocumentAddress from, out DocumentAddress to)) return mix;
+
+            CaretStyle first = default;
+            BlockControl? firstBlock = null;
+            bool hasStyle = false;
+            List<BlockControl> blocks = Blocks();
+            for (int b = from.block; b <= to.block && b < blocks.Count; b++)
+            {
+                BlockControl block = blocks[b];
+                firstBlock ??= block;
+                if (block.stylingType != firstBlock.stylingType) mix |= SelectionMix.Style;
+                if (block.alignment != firstBlock.alignment) mix |= SelectionMix.Alignment;
+
+                int start = b == from.block ? from.offset : 0;
+                int end = b == to.block ? to.offset : block.Length;
+                int at = 0;
+                for (int s = 0; s < block.spans.Count; s++)
+                {
+                    StyleSpan span = block.spans[s];
+                    int spanStart = at;
+                    at += span.count;
+                    if (at <= start || spanStart >= end || span.count == 0) continue;
+
+                    CaretStyle style = new CaretStyle(block, span, default);
+                    if (!hasStyle)
+                    {
+                        first = style;
+                        hasStyle = true;
+                        continue;
+                    }
+                    if (style.bold != first.bold) mix |= SelectionMix.Bold;
+                    if (style.italic != first.italic) mix |= SelectionMix.Italic;
+                    if (style.underline != first.underline) mix |= SelectionMix.Underline;
+                    if (style.strikethrough != first.strikethrough) mix |= SelectionMix.Strikethrough;
+                    if (style.code != first.code) mix |= SelectionMix.Code;
+                    if (style.highlightHex != first.highlightHex) mix |= SelectionMix.Highlight;
+                    if (style.fontName != first.fontName) mix |= SelectionMix.Font;
+                    if (style.fontSize != first.fontSize) mix |= SelectionMix.Size;
+                }
+            }
+            return mix;
+        }
+
         public TextStyleType CaretBlockStyling =>caretBlock?.stylingType ?? TextStyleType.Text;
 
         public TextAlignment CaretBlockAlignment => caretBlock?.alignment ?? TextAlignment.Left;
@@ -188,9 +243,6 @@ namespace ArctisAurora.Core.UI.Document
             undo?.Push(new BlockStateEdit(document, first, before, SnapshotBlocks(first, last)));
             return true;
         }
-
-        // Makes the selected paragraphs a bulleted list, or text again when the caret's paragraph is one.
-        public bool ToggleBullets() => ToggleList(ListKind.Bullet, null);
 
         // Makes the selected paragraphs a list of the kind, numbered when the marker is, or text again when the
         // caret's paragraph already is that list.

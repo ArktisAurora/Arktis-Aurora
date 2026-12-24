@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 
@@ -132,7 +133,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
         // A note highlight swatch by its caption.
         private static void Fill(string caption) =>
-            Editor()?.SetFill(Array.Find(DocumentToolbarControl.highlightOptions, option => option.caption == caption).hex);
+            Editor()?.SetFill(Array.Find(BarMenus.highlightOptions, option => option.caption == caption).hex);
         #endregion
 
         // Nearest sheet at or above the active control.

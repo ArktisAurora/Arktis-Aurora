@@ -91,6 +91,30 @@ namespace ArctisAurora.Core.UI.Menus
             return menu;
         }
 
+        // The buttons a menu and its submenus show on a control, each with the captions that lead to it; one already in is left out.
+        internal static void CollectButtons(string name, Control on, List<(ContextMenuButton button, string place)> into)
+        {
+            if (Get(name) is ContextMenu menu) CollectButtons(menu.entries, char.ToUpperInvariant(name[0]) + name[1..], on, into);
+        }
+
+        private static void CollectButtons(List<ContextMenuEntry> entries, string place, Control on, List<(ContextMenuButton button, string place)> into)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (!Shown(entries[i], on)) continue;
+
+                if (entries[i] is ContextMenuSubmenu submenu) CollectButtons(submenu.entries, $"{place} / {submenu.text}", on, into);
+                else if (entries[i] is ContextMenuButton button && !Holds(into, button)) into.Add((button, place));
+            }
+        }
+
+        private static bool Holds(List<(ContextMenuButton button, string place)> buttons, ContextMenuButton button)
+        {
+            for (int i = 0; i < buttons.Count; i++)
+                if (buttons[i].button.text == button.text && buttons[i].button.action == button.action) return true;
+            return false;
+        }
+
         // Entries from the control up, one group per menu, until a control stops the walk.
         public static List<ContextMenuEntry> Collect(Control control)
         {
@@ -130,6 +154,24 @@ namespace ArctisAurora.Core.UI.Menus
             _origin = window;
             target = on;
             Host(new ContextMenuControl(entries, 0, centered) { position = point, preferredWidth = width });
+        }
+
+        // Opens a menu at a control's foot, on its left edge, or on its right one where it would leave the window.
+        public static void OpenUnder(List<ContextMenuEntry> entries, Control on, Action? onClosed = null)
+        {
+            Close();
+            RenderWindow? window = UIEngine.WindowOf(on);
+            if (entries.Count == 0 || window?.ui.uiRoot == null) return;
+
+            _onClosed = onClosed;
+            _origin = window;
+            target = on;
+            ContextMenuControl panel = new ContextMenuControl(entries, 0);
+            Vector2 viewport = window.ui.uiRoot.arrangedRect.size;
+            float width = panel.Measure(viewport).X;
+            LayoutRect foot = on.arrangedRect;
+            panel.position = new Vector2(foot.x + width <= viewport.X ? foot.x : foot.Right - width, foot.Bottom);
+            Host(panel);
         }
 
         // Opens one level under the open panel holding the control, which stays open; like Open when none holds it.

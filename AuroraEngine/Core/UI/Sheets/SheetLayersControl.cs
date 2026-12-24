@@ -36,15 +36,33 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly Func<PointerEvent, bool> toggle;
         private readonly Func<PointerEvent, bool> edit;
 
+        // the refill a press on a row posts
+        private readonly Action sync;
+
         public SheetLayersControl(SheetEditorControl editor)
         {
             this.editor = editor;
             ControlParts.Build(this);
             rows = (ContainerControl)FindByName("SheetLayers.Rows");
-            toggle = e => PressRow(e, editor.ToggleLayer);
-            edit = e => PressRow(e, editor.EditLayer);
-            ((Control)FindByName("SheetLayers.Add")).RegisterOnPress(e => PressAction(e, editor.AddLayer));
-            ((Control)FindByName("SheetLayers.Delete")).RegisterOnPress(e => PressAction(e, editor.DeleteLayer));
+            sync = () => { if (!destroyed) Sync(); };
+            Action<SheetLayer> toggleLayer = editor.ToggleLayer;
+            Action<SheetLayer> editLayer = editor.EditLayer;
+            toggle = e => PressRow(in e, toggleLayer);
+            edit = e => PressRow(in e, editLayer);
+            Action addLayer = () =>
+            {
+                if (destroyed) return;
+                editor.AddLayer();
+                Sync();
+            };
+            Action deleteLayer = () =>
+            {
+                if (destroyed) return;
+                editor.DeleteLayer();
+                Sync();
+            };
+            ((Control)FindByName("SheetLayers.Add")).RegisterOnPress(e => PressAction(in e, addLayer));
+            ((Control)FindByName("SheetLayers.Delete")).RegisterOnPress(e => PressAction(in e, deleteLayer));
             Sync();
         }
 
@@ -68,25 +86,20 @@ namespace ArctisAurora.Core.UI.Sheets
             }
         }
 
-        private bool PressRow(PointerEvent e, Action<SheetLayer> act)
+        private bool PressRow(in PointerEvent e, Action<SheetLayer> act)
         {
             if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out LayerItem item)) return false;
 
             act(item.layer);
-            Engine.Post(() => { if (!destroyed) Sync(); });
+            Engine.Post(sync);
             return true;
         }
 
-        private bool PressAction(PointerEvent e, Action act)
+        private static bool PressAction(in PointerEvent e, Action act)
         {
             if (e.button != PointerEvent.leftButton) return false;
 
-            Engine.Post(() =>
-            {
-                if (destroyed) return;
-                act();
-                Sync();
-            });
+            Engine.Post(act);
             return true;
         }
     }

@@ -12,7 +12,8 @@
 	<KindSet Background="Light"
 			 Doc="#2F6FB3" Sheet="#3C7A3A" Planner="#A8650F" Tex="#6E4FB8" Graph="#237A7A" Folder="#B84E34"
 			 DocShade="#1F4E80" SheetShade="#275226" PlannerShade="#6E420A" TexShade="#4A3480" GraphShade="#164E4E" FolderShade="#82361F"
-			 DocInk="#FFFFFF" SheetInk="#FFFFFF" PlannerInk="#FFFFFF" TexInk="#FFFFFF" GraphInk="#FFFFFF" FolderInk="#FFFFFF">
+			 DocInk="#FFFFFF" SheetInk="#FFFFFF" PlannerInk="#FFFFFF" TexInk="#FFFFFF" GraphInk="#FFFFFF" FolderInk="#FFFFFF"
+			 Drained="#5F656D" DrainedLine="#7A808A">
 		<FolderSwatch Name="Terracotta" Fill="#C2553A" Shade="#8E3E2A" Ink="#FFFFFF" Pocket="#A54831"/>
 		<FolderSwatch Name="Ochre" Fill="#9C6B14" Shade="#724E0F" Ink="#FFFFFF" Pocket="#855B11"/>
 		<FolderSwatch Name="Moss" Fill="#5A7A2E" Shade="#425922" Ink="#FFFFFF" Pocket="#4C6827"/>
@@ -25,7 +26,8 @@
 	<KindSet Background="Dark"
 			 Doc="#6A9BDB" Sheet="#6BAF68" Planner="#D99A45" Tex="#9C83DA" Graph="#4FB3B0" Folder="#DB7458"
 			 DocShade="#3C6AA6" SheetShade="#3F7A3D" PlannerShade="#9A6420" TexShade="#6A52A8" GraphShade="#2C7C7A" FolderShade="#A2482F"
-			 DocInk="#15171B" SheetInk="#15171B" PlannerInk="#15171B" TexInk="#15171B" GraphInk="#15171B" FolderInk="#15171B">
+			 DocInk="#15171B" SheetInk="#15171B" PlannerInk="#15171B" TexInk="#15171B" GraphInk="#15171B" FolderInk="#15171B"
+			 Drained="#9AA1AC" DrainedLine="#7D8693">
 		<FolderSwatch Name="Terracotta" Fill="#DB7458" Shade="#A05540" Ink="#15171B" Pocket="#BA634B"/>
 		<FolderSwatch Name="Ochre" Fill="#D2A24A" Shade="#997636" Ink="#15171B" Pocket="#B28A3F"/>
 		<FolderSwatch Name="Moss" Fill="#93B862" Shade="#6B8648" Ink="#15171B" Pocket="#7D9C53"/>

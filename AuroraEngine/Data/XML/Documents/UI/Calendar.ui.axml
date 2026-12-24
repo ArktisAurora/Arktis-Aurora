@@ -67,6 +67,10 @@
 	<Parts Name="Calendar.CardTexts">
 		<Template><WrappingLabel FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
 	</Parts>
+	<!-- round the blocks of the tickets search found something in -->
+	<Parts Name="Calendar.Found">
+		<Template><Ring CornerRole="Control" EdgeThickness="2" EdgeRole="Accent"/></Template>
+	</Parts>
 	<Parts Name="Calendar.Outline">
 		<Template><Panel Role="Ink"/></Template>
 	</Parts>

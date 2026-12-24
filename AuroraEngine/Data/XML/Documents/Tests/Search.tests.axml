@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<TestSuite xmlns="http://arctisaurora/AuroraTestTypes"
+		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
+	<Test Action="Search.NameOrder"/>
+	<Test Action="Search.NamesFollowDisk"/>
+	<Test Action="Search.Folding"/>
+	<Test Action="Search.Switches"/>
+	<Test Action="Search.Patterns"/>
+	<Test Action="Search.KeepsShown"/>
+</TestSuite>

@@ -1,0 +1,115 @@
+using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Sheets;
+using ArctisAurora.Core.UI.Text;
+
+namespace ArctisAurora.Core.UI.EditingBar
+{
+    // The bar over a sheet.
+    internal sealed class SheetBar : BarFunctions
+    {
+        private static readonly (string, string)[] csvFilters = { ("CSV", "*.csv") };
+
+        private readonly SheetEditorControl editor;
+
+        // the sheet and its active cell, read once a tick
+        private bool hasSheet;
+        private bool canStyle;
+        private SheetFormat format;
+
+        // what turns a CSV into a sheet in this bar's app
+        private Action? convertCsv;
+
+        public SheetBar(SheetEditorControl editor) => this.editor = editor;
+
+        internal override void Refresh(EditingBarControl bar)
+        {
+            convertCsv = bar.convertCsv;
+            hasSheet = editor.document != null;
+            canStyle = hasSheet && !editor.editing;
+            format = canStyle ? editor.page.Format(editor.activeRow, editor.activeColumn) : default;
+        }
+
+        internal override SlotState StateOf(BarSlot slot)
+        {
+            switch (slot)
+            {
+                case BarSlot.Undo or BarSlot.Redo: return Use(canStyle, SlotUse.One);
+                case BarSlot.Cut or BarSlot.Copy: return Use(hasSheet, SlotUse.One);
+                case BarSlot.Paste: return Use(hasSheet, canStyle ? SlotUse.Many : SlotUse.One);
+
+                case BarSlot.Bold: return canStyle ? new SlotState(SlotUse.One, format.bold) : default;
+                case BarSlot.Highlight: return canStyle ? new SlotState(SlotUse.Many, format.fill != null, null, BarMenus.lastHighlight) : default;
+                case BarSlot.NumberFormat: return canStyle ? new SlotState(SlotUse.Many, false, BarMenus.NumberCaption(format.number)) : default;
+
+                case BarSlot.RowAbove or BarSlot.ColumnLeft or BarSlot.ClearCells or BarSlot.Sum or BarSlot.Function: return Use(canStyle, SlotUse.One);
+                case BarSlot.SheetPage or BarSlot.Layer: return Use(hasSheet, SlotUse.One);
+                case BarSlot.FindByResult: return canStyle ? new SlotState(SlotUse.One, format.isFindable) : default;
+                case BarSlot.Csv: return Use(hasSheet, editor.document?.isCsv == true && convertCsv == null ? SlotUse.One : SlotUse.Many);
+
+                default: return default;
+            }
+        }
+
+        private static SlotState Use(bool can, SlotUse use) => can ? new SlotState(use) : default;
+
+        internal override void Run(BarSlot slot)
+        {
+            switch (slot)
+            {
+                case BarSlot.Undo: editor.On(editor.Undo); break;
+                case BarSlot.Redo: editor.On(editor.Redo); break;
+                case BarSlot.Cut: editor.On(TextInputActions.Cut); break;
+                case BarSlot.Copy: editor.On(TextInputActions.Copy); break;
+                case BarSlot.Paste: editor.On(SheetActions.PasteLink); break;
+
+                case BarSlot.Bold: editor.On(editor.ToggleBold); break;
+                case BarSlot.Highlight: editor.On(() => editor.SetFill(BarMenus.lastHighlight)); break;
+
+                case BarSlot.RowAbove: editor.On(() => editor.Insert(false)); break;
+                case BarSlot.ColumnLeft: editor.On(() => editor.Insert(true)); break;
+                case BarSlot.ClearCells: editor.On(editor.Clear); break;
+                case BarSlot.Sum: editor.On(editor.AutoSum); break;
+                case BarSlot.Function: editor.FocusFormula(); break;
+
+                case BarSlot.SheetPage: editor.On(editor.AddPage); break;
+                case BarSlot.Layer: editor.On(editor.AddLayer); break;
+                case BarSlot.FindByResult: editor.On(editor.ToggleFindable); break;
+                case BarSlot.Csv: ExportCsv(); break;
+            }
+        }
+
+        internal override List<ContextMenuEntry> Menu(BarSlot slot)
+        {
+            switch (slot)
+            {
+                case BarSlot.Paste:
+                    return new List<ContextMenuEntry>
+                    {
+                        new ContextMenuButton("Reference to each cell", () => editor.On(SheetActions.PasteLink)),
+                        new ContextMenuButton("Values only", () => editor.On(TextInputActions.Paste))
+                    };
+                case BarSlot.Highlight: return BarMenus.FillEntries(editor);
+                case BarSlot.NumberFormat: return BarMenus.NumberEntries(() => editor);
+                case BarSlot.Csv:
+                    List<ContextMenuEntry> entries = new List<ContextMenuEntry>(2);
+                    if (editor.document?.isCsv != true) entries.Add(new ContextMenuButton("Import CSV...", ImportCsv));
+                    entries.Add(new ContextMenuButton("Export page as CSV", ExportCsv));
+                    if (editor.document?.isCsv == true && convertCsv != null) entries.Add(new ContextMenuButton("Convert CSV to sheet", convertCsv));
+                    return entries;
+                default: return base.Menu(slot);
+            }
+        }
+
+        private void ExportCsv() => editor.On(() => editor.ExportPage(editor.pageIndex));
+
+        private void ImportCsv()
+        {
+            string start = editor.path != null ? Path.GetDirectoryName(editor.path)! : string.Empty;
+            FilePicker.Pick(UIEngine.WindowOf(editor), start, csvFilters, picked =>
+            {
+                if (picked != null && !editor.destroyed) editor.On(() => editor.ImportPage(picked));
+            });
+        }
+    }
+}

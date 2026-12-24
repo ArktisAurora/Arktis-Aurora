@@ -106,6 +106,8 @@
       <xs:enumeration value="SheetEditor" />
       <xs:enumeration value="SheetLayers" />
       <xs:enumeration value="SheetPageStrip" />
+      <xs:enumeration value="SearchHits" />
+      <xs:enumeration value="SearchPanel" />
       <xs:enumeration value="Calendar" />
       <xs:enumeration value="GanttChart" />
       <xs:enumeration value="AttachmentKind" />
@@ -115,7 +117,6 @@
       <xs:enumeration value="LinksPanel" />
       <xs:enumeration value="LockedFile" />
       <xs:enumeration value="NoteProperties" />
-      <xs:enumeration value="NoteTools" />
       <xs:enumeration value="Sealed" />
       <xs:enumeration value="Toc" />
       <xs:enumeration value="MenuPanel" />
@@ -126,11 +127,14 @@
       <xs:enumeration value="ContextSubmenu" />
       <xs:enumeration value="MenuButton" />
       <xs:enumeration value="GraphEditor" />
+      <xs:enumeration value="BarTool" />
+      <xs:enumeration value="SlotMenu" />
+      <xs:enumeration value="BarSlot" />
+      <xs:enumeration value="EditingBar" />
       <xs:enumeration value="ListMarker" />
       <xs:enumeration value="Run" />
       <xs:enumeration value="DocumentEditor" />
       <xs:enumeration value="DocumentPage" />
-      <xs:enumeration value="DocumentToolbar" />
       <xs:enumeration value="Document" />
       <xs:enumeration value="TextStyleType" />
       <xs:enumeration value="TextAlignment" />
@@ -148,6 +152,7 @@
       <xs:enumeration value="Button" />
       <xs:enumeration value="CheckBox" />
       <xs:enumeration value="ColorPicker" />
+      <xs:enumeration value="CommandBox" />
       <xs:enumeration value="Console" />
       <xs:enumeration value="Dropdown" />
       <xs:enumeration value="Icon" />
@@ -172,9 +177,10 @@
       <xs:enumeration value="Panel" />
       <xs:enumeration value="Parts" />
       <xs:enumeration value="Reveal" />
-      <xs:enumeration value="Ribbon" />
       <xs:enumeration value="ScrollDirection" />
       <xs:enumeration value="Scrollable" />
+      <xs:enumeration value="SideRail" />
+      <xs:enumeration value="RailButton" />
       <xs:enumeration value="Splitter" />
       <xs:enumeration value="SplitView" />
       <xs:enumeration value="StackPanel" />
@@ -198,6 +204,7 @@
       <xs:enumeration value="PlannerScroll" />
       <xs:enumeration value="PropertyRow" />
       <xs:enumeration value="MenuRow" />
+      <xs:enumeration value="FindMarks" />
       <xs:enumeration value="ExpanderGrip" />
       <xs:enumeration value="Orientation" />
       <xs:enumeration value="TabClose" />
