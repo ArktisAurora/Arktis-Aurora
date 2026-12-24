@@ -23,6 +23,9 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         // What the editing bar's tools do with this editor; null for one that uses none of them.
         BarFunctions? bar => null;
 
+        // Whether the window has its editing bar while this editor is focused.
+        bool hasBar => true;
+
         // What search looks through while this editor is focused; null for one it cannot.
         IFindable? findable => null;
 

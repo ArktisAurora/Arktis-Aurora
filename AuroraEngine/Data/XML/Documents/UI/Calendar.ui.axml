@@ -2,7 +2,7 @@
 <!-- A planner's calendar. Each Parts is one kind of thing it draws, a later one over an earlier; the calendar places
 	 them, and only what is in view has one. A block is painted with its ticket's colour, over the black written here. -->
 <Calendar ContextMenu="planner" StopsContextMenu="true"
-		  GutterWidth="56" HeaderHeight="24" LaneHeight="22" HourHeight="48" CellHeader="20" ChipHeight="18" LabelHeight="18"
+		  GutterWidth="56" DayNameWidth="60" HeaderHeight="24" LaneHeight="22" HourHeight="48" CellHeader="20" ChipHeight="18" LabelHeight="18"
 		  BlockInset="2" MinBlockHeight="4" LineWidth="1" NowWidth="2" DotSize="8" OutlineWidth="2" GripSize="6"
 		  SlideRate="0.25" SnapSeconds="0.15" LaneSeconds="0.08">
 

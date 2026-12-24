@@ -71,6 +71,8 @@ namespace ArctisAurora.Core.UI.Planner
         // the grid, at 100% content zoom
         [A_XSDElementProperty("GutterWidth", "UI", "Width of the column of hours in pixels.")]
         public float gutterWidth;
+        [A_XSDElementProperty("DayNameWidth", "UI", "Narrowest a day's column shows its weekday beside its number, in pixels.")]
+        public float dayNameWidth;
         [A_XSDElementProperty("HeaderHeight", "UI", "Height of the row of day names in pixels.")]
         public float headerHeight;
         [A_XSDElementProperty("LaneHeight", "UI", "Height of one lane of the all-day strip in pixels.")]
@@ -655,12 +657,13 @@ namespace ArctisAurora.Core.UI.Planner
             headerGround.Arrange(new LayoutRect(view.x, view.y, view.width, TopHeight));
             lines.Next().Arrange(new LayoutRect(view.x, view.y + HeaderSize - lineWidth, view.width, lineWidth));
             lines.Next().Arrange(new LayoutRect(view.x, pinned - lineWidth, view.width, lineWidth));
+            string nameFormat = columnWidth >= dayNameWidth * Zoom ? "ddd d" : "%d";
             for (int d = 0; d < Shown; d++)
             {
                 DateTime day = start.AddDays(d);
                 bool startsWeek = (d - weekStart) % 7 == 0;
                 bool isToday = day == now.Date;
-                Control name = dayNames.Next(new HeaderName(day.ToString("ddd d", CultureInfo.InvariantCulture), startsWeek ? PaletteRole.MutedInk : PaletteRole.Ink, startsWeek, isToday));
+                Control name = dayNames.Next(new HeaderName(day.ToString(nameFormat, CultureInfo.InvariantCulture), startsWeek ? PaletteRole.MutedInk : PaletteRole.Ink, startsWeek, isToday));
                 LayoutRect cell = new LayoutRect(ColumnX(d), view.y, columnWidth, HeaderSize);
                 if (editor.pickedDay == DateOnly.FromDateTime(day)) pickedName.Next().Arrange(cell);
                 if (isToday) PartsControl.PlaceBox(name, cell, 0.5f);

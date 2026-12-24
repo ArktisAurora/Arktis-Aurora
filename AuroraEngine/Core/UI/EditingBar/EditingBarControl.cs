@@ -5,6 +5,7 @@ using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.EngineWork;
 
 namespace ArctisAurora.Core.UI.EditingBar
 {
@@ -49,7 +50,7 @@ namespace ArctisAurora.Core.UI.EditingBar
     }
 
     // The window's one editing bar: the tools always in view and the categories, over the picked category's tools,
-    // acting on the focused pane's editor.
+    // acting on the focused pane's editor. In a <Reveal> it slides shut while that pane has no editor with a bar.
     [A_XSDType("EditingBar", "UI")]
     public sealed class EditingBarControl : StackPanelControl
     {
@@ -104,7 +105,10 @@ namespace ArctisAurora.Core.UI.EditingBar
             int wanted = Math.Max(0, Array.IndexOf(categories, shell?.ribbonCategory));
             if (wanted != picked) Pick(wanted);
 
-            functions = shell?.FocusedEditor()?.bar;
+            IFileEditor? editor = shell?.FocusedEditor();
+            if (parent is RevealControl reveal && InputHandler.instance.primaryPointer is not { down: not 0 }) reveal.Slide(editor is { hasBar: true });
+
+            functions = editor?.bar;
             functions?.Refresh(this);
             for (int i = 0; i < slots.Count; i++)
                 slots[i].Show(functions != null ? functions.StateOf(slots[i].slot) : default);

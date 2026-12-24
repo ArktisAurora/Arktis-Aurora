@@ -849,7 +849,8 @@
 					<Icon Icon="chevron-right" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
 				</Overlay>
 			</ToolButton>
-			<Label Name="AppCalendar.Range" WidthStar="1" Height="28" Margin="8,0" FontSize="16" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+			<Panel Width="2" Height="28" Alpha="0"/>
+			<Label Name="AppCalendar.Range" WidthStar="1" Height="28" FontSize="16" MaxLines="1" HorizontalPos="0" Role="Ink"/>
 			<Label Text="New tasks go to" Height="28" FontSize="13" Role="MutedInk"/>
 			<ToolButton Name="AppCalendar.NewTasks" Height="28" Padding="10,0" CornerRole="Control" Role="Ground" HoverClip="underline" EdgeRole="Accent">
 				<StackPanel Orientation="Horizontal" Alpha="0" Spacing="6" HitTestable="false">

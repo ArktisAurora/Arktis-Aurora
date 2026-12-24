@@ -4,7 +4,6 @@ using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
-using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
@@ -421,8 +420,6 @@ namespace ArctisAurora.Core.UI.Planner
             }
         }
 
-        internal bool canUndo => Edited is { isWritable: true };
-
         public void Undo() => Edited?.Undo();
 
         public void Redo() => Edited?.Redo();
@@ -451,7 +448,7 @@ namespace ArctisAurora.Core.UI.Planner
         #region ---- tab ----
         public string? path => null;
         public bool isDirty => false;
-        public BarFunctions? bar => field ??= new AppCalendarBar(this);
+        public bool hasBar => false;
 
         public void Save() { }
 
