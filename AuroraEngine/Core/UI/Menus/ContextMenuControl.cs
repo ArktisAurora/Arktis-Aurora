@@ -18,6 +18,10 @@ namespace ArctisAurora.Core.UI.Menus
         public readonly bool isLine;
         public readonly bool isContent;
         public readonly bool isSubmenu;
+        public readonly bool isField;
+        public readonly bool isCheck;
+        public readonly bool isChoices;
+        public readonly bool isTitle;
         public readonly bool isCentered;
 
         public object Key => index;
@@ -29,7 +33,19 @@ namespace ArctisAurora.Core.UI.Menus
             isLine = entry is ContextMenuLine;
             isContent = entry is ContextMenuContent;
             isSubmenu = entry is ContextMenuSubmenu;
-            text = entry is ContextMenuSubmenu submenu ? submenu.text : entry is ContextMenuButton button ? button.text : "";
+            isField = entry is ContextMenuField;
+            isCheck = entry is ContextMenuCheck;
+            isChoices = entry is ContextMenuChoices;
+            isTitle = entry is ContextMenuTitle;
+            text = entry switch
+            {
+                ContextMenuSubmenu submenu => submenu.text,
+                ContextMenuButton button => button.text,
+                ContextMenuField field => field.text,
+                ContextMenuCheck check => check.text,
+                ContextMenuTitle title => title.text,
+                _ => ""
+            };
         }
     }
 
@@ -67,8 +83,29 @@ namespace ArctisAurora.Core.UI.Menus
             for (int i = 0; i < shown.Length; i++)
             {
                 if (children[i] is Row row) row.entry = entries[i];
+                else if (children[i] is MenuFieldControl field) field.Attach(entries[i]);
+                else if (children[i] is MenuChoicesControl choices) choices.Attach((ContextMenuChoices)entries[i]);
                 else if (entries[i] is ContextMenuContent hosted) children[i].AddChild(hosted.content);
             }
+        }
+
+        // Reads every row's value again, but not into a box being typed in.
+        internal void Reflect()
+        {
+            for (int i = 0; i < children.Count; i++)
+            {
+                if (children[i] is MenuFieldControl field) field.Reflect();
+                else if (children[i] is MenuChoicesControl choices) choices.Reflect();
+            }
+        }
+
+        // The panel a control sits in.
+        internal static ContextMenuControl? Of(Control? control)
+        {
+            for (Control? c = control; c != null; c = c.parent as Control)
+                if (c is ContextMenuControl panel) return panel;
+
+            return null;
         }
 
         // At its own position and size, whatever box the root offers, slid up by the unrevealed part and cut at its anchor.

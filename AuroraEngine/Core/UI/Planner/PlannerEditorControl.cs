@@ -6,34 +6,15 @@ using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Windows;
-using ArctisAurora.EngineWork;
 using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Planner
 {
     public enum PlannerView { Gantt, Board, Calendar }
 
-    // One choice of a pick-one track; value is its place in the enum the track picks from.
-    public readonly struct ChoiceItem : IListItem
-    {
-        public readonly int value;
-        public readonly string text;
-        public readonly PaletteRole ground;
-        public readonly PaletteRole ink;
-
-        public object Key => text;
-
-        public ChoiceItem(int value, string text, bool isLit)
-        {
-            this.value = value;
-            this.text = text;
-            ground = isLit ? PaletteRole.Surface : PaletteRole.Clear;
-            ink = isLit ? PaletteRole.Ink : PaletteRole.MutedInk;
-        }
-    }
-
-    // One open planner: a toolbar over the Gantt chart or the board, and the file behind them.
+    // One open planner: the Gantt chart, the board or the calendar, and the file behind them.
     [A_XSDType("PlannerEditor", "UI")]
     public sealed class PlannerEditorControl : StackPanelControl, IFileEditor, IFindable
     {
@@ -70,30 +51,12 @@ namespace ArctisAurora.Core.UI.Planner
         public PlannerBoardControl? board { get; private set; }
         public CalendarControl? calendar { get; private set; }
 
-        // the tab-row tools and their buttons, lit for the shown view, zoom and span
-        public Control tools { get; }
-        private static readonly string[] viewNames = Enum.GetNames<PlannerView>();
-        private static readonly string[] zoomNames = Enum.GetNames<PlannerZoom>();
-        private static readonly string[] spanNames = Enum.GetNames<CalendarSpan>();
-        private readonly ContainerControl views;
-        private readonly ContainerControl zooms;
-        private readonly ContainerControl spans;
-        private readonly Control[] steps;
-        private readonly Control addButton;
-        private readonly Control addCategoryButton;
+        public BarFunctions? bar => field ??= new PlannerBar(this);
 
-        // what a press in each track does
-        private readonly Func<PointerEvent, bool> pickView;
-        private readonly Func<PointerEvent, bool> pickZoom;
-        private readonly Func<PointerEvent, bool> pickSpan;
-
-        // the choice last pressed in each track, and the work that press posts
-        private int pickedView;
-        private int pickedZoom;
-        private int pickedSpan;
-        private readonly Action showPickedView;
-        private readonly Action setPickedZoom;
-        private readonly Action showPickedSpan;
+        // how many views, zooms and spans there are, against a stored one out of range
+        private static readonly int viewCount = Enum.GetValues<PlannerView>().Length;
+        private static readonly int zoomCount = Enum.GetValues<PlannerZoom>().Length;
+        private static readonly int spanCount = Enum.GetValues<CalendarSpan>().Length;
 
         // honoured at the end of the scroller's Arrange
         private SessionTab? pendingView;
@@ -107,27 +70,6 @@ namespace ArctisAurora.Core.UI.Planner
             PlannerScroller viewport = (PlannerScroller)FindByName("PlannerEditor.Scroll");
             viewport.editor = this;
             scroller = viewport;
-
-            tools = new TabToolsControl();
-            ParseXML("planner-tools", tools);
-            views = (ContainerControl)tools.FindByName("PlannerTools.Views");
-            zooms = (ContainerControl)tools.FindByName("PlannerTools.Zooms");
-            spans = (ContainerControl)tools.FindByName("PlannerTools.Spans");
-            showPickedView = () => { if (!destroyed) ShowView((PlannerView)pickedView); };
-            setPickedZoom = () => { if (!destroyed) SetZoom((PlannerZoom)pickedZoom); };
-            showPickedSpan = () => { if (!destroyed) ShowSpan((CalendarSpan)pickedSpan); };
-            pickView = e => Pick(in e, ref pickedView, showPickedView);
-            pickZoom = e => Pick(in e, ref pickedZoom, setPickedZoom);
-            pickSpan = e => Pick(in e, ref pickedSpan, showPickedSpan);
-
-            addButton = Tool("PlannerTools.AddTicket", AddTicket);
-            addCategoryButton = Tool("PlannerTools.AddCategory", AddCategory);
-            steps = new Control[]
-            {
-                Tool("PlannerTools.Back", () => Step(-1)),
-                Tool("PlannerTools.Today", GoToday),
-                Tool("PlannerTools.Forward", () => Step(1))
-            };
         }
 
         public void LoadPath(string nameOrPath)
@@ -151,7 +93,6 @@ namespace ArctisAurora.Core.UI.Planner
         public override void OnDestroy()
         {
             Release();
-            tools.Destroy();
             base.OnDestroy();
         }
 
@@ -203,7 +144,6 @@ namespace ArctisAurora.Core.UI.Planner
                 pendingTop = MorningTop();
             }
             scroller.SetScrollOffset(Vector2.Zero);
-            Light();
         }
 
         // The day grid's scroll that shows 07:00 at the top.
@@ -252,7 +192,6 @@ namespace ArctisAurora.Core.UI.Planner
             zoom = level;
             chart?.RowsChanged();
             scroller.InvalidateArrange();
-            Light();
         }
 
         // Day and Week open the grid at 07:00 when they follow Month.
@@ -264,7 +203,6 @@ namespace ArctisAurora.Core.UI.Planner
             unsnapped = false;
             calendar?.Changed();
             scroller.InvalidateArrange();
-            Light();
         }
 
         // A day, a week or a month back or forward.
@@ -314,9 +252,9 @@ namespace ArctisAurora.Core.UI.Planner
             calendar?.Changed();
         }
 
-        // Opens the ticket popup for a new ticket under the toolbar button.
+        // Opens the ticket popup for a new ticket at the planner's top left.
         public void AddTicket() =>
-            PlannerTicketPopup.Open(this, addButton, new Vector2(addButton.arrangedRect.x, addButton.arrangedRect.Bottom), null);
+            PlannerTicketPopup.Open(this, this, new Vector2(arrangedRect.x, arrangedRect.y), null);
 
         // Opens the ticket popup on the selected ticket, under its bar or block.
         public void EditSelected()
@@ -417,11 +355,12 @@ namespace ArctisAurora.Core.UI.Planner
             pickedCategory = category;
             pickedFrom = from;
             pickedAt = point;
+            UIEngine.SetActiveControl(from);
         }
 
-        // Opens the category popup for a new category under the toolbar button.
+        // Opens the category popup for a new category at the planner's top left.
         public void AddCategory() =>
-            PlannerCategoryPopup.Open(this, addCategoryButton, new Vector2(addCategoryButton.arrangedRect.x, addCategoryButton.arrangedRect.Bottom), null);
+            PlannerCategoryPopup.Open(this, this, new Vector2(arrangedRect.x, arrangedRect.y), null);
 
         // Opens the category popup on the category last pressed on, where it was pressed.
         public void EditPickedCategory()
@@ -640,59 +579,6 @@ namespace ArctisAurora.Core.UI.Planner
         }
         #endregion
 
-        #region ---- toolbar ----
-        // A named tool, acting on a left press.
-        private Control Tool(string part, Action press)
-        {
-            Control tool = (Control)tools.FindByName(part);
-            tool.RegisterOnPress(e =>
-            {
-                if (e.button != PointerEvent.leftButton) return false;
-                press();
-                return true;
-            });
-            return tool;
-        }
-
-        // Keeps the choice a left press in a track landed on and posts what applies it.
-        private static bool Pick(in PointerEvent e, ref int picked, Action apply)
-        {
-            if (e.button != PointerEvent.leftButton || !ItemList.TryItem(e.target, out ChoiceItem choice)) return false;
-
-            picked = choice.value;
-            Engine.Post(apply);
-            return true;
-        }
-
-        private void Light()
-        {
-            Light(views, viewNames, (int)view, pickView);
-            Light(zooms, zoomNames, (int)zoom, pickZoom);
-            Light(spans, spanNames, (int)span, pickSpan);
-            ShowIf(zooms, view == PlannerView.Gantt);
-            ShowIf(spans, view == PlannerView.Calendar);
-            for (int i = 0; i < steps.Length; i++)
-                ShowIf(steps[i], view == PlannerView.Calendar);
-        }
-
-        private static void ShowIf(Control tool, bool shown)
-        {
-            if (shown) tool.Show();
-            else tool.Hide();
-        }
-
-        // Shows a track's choices with one of them lit.
-        private static void Light(ContainerControl track, string[] names, int lit, Func<PointerEvent, bool> pick)
-        {
-            ChoiceItem[] items = new ChoiceItem[names.Length];
-            for (int i = 0; i < items.Length; i++)
-                items[i] = new ChoiceItem(i, names[i], i == lit);
-            track.Fill<ChoiceItem>(items);
-            for (int i = 0; i < items.Length; i++)
-                ((Control)track.children[i]).RegisterOnPress(pick);
-        }
-        #endregion
-
         #region ---- view ----
         // View, zoom, span, day, scroll: TopBlock, CaretBlock, AnchorBlock, TopOffset, ScrollX/TopDelta.
         public SessionTab ViewState()
@@ -713,10 +599,10 @@ namespace ArctisAurora.Core.UI.Planner
 
         public void RestoreView(SessionTab restored)
         {
-            if (restored.caretBlock >= 0 && restored.caretBlock < zoomNames.Length) zoom = (PlannerZoom)restored.caretBlock;
-            if (restored.anchorBlock >= 0 && restored.anchorBlock < spanNames.Length) span = (CalendarSpan)restored.anchorBlock;
+            if (restored.caretBlock >= 0 && restored.caretBlock < zoomCount) zoom = (PlannerZoom)restored.caretBlock;
+            if (restored.anchorBlock >= 0 && restored.anchorBlock < spanCount) span = (CalendarSpan)restored.anchorBlock;
             anchorDay = restored.topOffset > 0 ? DateOnly.FromDayNumber(restored.topOffset) : null;
-            if (restored.topBlock >= 0 && restored.topBlock < viewNames.Length) view = (PlannerView)restored.topBlock;
+            if (restored.topBlock >= 0 && restored.topBlock < viewCount) view = (PlannerView)restored.topBlock;
             if (document != null) Build();
 
             pendingView = restored;

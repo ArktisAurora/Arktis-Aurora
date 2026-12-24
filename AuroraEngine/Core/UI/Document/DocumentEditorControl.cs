@@ -516,10 +516,15 @@ namespace ArctisAurora.Core.UI.Document
 
             using (BeginStep("Formatting"))
                 if (content.ApplyStyle(delta)) MarkDirty();
+            WarnLostFont(delta);
         }
 
         // Nothing is written, so there is no step and no dirty note until the next character.
-        public void ArmStyle(StyleDelta delta) => content?.ArmStyle(delta);
+        public void ArmStyle(StyleDelta delta)
+        {
+            content?.ArmStyle(delta);
+            WarnLostFont(delta);
+        }
 
         public void DisarmStyle() => content?.DisarmStyle();
 
@@ -538,6 +543,24 @@ namespace ArctisAurora.Core.UI.Document
 
             using (BeginStep("Formatting"))
                 if (content.ApplyStyleTo(from, to, delta)) MarkDirty();
+            WarnLostFont(delta);
+        }
+
+        // a Markdown file, which keeps less than a note can show
+        internal bool IsMarkdown => Kind == FileKind.Markdown && !Source;
+
+        private void WarnLostFont(StyleDelta delta)
+        {
+            if (delta.fontSize.HasValue || delta.fontName != null || delta.variant != null) WarnLost("fonts and sizes");
+        }
+
+        // Says once per open Markdown file that a change just made will not be saved.
+        private void WarnLost(string what)
+        {
+            if (!IsMarkdown || session.warnedLost || ConfirmWindow.isOpen || UIEngine.WindowOf(this) is not RenderWindow window) return;
+
+            session.warnedLost = true;
+            ConfirmWindow.Ask(window, $"A Markdown file cannot keep {what}. This change will not be saved.", null, ("OK", _ => { }));
         }
 
         public void SetBlockStyling(TextStyleType type)
@@ -550,8 +573,8 @@ namespace ArctisAurora.Core.UI.Document
 
         public TextAlignment CaretBlockAlignment => content?.CaretBlockAlignment ?? TextAlignment.Left;
 
-        // Markdown and plain text have no way to write it, so only .axml notes align.
-        public bool CanAlign => content != null && !Source && !(Kind is FileKind.Markdown or FileKind.PlainText);
+        // Plain text has no paragraphs to align.
+        public bool CanAlign => content != null && !Source && Kind != FileKind.PlainText;
 
         public void SetAlignment(TextAlignment alignment)
         {
@@ -559,6 +582,23 @@ namespace ArctisAurora.Core.UI.Document
 
             using (BeginStep("Alignment"))
                 if (content.SetBlockAlignment(alignment)) MarkDirty();
+            if (alignment != TextAlignment.Left) WarnLost("alignment");
+        }
+
+        internal bool SelectedParagraphs(out int first, out int last)
+        {
+            first = last = -1;
+            return content != null && content.SelectedParagraphs(out first, out last);
+        }
+
+        // Changes the spacing or indents of a run of paragraphs as one step.
+        internal void ChangeParagraphs(int first, int last, Action<NoteBlock> change)
+        {
+            if (!CanAlign || !Writable) return;
+
+            using (BeginStep("Paragraph"))
+                if (content.ChangeParagraphs(first, last, change)) MarkDirty();
+            WarnLost("paragraph spacing and indents");
         }
 
         public void ToggleBullets(ListMarker marker = ListMarker.Disc)
@@ -591,6 +631,7 @@ namespace ArctisAurora.Core.UI.Document
 
             using (BeginStep("Sorted task list"))
                 if (content.ToggleList(ListKind.SortedTask, null)) MarkDirty();
+            if (content.caretBlock?.listKind == ListKind.SortedTask) WarnLost("a checklist that sorts itself");
         }
 
         // Re-sorts the sorted checklist under the caret by the current setting.
@@ -716,6 +757,24 @@ namespace ArctisAurora.Core.UI.Document
                 if (content.SetPictureCollision(collision)) MarkDirty();
         }
 
+        // The selected picture's size, its file's own size and its turn in degrees, in pixels at 100% zoom.
+        internal bool PictureLook(out Vector2 size, out Vector2 native, out float degrees)
+        {
+            size = native = default;
+            degrees = 0f;
+            return content != null && content.PictureLook(out size, out native, out degrees);
+        }
+
+        internal void SetPictureSize(Vector2 size, bool keepsProportions = false)
+        {
+            if (Writable && content.SetPictureSize(size, keepsProportions)) MarkDirty();
+        }
+
+        internal void SetPictureRotation(float degrees)
+        {
+            if (Writable && content.SetPictureRotation(degrees)) MarkDirty();
+        }
+
         // Places an empty formula at the caret and opens its source.
         public void InsertFormula(bool display)
         {
@@ -783,15 +842,22 @@ namespace ArctisAurora.Core.UI.Document
             MarkDirty();
         }
 
-        // A row or column command on the caret's table; nothing outside one.
-        public void ChangeTable(string label, Func<DocumentControl, bool> change)
+        // A row or column command on the caret's table; nothing outside one. lost names what of it Markdown drops.
+        public void ChangeTable(string label, Func<DocumentControl, bool> change, string? lost = null)
         {
             if (!Writable) return;
 
+            bool isChanged;
             using (BeginStep(label))
-                if (change(content)) MarkDirty();
+                if (isChanged = change(content)) MarkDirty();
             RequestScrollToCaret();
+            if (isChanged && lost != null) WarnLost(lost);
         }
+
+        // The width of the caret's table column in pixels at 100% zoom; 0 outside a table.
+        internal float CaretColumnWidth => content?.CaretColumnWidth ?? 0f;
+
+        internal void SetCaretColumnWidth(float width) => ChangeTable("Column width", d => d.SetCaretColumnWidth(width), "column widths");
 
         // Opens the selected formula's source; false when no formula is selected.
         public bool EditFormula()
@@ -811,6 +877,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             if (content == null) return;
 
+            bool isNumbered = Page?.pageNumbers == true;
             using (BeginStep("Page"))
             {
                 session?.undo.Push(new PageEdit(activeDocument, activeDocument.layout.page, page));
@@ -818,6 +885,7 @@ namespace ArctisAurora.Core.UI.Document
             }
             MarkDirty();
             RequestScrollToCaret();
+            if (page.pageNumbers != isNumbered) WarnLost("page numbers");
         }
 
         // The page the view shows, which a view-only pick can make differ from the note's.
@@ -889,10 +957,11 @@ namespace ArctisAurora.Core.UI.Document
 
         public static void ZoomOut() => StepZoom(-10f);
 
-        private static void StepZoom(float delta)
+        private static void StepZoom(float delta) => SetZoom(SettingsRegistry.Get<UISettings>().documentZoom.percent + delta);
+
+        internal static void SetZoom(float percent)
         {
-            DocumentZoomSetting setting = SettingsRegistry.Get<UISettings>().documentZoom;
-            setting.percent = Math.Clamp(setting.percent + delta, 25f, 400f);
+            SettingsRegistry.Get<UISettings>().documentZoom.percent = Math.Clamp(percent, 25f, 400f);
             SettingsRegistry.Apply();
         }
 

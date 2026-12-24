@@ -1,6 +1,7 @@
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Notes;
+using System.Globalization;
 using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Document
@@ -113,6 +114,24 @@ namespace ArctisAurora.Core.UI.Document
                 if (!EmptyCell(next) || !cell.HasElements) cell.Add(next.Elements());
                 SetSpan(cell, Span(cell) + Span(next));
                 next.Remove();
+                return (row, column, true);
+            });
+        }
+
+        // The width of the caret's table column in pixels at 100% zoom; 0 outside a table.
+        internal float CaretColumnWidth =>
+            caretBlock?.parent is StackPanelControl cell && cell.parent is TableControl table ? table.widths[cell.gridColumn] : 0f;
+
+        internal bool SetCaretColumnWidth(float width)
+        {
+            if (CaretTable() is not TableControl table) return false;
+
+            float kept = MathF.Max(table.minColumnWidth, width);
+            if (kept == CaretColumnWidth) return false;
+
+            return ChangeTable((xml, row, column) =>
+            {
+                Named(xml, "Column")[column].SetAttributeValue("Width", kept.ToString(CultureInfo.InvariantCulture));
                 return (row, column, true);
             });
         }

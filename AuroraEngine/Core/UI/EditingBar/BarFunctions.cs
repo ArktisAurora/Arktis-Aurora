@@ -15,5 +15,8 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         // Every function the editor gives a slot that has more than one.
         internal virtual List<ContextMenuEntry> Menu(BarSlot slot) => new List<ContextMenuEntry>();
+
+        // Gives the caret back to the editor after a panel had it.
+        internal abstract void TakeFocus();
     }
 }

@@ -696,6 +696,9 @@ namespace ArctisAurora.Core.UI.Document
         // autosave, for a session NoteSessions holds
         internal NoteFileSync? sync;
 
+        // whether the user was told that the file's format drops an edit
+        internal bool warnedLost;
+
         public DocumentEditSession(RichTextDocument document, string path)
         {
             this.document = document;

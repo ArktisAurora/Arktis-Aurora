@@ -220,6 +220,7 @@
 		</StackPanel>
 		<Panel Name="BarSlot.Colour" Width="13" Height="3" Margin="0,0,3,6" HorizontalPos="0" VerticalPos="1" HitTestable="false"/>
 		<Icon Name="BarSlot.Arrow" Width="7" Height="7" Margin="0,2,0,0" HorizontalPos="1" Icon="chevron-down" Role="Ink" HitTestable="false"/>
+		<Icon Name="BarSlot.Lost" Width="7" Height="7" HorizontalPos="1" VerticalPos="0" Icon="not-kept" Role="Lost" HitTestable="false"/>
 		<Ring Name="BarSlot.Outline" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
 	</BarSlot>
 
@@ -247,10 +248,6 @@
 					</ToolButton>
 				</Template>
 			</TabTools>
-			<Panel WidthStar="1" Alpha="0" HitTestable="false"/>
-			<ToolButton Name="EditingBar.Inspector" Width="20" Height="20" VerticalAlignment="Center" Role="Clear" CornerRole="Control">
-				<Icon Name="EditingBar.InspectorInk" Width="12" Height="12" Icon="panel-right" Role="MutedInk" HitTestable="false"/>
-			</ToolButton>
 		</TabTools>
 		<Panel Height="1" Role="Line" HitTestable="false"/>
 		<TabTools Name="EditingBar.Rows" Height="38" Padding="14,0">
@@ -457,13 +454,16 @@
 			</Template>
 			<Template When="isPlanner">
 				<TabTools Spacing="1" Padding="0" Bind="Hidden=isHidden">
-					<BarSlot Slot="PlannerView" Text="View" Menu="Whole"/>
+					<BarSlot Slot="PlannerView" Text="View" Menu="Whole" Width="80"/>
+					<BarSlot Slot="PlannerNew" Text="New" Menu="Whole"/>
 					<BarSlot Slot="PlannerShow" Text="Show" Menu="Whole"/>
 					<BarSlot Slot="PlannerDepth" Text="Depth" Menu="Whole"/>
 					<BarSlot Slot="PlannerOnTop" Text="On top" Menu="Whole"/>
 					<BarSlot Slot="PlannerArchive" Text="Archive" Menu="Whole"/>
 					<BarSlot Slot="PlannerColour" Text="Colour" Menu="Whole"/>
-					<BarSlot Slot="PlannerZoom" Text="Zoom" Menu="Whole"/>
+					<BarSlot Slot="PlannerZoom" Text="Zoom" Menu="Whole" Width="64"/>
+					<BarSlot Slot="PlannerSpan" Text="Span" Menu="Whole" Width="64"/>
+					<BarSlot Slot="PlannerStep" Text="Step" Menu="Whole"/>
 				</TabTools>
 			</Template>
 		</TabTools>
@@ -483,6 +483,24 @@
 				<Label FontSize="13" Text="&#8250;"/>
 			</MenuRow>
 		</Template>
+		<Template When="isField">
+			<MenuField Padding="4,6,4,10" Spacing="24" Alpha="0">
+				<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+				<TextBox Width="76" Height="24" Padding="8,0" FontSize="13" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+			</MenuField>
+		</Template>
+		<Template When="isCheck">
+			<MenuField Padding="5,6,5,10" Spacing="24" Alpha="0">
+				<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+				<CheckBox Role="Field" EdgeRole="Line" EdgeThickness="1"/>
+			</MenuField>
+		</Template>
+		<Template When="isChoices">
+			<MenuChoices/>
+		</Template>
+		<Template When="isTitle">
+			<Label Height="22" Padding="10,0" FontSize="12" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+		</Template>
 		<Template When="isCentered">
 			<MenuRow Padding="4,10,4,10" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
 				<Label FontSize="13" Bind="Text=text"/>
@@ -494,6 +512,23 @@
 			</MenuRow>
 		</Template>
 	</MenuPanel>
+
+	<!-- a menu's row of choices, filled with MenuChoiceItem -->
+	<MenuChoices Orientation="Horizontal" Padding="6,3" Spacing="4" Alpha="0">
+		<Template When="isName">
+			<Label Height="24" Padding="0,8,0,4" FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+		</Template>
+		<Template When="isPicked">
+			<ToolButton Height="24" Padding="8,0" CornerRole="Control" Role="SubField" EdgeRole="Accent" EdgeThickness="1" onPress="Menu.Choose">
+				<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+		<Template>
+			<ToolButton Height="24" Padding="8,0" CornerRole="Control" Role="Ground" EdgeRole="Line" EdgeThickness="1" onPress="Menu.Choose">
+				<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+	</MenuChoices>
 
 	<Sealed Height="28" HorizontalAlignment="Left" Padding="12,0" Role="Chrome" CornerRole="Control">
 		<Label FontSize="14" Text="[ENCRYPTED]" Role="MutedInk"/>
@@ -522,20 +557,53 @@
 		</Template>
 	</DocumentPage>
 
-	<!-- filled with LinkItem: a heading over each group, then a row per link -->
-	<LinksPanel Spacing="4" Alpha="0" HorizontalAlignment="Stretch" Padding="8,10,8,10">
-		<Template When="isHeading">
-			<Label FontSize="12" Role="Ink" HitTestable="false" Bind="Text=text"/>
-		</Template>
-		<Template>
-			<TabTools Padding="0" Spacing="6">
-				<ToolButton Name="LinksPanel.Open" Height="20" Padding="0,6,0,6" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
-					<Label FontSize="12" HitTestable="false" Bind="Text=text, Role=ink"/>
-				</ToolButton>
-				<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=kind"/>
-			</TabTools>
-		</Template>
+	<!-- the rows are filled with LinkItem: a heading over each group, then a row per link -->
+	<LinksPanel Orientation="Vertical" Padding="0,1,0,0" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line">
+		<StackPanel Orientation="Vertical" Alpha="0" Padding="16,15,12,16">
+			<Label Text="Links" FontSize="14" Role="Ink"/>
+		</StackPanel>
+		<Panel Height="1" Role="Line"/>
+		<Scrollable HeightStar="1" Role="Surface">
+			<StackPanel Name="LinksPanel.Rows" Orientation="Vertical" Spacing="4" Alpha="0" Padding="8,10,8,10">
+				<Template When="isNone">
+					<Label FontSize="12" Padding="6,0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+				</Template>
+				<Template When="isHeading">
+					<Label FontSize="12" Padding="6,0" Role="Ink" HitTestable="false" Bind="Text=text"/>
+				</Template>
+				<Template>
+					<TabTools Padding="0" Spacing="6">
+						<ToolButton Name="LinksPanel.Open" Height="20" Padding="0,6,0,6" VerticalAlignment="Center" CornerRole="Control" Role="Clear">
+							<Label FontSize="12" HitTestable="false" Bind="Text=text, Role=ink"/>
+						</ToolButton>
+						<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=kind"/>
+					</TabTools>
+				</Template>
+			</StackPanel>
+		</Scrollable>
 	</LinksPanel>
+
+	<!-- the rows are filled with OutlineItem, one per heading -->
+	<OutlinePanel Orientation="Vertical" Padding="0,1,0,0" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line">
+		<StackPanel Orientation="Vertical" Alpha="0" Padding="16,15,12,16">
+			<Label Text="Outline" FontSize="14" Role="Ink"/>
+		</StackPanel>
+		<Panel Height="1" Role="Line"/>
+		<Scrollable HeightStar="1" Role="Surface">
+			<StackPanel Name="OutlinePanel.Rows" Orientation="Vertical" Spacing="2" Alpha="0" Padding="8,10,8,10">
+				<Template When="isNone">
+					<Label FontSize="12" Padding="6,0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+				</Template>
+				<Template>
+					<Indent Step="12" Bind="Depth=depth">
+						<ToolButton Name="OutlinePanel.Open" Height="22" Padding="6,0" CornerRole="Control" Role="Clear">
+							<Label FontSize="13" MaxLines="1" HorizontalPos="0" Role="Ink" HitTestable="false" Bind="Text=text"/>
+						</ToolButton>
+					</Indent>
+				</Template>
+			</StackPanel>
+		</Scrollable>
+	</OutlinePanel>
 
 	<!-- the rows are filled with LayerItem, the top layer first -->
 	<SheetLayers Width="200" Alpha="0">

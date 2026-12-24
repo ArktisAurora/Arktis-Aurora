@@ -35,15 +35,6 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
         public void Separator() => AddChild(new ToolLine());
 
-        // Lights a glyph the way the format bar does; a call that changes nothing writes nothing.
-        public static void Light(IconControl ink, bool on, ref bool? shown)
-        {
-            if (shown == on) return;
-
-            shown = on;
-            ink.PaintOr(null, on ? PaletteRole.Accent : PaletteRole.MutedInk);
-        }
-
         public static void Drop(Control owner, List<ContextMenuEntry> entries)
         {
             if (ContextMenus.ClosedOn(owner)) return;

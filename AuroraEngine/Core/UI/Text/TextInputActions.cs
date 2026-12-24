@@ -407,7 +407,7 @@ namespace ArctisAurora.Core.UI.Text
         public static void DeleteColumn() => Editor()?.ChangeTable("Delete column", d => d.DeleteTableColumn());
 
         [A_XSDActionDependency("Table.MergeRight", "Input", "Merges the caret's cell with the next one in its row")]
-        public static void MergeCellRight() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellRight());
+        public static void MergeCellRight() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellRight(), "merged cells");
 
         [A_XSDActionDependency("Table.Split", "Input", "Splits the caret's merged cell back into single cells")]
         public static void SplitCell() => Editor()?.ChangeTable("Split cell", d => d.SplitTableCell());

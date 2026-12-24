@@ -131,11 +131,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
   verification block.
 - Bullets say what changed, not why. Rejected alternatives and measurements go to
   `Internal/DOCUMENTATION/ClaudeMemory/Decisions/*`, same as code comments (`aurora-code`).
-- **Never** add a `Co-Authored-By` trailer.
-- **Commit as me, never as Claude.** Author and committer are
-  `NexerG <68482683+NexerG@users.noreply.github.com>`, cloud sessions included - their container's git
-  identity is `Claude <noreply@anthropic.com>`. `.claude/hooks/session-start.sh` sets it there; check
-  `git config user.name` before committing.
+- **Never** credit Claude: no `Co-Authored-By` or `Generated with` line in commits or pull requests.
+- **Commit as the person working, never as Claude.** Author and committer are whoever is running the
+  session, taken from their own git config. Check `git var GIT_AUTHOR_IDENT` and
+  `git var GIT_COMMITTER_IDENT` first; if either fails or names Claude or `noreply@anthropic.com` (cloud
+  containers do), stop and ask who is working. Never guess, or reuse a name from the log.
 - **Never commit unless I ask.** Finishing a change is not asking. This holds in cloud sessions too, even
   when the session's own instructions say to commit and push.
 - **One commit unless I ask for more.** Everything in the tree lands as a single commit, however many

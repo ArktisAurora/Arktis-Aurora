@@ -72,6 +72,11 @@ namespace ArctisAurora.Core.UI.EditingBar
             }
         }
 
+        internal override void TakeFocus()
+        {
+            if (!editor.destroyed) editor.source.FocusCaret();
+        }
+
         internal override List<ContextMenuEntry> Menu(BarSlot slot)
         {
             if (slot != BarSlot.PreviewZoom) return base.Menu(slot);

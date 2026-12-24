@@ -575,6 +575,42 @@ namespace ArctisAurora.Core.UI.Sheets
             }
         }
 
+        // The width every selected column has, or the height every selected row has; null when they differ.
+        internal float? BandSize(bool column)
+        {
+            if (sheet == null) return null;
+
+            (int top, int left, int bottom, int right) = Range();
+            int first = column ? left : top;
+            int last = column ? right : bottom;
+            float size = column ? sheet.page.ColumnWidth(first) : sheet.page.RowHeight(first);
+            for (int i = first + 1; i <= last; i++)
+                if ((column ? sheet.page.ColumnWidth(i) : sheet.page.RowHeight(i)) != size) return null;
+
+            return size;
+        }
+
+        // One undo step giving every selected column a width, or every selected row a height, in pixels at 100% zoom.
+        internal void SetBandSize(bool column, float size)
+        {
+            if (editing || sheet == null) return;
+
+            (int top, int left, int bottom, int right) = Range();
+            int last = column ? right : bottom;
+            float kept = MathF.Max(sheet.minBandSize, size);
+            Dictionary<int, float> bands = column ? sheet.page.columnWidths : sheet.page.rowHeights;
+            using (undo.Begin(column ? "Column width" : "Row height"))
+                for (int i = column ? left : top; i <= last; i++)
+                {
+                    float? before = bands.TryGetValue(i, out float own) ? own : null;
+                    if (before == kept) continue;
+
+                    SheetBandEdit edit = new SheetBandEdit(document, sheet.page, column, i, before, kept);
+                    edit.Redo();
+                    undo.Push(edit);
+                }
+        }
+
         // Adds rows and columns past the far edges of a fixed page.
         public void Grow(int rows, int columns)
         {

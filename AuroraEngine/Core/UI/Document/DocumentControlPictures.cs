@@ -230,6 +230,73 @@ namespace ArctisAurora.Core.UI.Document
             return true;
         }
 
+        // The selected picture's size, its file's own size and its turn in degrees, in pixels at 100% zoom.
+        internal bool PictureLook(out Vector2 size, out Vector2 native, out float degrees)
+        {
+            size = native = Vector2.Zero;
+            degrees = 0f;
+            if (!SelectedPicture(out BlockControl block, out int index)) return false;
+
+            StyleSpan stored = StoredPicture(block, index);
+            degrees = stored.imageRotation;
+            if (TextureAsset.ForFile(stored.imageSource) is TextureAsset texture) native = new Vector2(texture.width, texture.height);
+            size = new Vector2(stored.imageWidth, stored.imageHeight);
+            if (size.X <= 0f && size.Y <= 0f)
+            {
+                PictureFrame(block, index, out LayoutRect box, out _);
+                size = box.size / zoom;
+            }
+            else if (native.X > 0f && size.Y <= 0f) size.Y = size.X * native.Y / native.X;
+            else if (native.Y > 0f && size.X <= 0f) size.X = size.Y * native.X / native.Y;
+            return true;
+        }
+
+        // One step giving the selected picture a size, no wider than its paragraph, its height cut with its width when
+        // it keeps its proportions; false when nothing changes.
+        internal bool SetPictureSize(Vector2 size, bool keepsProportions)
+        {
+            if (!SelectedPicture(out BlockControl block, out int index) || Editor is not DocumentEditorControl editor) return false;
+
+            float column = MathF.Max(minPicture, block.arrangedRect.Shrink(block.arrange.padding).width / zoom);
+            if (keepsProportions && size.X > column) size *= column / size.X;
+            StyleSpan before = StoredPicture(block, index);
+            StyleSpan after = before;
+            after.imageWidth = Math.Clamp(size.X, minPicture, column);
+            after.imageHeight = MathF.Max(minPicture, size.Y);
+            if (after.IsFloating)
+                after.imageY = MathF.Max(MinPictureY(new Vector2(after.imageWidth, after.imageHeight) * zoom, after.Rotation), after.imageY);
+            if (SamePicture(after, before)) return false;
+
+            DocumentAddress at = AddressOf(block, index);
+            using (editor.BeginStep("Resize picture"))
+                undo?.Push(new PictureEdit(document, at, before, after));
+            document.SetPicture(at, after);
+            return true;
+        }
+
+        // One step turning the selected picture to an angle in degrees; false when nothing changes.
+        internal bool SetPictureRotation(float degrees)
+        {
+            if (!SelectedPicture(out BlockControl block, out int index) || Editor is not DocumentEditorControl editor) return false;
+
+            StyleSpan before = StoredPicture(block, index);
+            StyleSpan after = before;
+            after.imageRotation = ((MathF.Round(degrees) % 360f) + 360f) % 360f;
+            if (SamePicture(after, before)) return false;
+
+            DocumentAddress at = AddressOf(block, index);
+            if (after.IsFloating)
+            {
+                PlaceFloat(block, index, at, before, after, editor, "Rotate picture");
+                return true;
+            }
+
+            using (editor.BeginStep("Rotate picture"))
+                undo?.Push(new PictureEdit(document, at, before, after));
+            document.SetPicture(at, after);
+            return true;
+        }
+
         private void BeginPictureRotate(Vector2 point)
         {
             LayoutRect box = LayoutRect.Empty;

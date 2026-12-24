@@ -116,9 +116,6 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in the window.")]
         public string ribbon { get; set; } = "Format";
 
-        [A_XSDElementProperty("Inspector", "Settings", "True while the window shows its inspector.")]
-        public bool inspector { get; set; }
-
         [A_XSDElementProperty("SessionRoot", "Settings")]
         public List<SessionRoot> roots = new List<SessionRoot>();
 
@@ -304,7 +301,6 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
             TabViewControl seed = workspace.LoadPane();
             workspace.ribbonCategory = record.ribbon;
-            workspace.inspectorShown = record.inspector;
             if (seed != null) Build(panes[0], seed);
         }
 
@@ -459,7 +455,6 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                 maximized = maximized,
                 pinned = window.pinned,
                 ribbon = workspace.ribbonCategory,
-                inspector = workspace.inspectorShown,
                 roots = window.roots.Select(path => new SessionRoot { path = path }).ToList()
             };
 
