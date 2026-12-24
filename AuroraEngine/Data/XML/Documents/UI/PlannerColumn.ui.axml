@@ -1,7 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One category's column on the board: its heading, which the board writes, over its cards, filled with CardItem. -->
+<!-- One column on the board: its heading, which the board writes, over what is filled in with CardItem: its cards, then
+	 the row a new ticket is typed in, or under Done the row that opens the archive with the archived cards after it. -->
 <PlannerColumn Spacing="8" Padding="8" VerticalAlignment="Top" CornerRole="Control" Role="Chrome"
 			   ContextMenu="planner-category" StopsContextMenu="true">
+	<Template When="isAdd">
+		<StackPanel Orientation="Horizontal" Spacing="4" Padding="4,0" Alpha="0">
+			<Icon Width="12" Height="12" VerticalAlignment="Center" Icon="plus" Role="MutedInk" HitTestable="false"/>
+			<TextBox Name="PlannerColumn.Add" Hint="Add a task" WidthStar="1" Height="28" FontSize="14" Role="Clear"/>
+		</StackPanel>
+	</Template>
+	<Template When="isArchive">
+		<Button Height="28" Padding="4,0" CornerRole="Control" Role="Chrome">
+			<StackPanel Orientation="Horizontal" Spacing="6" HorizontalPos="0" HitTestable="false">
+				<Icon Width="10" Height="10" VerticalAlignment="Center" Role="MutedInk" Bind="Icon=arrow"/>
+				<Label Text="Archived" FontSize="13" FontStyle="Bold" Role="Ink"/>
+				<Label FontSize="12" VerticalAlignment="Center" Role="MutedInk" Bind="Text=count"/>
+			</StackPanel>
+		</Button>
+	</Template>
 	<Template>
 		<PlannerCard/>
 	</Template>

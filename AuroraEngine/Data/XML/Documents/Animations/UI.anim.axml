@@ -48,6 +48,52 @@
 		</Track>
 	</Clip>
 
+	<!-- a ticket ticked done on the board, one after another: its check shows, a line runs through its name, its card closes -->
+	<Clip Name="tick-check">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.12" Value="1"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="tick-strike">
+		<Track Property="Strikethrough">
+			<Key Time="0" Value="0"/>
+			<Key Time="0.1" Value="0" Ease="CubicInOut"/>
+			<Key Time="0.32" Value="1"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="tick-leave">
+		<Track Property="Amount">
+			<Key Time="0" Value="1"/>
+			<Key Time="0.4" Value="1" Ease="CubicInOut"/>
+			<Key Time="0.6" Value="0"/>
+		</Track>
+	</Clip>
+
+	<!-- a list's view changing for another: a cover closes over the old one, then opens on the new one while the tasks move -->
+	<Clip Name="view-cover">
+		<Track Property="Alpha">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.1" Value="1"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="view-uncover">
+		<Track Property="Alpha">
+			<Key Time="0" Value="1" Ease="CubicInOut"/>
+			<Key Time="0.22" Value="0"/>
+		</Track>
+	</Clip>
+
+	<Clip Name="view-move">
+		<Track Property="Amount">
+			<Key Time="0" Value="0" Ease="CubicInOut"/>
+			<Key Time="0.24" Value="1"/>
+		</Track>
+	</Clip>
+
 	<!-- a switch's thumb, from the option it left to the one picked -->
 	<Clip Name="switch-slide">
 		<Track Property="HorizontalPos">

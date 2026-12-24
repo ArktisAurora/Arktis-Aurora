@@ -32,6 +32,31 @@ namespace ArctisAurora.Core.UI.Planner
         }
     }
 
+    // When done tickets are archived, before and after an edit.
+    public sealed class PlannerArchiveTimeEdit : IEditRecord
+    {
+        private readonly PlannerDocument document;
+        private readonly ArchiveTime before;
+        private readonly ArchiveTime after;
+
+        public PlannerArchiveTimeEdit(PlannerDocument document, ArchiveTime before, ArchiveTime after)
+        {
+            this.document = document;
+            this.before = before;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(ArchiveTime time)
+        {
+            document.archiveTime = time;
+            document.Changed();
+        }
+    }
+
     // A category's name and colour before and after an edit.
     public sealed class PlannerCategoryEdit : IEditRecord
     {

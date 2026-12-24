@@ -154,6 +154,10 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Margins: return Many(CanPage);
                 case BarSlot.PageNumbers: return One(CanPage, page?.pageNumbers == true);
 
+                case BarSlot.PlannerView: return Many(editor.IsList, false, PlannerBar.noteName);
+                case BarSlot.PlannerShow or BarSlot.PlannerDepth or BarSlot.PlannerOnTop or BarSlot.PlannerArchive or BarSlot.PlannerColour:
+                    return Many(canWrite && editor.IsList);
+
                 default: return default;
             }
         }
@@ -275,6 +279,12 @@ namespace ArctisAurora.Core.UI.EditingBar
                     return editor.ViewedPage is PageLayout viewed ? BarMenus.ViewPanel(editor, viewed) : base.Menu(slot);
                 case BarSlot.Paper: return BarMenus.PaperEntries(editor);
                 case BarSlot.Margins: return BarMenus.MarginEntries(editor);
+                case BarSlot.PlannerView: return PlannerBar.NoteViews(editor);
+                case BarSlot.PlannerShow: return BarMenus.ListShowEntries(editor);
+                case BarSlot.PlannerDepth: return BarMenus.ListDepthEntries(editor);
+                case BarSlot.PlannerOnTop: return BarMenus.ListOnTopEntries(editor);
+                case BarSlot.PlannerArchive: return BarMenus.ListArchiveEntries(editor);
+                case BarSlot.PlannerColour: return BarMenus.ListColourEntries(editor);
                 default: return base.Menu(slot);
             }
         }

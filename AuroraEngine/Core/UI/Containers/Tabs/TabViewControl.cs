@@ -20,6 +20,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public readonly PaletteRole ground;
         public readonly AccentRole accent;
         public readonly bool staysOpen;
+        public readonly bool isNoList;
 
         public object Key => item;
 
@@ -30,6 +31,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             ground = isActive ? PaletteRole.Ground : PaletteRole.Surface;
             accent = isActive ? bar : AccentRole.None;
             staysOpen = !item.closable;
+            isNoList = !item.isList;
         }
     }
 

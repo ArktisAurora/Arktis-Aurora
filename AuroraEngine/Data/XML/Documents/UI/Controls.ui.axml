@@ -7,6 +7,94 @@
 		<Panel Name="CheckBox.Mark" Width="10" Height="10" CornerRadius="2" Role="Ink" HitTestable="false"/>
 	</CheckBox>
 
+	<!-- a list setting's choices or its on-top days, filled with PropertyChoice -->
+	<PropertyChoices Orientation="Horizontal" Spacing="4" Alpha="0">
+		<Template When="isPickedDay">
+			<ToolButton Width="24" Height="24" CornerRole="Control" Role="SubField" EdgeRole="Accent" EdgeThickness="1" onPress="NoteProperties.Choose">
+				<Label FontSize="12" Role="Ink" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+		<Template When="isDay">
+			<ToolButton Width="24" Height="24" CornerRole="Control" Role="Ground" EdgeRole="Line" EdgeThickness="1" onPress="NoteProperties.Choose">
+				<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+		<Template When="isPicked">
+			<ToolButton Height="24" Padding="10,0" CornerRole="Control" Role="SubField" EdgeRole="Accent" EdgeThickness="1" onPress="NoteProperties.Choose">
+				<Label FontSize="13" Role="Ink" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+		<Template>
+			<ToolButton Height="24" Padding="10,0" CornerRole="Control" Role="Ground" EdgeRole="Line" EdgeThickness="1" onPress="NoteProperties.Choose">
+				<Label FontSize="13" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+			</ToolButton>
+		</Template>
+	</PropertyChoices>
+
+	<!-- a list task's checkbox, filled with TaskTick -->
+	<TaskTick Alpha="0">
+		<Template When="isColoured">
+			<Button Width="18" Height="18" CornerRadius="3" ColorHex="#000000" HitTestable="false" Bind="ColorHex=color">
+				<Icon Width="12" Height="12" Icon="check" Role="Ground" HitTestable="false"/>
+			</Button>
+		</Template>
+		<Template When="isTicked">
+			<Button Width="18" Height="18" CornerRadius="3" Role="Accent" HitTestable="false">
+				<Icon Width="12" Height="12" Icon="check" Role="Ground" HitTestable="false"/>
+			</Button>
+		</Template>
+		<Template>
+			<Button Width="18" Height="18" CornerRadius="3" Role="MutedInk" HitTestable="false">
+				<Panel Width="15" Height="15" CornerRadius="2" Role="Ground" HitTestable="false"/>
+			</Button>
+		</Template>
+	</TaskTick>
+
+	<!-- over a list's view while it changes: a cover the old view fades out under, and the tasks on their way, a TaskGhost each -->
+	<ViewSwitch Alpha="0" HitTestable="false" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<Panel Name="ViewSwitch.Cover" Role="Surface" Alpha="0" HitTestable="false"/>
+		<Parts Name="ViewSwitch.Ghosts">
+			<Template>
+				<Overlay HitTestable="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Field" HitTestable="false" Bind="Alpha=strength"/>
+					<Panel Width="3" HorizontalPos="0" VerticalAlignment="Stretch" CornerRadius="3,0,3,0" ColorHex="#000000" HitTestable="false" Bind="ColorHex=color, Alpha=strength"/>
+					<Label FontSize="12" Margin="0,6,0,10" HorizontalPos="0" Role="Ink" HitTestable="false" Bind="Text=text, Alpha=strength"/>
+				</Overlay>
+			</Template>
+		</Parts>
+	</ViewSwitch>
+
+	<!-- what a list note shows beside or over a line, filled with TaskChip; the left padding is the gap to the text -->
+	<TaskChip Orientation="Horizontal" Alpha="0" Padding="0,0,0,8">
+		<Template When="isLate">
+			<Overlay Height="20" HorizontalAlignment="Left" HitTestable="false">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="Danger" Alpha="0.14" HitTestable="false"/>
+				<Label FontSize="12" Margin="8,0" Role="Danger" HitTestable="false" Bind="Text=text"/>
+			</Overlay>
+		</Template>
+		<Template When="isToday">
+			<Overlay Height="20" HorizontalAlignment="Left" HitTestable="false">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="Accent" Alpha="0.18" HitTestable="false"/>
+				<Label FontSize="12" FontStyle="Bold" Margin="8,0" Role="Ink" HitTestable="false" Bind="Text=text"/>
+			</Overlay>
+		</Template>
+		<Template When="isLater">
+			<Overlay Height="20" HorizontalAlignment="Left" HitTestable="false">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="SubField" HitTestable="false"/>
+				<Label FontSize="12" Margin="8,0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+			</Overlay>
+		</Template>
+		<Template When="isCount">
+			<Overlay Height="18" HorizontalAlignment="Left" HitTestable="false">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="9" Role="SubField" HitTestable="false"/>
+				<Label FontSize="12" Margin="8,0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+			</Overlay>
+		</Template>
+		<Template>
+			<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+		</Template>
+	</TaskChip>
+
 	<KeyCapture>
 		<StackPanel Orientation="Horizontal" HitTestable="false">
 			<Label Name="KeyCapture.Combo" FontSize="13"/>
@@ -127,6 +215,7 @@
 							</Overlay>
 						</Overlay>
 					</TabClose>
+					<Icon Width="12" Height="12" Margin="0,0,0,8" Icon="list" Role="Doc" HitTestable="false" Bind="Hidden=isNoList"/>
 				</Tab>
 			</Template>
 		</StackPanel>
@@ -168,6 +257,7 @@
 							</Overlay>
 						</Overlay>
 					</TabClose>
+					<Icon Width="12" Height="12" Margin="0,0,0,8" Icon="list" Role="Doc" HitTestable="false" Bind="Hidden=isNoList"/>
 				</Tab>
 			</Template>
 		</StackPanel>

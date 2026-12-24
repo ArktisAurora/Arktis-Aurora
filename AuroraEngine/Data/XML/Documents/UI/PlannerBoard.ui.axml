@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A planner's board, filled with ColumnItem. A column's edge is always there and has the column's own colour, except
-	 on the column a dragged card would land in. -->
+<!-- A planner's board, filled with ColumnItem: a column per category, then Done. A column's edge is always there and has
+	 the column's own colour, except on the column a dragged card would land in. -->
 <PlannerBoard Orientation="Horizontal" Spacing="12" Padding="12" Alpha="0"
 			  MinColumnWidth="160" MaxColumnWidth="600" GripSize="3" DropGap="28">
+	<Template When="isDone">
+		<PlannerColumn EdgeThickness="1.5" Bind="Width=width, EdgeRole=edge">
+			<StackPanel Orientation="Horizontal" Spacing="8" Alpha="0" HitTestable="false">
+				<Icon Width="12" Height="12" VerticalAlignment="Center" Icon="check" Role="MutedInk"/>
+				<WrappingLabel WidthStar="1" FontSize="14" FontStyle="Bold" Role="Ink" Bind="Text=title"/>
+				<Label FontSize="12" VerticalAlignment="Center" Role="MutedInk" Bind="Text=count"/>
+			</StackPanel>
+		</PlannerColumn>
+	</Template>
 	<Template>
 		<PlannerColumn EdgeThickness="1.5" Bind="Width=width, EdgeRole=edge">
 			<StackPanel Orientation="Horizontal" Spacing="8" Alpha="0" HitTestable="false">
 				<Panel Width="10" Height="10" VerticalAlignment="Center" CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/>
 				<WrappingLabel WidthStar="1" FontSize="14" FontStyle="Bold" Role="Ink" Bind="Text=title"/>
+				<Label FontSize="12" VerticalAlignment="Center" Role="MutedInk" Bind="Text=count"/>
 			</StackPanel>
 		</PlannerColumn>
 	</Template>

@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Animation;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Document;
 using System.Numerics;
@@ -31,6 +32,21 @@ namespace ArctisAurora.Core.UI.Text
                 InvalidateLayout();
             }
         }
+
+        [A_XSDElementProperty("Strikethrough", "UI", "How much of the text a line runs through, from 0 to 1.")]
+        [A_Animatable(typeof(ArrangeData), nameof(ArrangeData.reveal), LayoutChange.Arrange)]
+        public float strikethrough
+        {
+            get => arrange.reveal;
+            set
+            {
+                if (arrange.reveal == value) return;
+                arrange.reveal = value;
+                InvalidateArrange();
+            }
+        }
+
+        protected override float Struck => strikethrough;
 
         protected override bool Wraps => maxLines > 0;
 

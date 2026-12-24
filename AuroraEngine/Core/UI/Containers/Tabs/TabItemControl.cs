@@ -1,4 +1,5 @@
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.UI.Document;
 
 namespace ArctisAurora.Core.UI.Containers.Tabs
 {
@@ -23,6 +24,17 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
         // What a committed caption edit does. Null on a tab nobody can rename.
         public Action<string>? onRename;
+
+        // Whether it shows a note marked as a list.
+        internal bool isList
+        {
+            get
+            {
+                for (int i = 0; i < children.Count; i++)
+                    if (children[i] is DocumentEditorControl { IsList: true }) return true;
+                return false;
+            }
+        }
 
         public TabItemControl()
         {

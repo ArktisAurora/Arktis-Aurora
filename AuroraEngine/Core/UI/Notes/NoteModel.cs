@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Text;
 using System.Numerics;
 using System.Xml.Linq;
@@ -104,6 +105,14 @@ namespace ArctisAurora.Core.UI.Notes
         // the number this item restarts its list at; null counts on from the item above
         public int? listStart;
 
+        // a task's time, when it was ticked, and the heading it was archived from
+        public TimeRange time;
+        public DateTime? done;
+        public string? group;
+
+        // a heading whose section holds a list's archived tasks
+        public bool isArchive;
+
         // pre-palette block ink, dropped from runs at load
         private const string legacyInkHex = "#2C2B26";
 
@@ -202,7 +211,28 @@ namespace ArctisAurora.Core.UI.Notes
             if (run.spans.Count == 0) run.spans.Add(carried);
             if (tail.run.spans.Count == 0) tail.run.spans.Add(carried);
 
+            if (offset == 0 && whole.Length > 0) tail.TakeTask(this);
             return tail;
+        }
+
+        // Takes over what a block is as a task, or as the archive's heading, and leaves it without.
+        internal void TakeTask(NoteBlock from)
+        {
+            isChecked = from.isChecked;
+            time = from.time;
+            done = from.done;
+            group = from.group;
+            isArchive = from.isArchive;
+            from.ClearTask();
+            from.isArchive = false;
+        }
+
+        internal void ClearTask()
+        {
+            isChecked = false;
+            time = default;
+            done = null;
+            group = null;
         }
 
         // One block's content as data, for an edit record that has to put it back.
@@ -240,6 +270,10 @@ namespace ArctisAurora.Core.UI.Notes
                 strut = strut,
                 listStart = listStart,
                 isChecked = isChecked,
+                time = time,
+                done = done,
+                group = group,
+                isArchive = isArchive,
                 text = (run.text ?? string.Empty)[from..to]
             };
 
@@ -302,6 +336,10 @@ namespace ArctisAurora.Core.UI.Notes
             strut = kind.strut;
             listStart = kind.listStart;
             isChecked = kind.isChecked;
+            time = kind.time;
+            done = kind.done;
+            group = kind.group;
+            isArchive = kind.isArchive;
         }
 
         public static NoteBlock From(BlockSnapshot snapshot)
@@ -367,7 +405,8 @@ namespace ArctisAurora.Core.UI.Notes
         Properties,
         ReadOnly,
         Replaced,
-        Nodes
+        Nodes,
+        List
     }
 
     // One change the model made, raised after it is made.

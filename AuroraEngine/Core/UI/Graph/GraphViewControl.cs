@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Sheets;
@@ -444,6 +445,7 @@ namespace ArctisAurora.Core.UI.Graph
                 pan = Vector2.Lerp(fromPan, toPan, share);
                 zoom = eased < 1f ? fromZoom + (toZoom - fromZoom) * share : toZoom;
             }
+            WorkScheduler.RequestFrameAt(Engine.totalTime + 0.001);
             InvalidateArrange();
         }
         #endregion

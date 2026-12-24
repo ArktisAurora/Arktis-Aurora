@@ -18,8 +18,12 @@ namespace ArctisAurora.Core.UI.Planner
         public readonly List<PlannerCategory> categories = new List<PlannerCategory>();
         public readonly List<PlannerTicket> tickets = new List<PlannerTicket>();
 
-        // elements this version does not read, written back as they came
+        public ArchiveTime archiveTime = ArchiveTime.EndOfDay;
+
+        // elements and attributes this version does not read, written back as they came
         public readonly List<XElement> extra = new List<XElement>();
+        public readonly List<XAttribute> extraAttributes = new List<XAttribute>();
+        public XElement? archiveRest;
 
         public readonly UndoStack undo = new UndoStack();
         public bool unsaved;
@@ -44,14 +48,48 @@ namespace ArctisAurora.Core.UI.Planner
         // Takes on another planner's content whole.
         public void ReplaceAll(PlannerDocument from)
         {
+            TakeFrom(from);
+            Changed();
+        }
+
+        // This planner's content in a planner of its own.
+        public PlannerDocument Snapshot()
+        {
+            PlannerDocument copy = new PlannerDocument();
+            copy.TakeFrom(this);
+            return copy;
+        }
+
+        private void TakeFrom(PlannerDocument from)
+        {
             name = from.name;
             nameWidth = from.nameWidth;
+            archiveTime = from.archiveTime;
+            archiveRest = from.archiveRest;
             categories.Clear();
             categories.AddRange(from.categories);
             tickets.Clear();
             tickets.AddRange(from.tickets);
             extra.Clear();
             extra.AddRange(from.extra);
+            extraAttributes.Clear();
+            extraAttributes.AddRange(from.extraAttributes);
+        }
+
+        // Moves the tickets done before today to the archive.
+        public void Sweep(DateTime now)
+        {
+            bool isSwept = false;
+            for (int i = 0; i < tickets.Count; i++)
+            {
+                PlannerTicket ticket = tickets[i];
+                if (ticket.archived || ticket.done is not DateTime done || done.Date >= now.Date) continue;
+                ticket.archived = true;
+                isSwept = true;
+            }
+            if (!isSwept) return;
+
+            unsaved = true;
             Changed();
         }
 
@@ -73,6 +111,29 @@ namespace ArctisAurora.Core.UI.Planner
         public IEnumerable<PlannerTicket> TicketsIn(PlannerCategory category) =>
             tickets.Where(ticket => ReferenceEquals(CategoryOf(ticket), category))
                 .OrderBy(ticket => ticket.order).ThenBy(ticket => ticket.time.start);
+
+        // A category's tickets that are not done, in board order; no sub-tasks.
+        public List<PlannerTicket> OpenIn(PlannerCategory category)
+        {
+            List<PlannerTicket> open = new List<PlannerTicket>(tickets.Count);
+            foreach (PlannerTicket ticket in TicketsIn(category))
+                if (!ticket.isDone && ticket.level == 0) open.Add(ticket);
+            return open;
+        }
+
+        // The done tickets in the archive, or those not in it yet, the latest done first; no sub-tasks.
+        public List<PlannerTicket> DoneTickets(bool archived)
+        {
+            List<PlannerTicket> done = new List<PlannerTicket>(tickets.Count);
+            for (int i = 0; i < tickets.Count; i++)
+                if (tickets[i].isDone && tickets[i].archived == archived && tickets[i].level == 0) done.Add(tickets[i]);
+            done.Sort(static (a, b) =>
+            {
+                int byDone = Nullable.Compare(b.done, a.done);
+                return byDone != 0 ? byDone : a.id.CompareTo(b.id);
+            });
+            return done;
+        }
 
         // The order that puts a ticket last in a category.
         public int NextOrder(PlannerCategory category)
@@ -103,9 +164,13 @@ namespace ArctisAurora.Core.UI.Planner
         public string name = "";
         public string colorHex = PlannerDocument.defaultColor;
         public float width = defaultWidth;
+        public readonly List<XAttribute> extraAttributes = new List<XAttribute>();
 
         public const float defaultWidth = 260f;
     }
+
+    // When a done ticket moves to the archive.
+    public enum ArchiveTime { EndOfDay, Ticked }
 
     public sealed class PlannerTicket
     {
@@ -126,9 +191,24 @@ namespace ArctisAurora.Core.UI.Planner
         public readonly List<PlannerAttachment> attachments = new List<PlannerAttachment>();
         public Guid? follows;
 
-        public readonly List<XElement> extra = new List<XElement>();
+        // when it was ticked, and whether it has moved to the archive
+        public DateTime? done;
+        public bool archived;
 
-        // The time it takes with its attachments.
+        // a note task's: how many tasks it is nested in, and the tasks nested in it at any depth, in order
+        public int level;
+        public List<PlannerTicket>? subTasks;
+
+        public bool isDone => done != null || archived;
+        public bool hasTime => time.shape != TimeShape.None;
+
+        // An open deadline that has passed.
+        public bool IsLate(DateTime now) => !isDone && time.shape == TimeShape.Deadline && time.end <= now;
+
+        public readonly List<XElement> extra = new List<XElement>();
+        public readonly List<XAttribute> extraAttributes = new List<XAttribute>();
+
+        // The time it takes with its attachments; only for a ticket that has a time.
         public DateTime OuterStart => time.start - Attached(true);
 
         public DateTime OuterEnd => time.end + Attached(false);
@@ -164,8 +244,14 @@ namespace ArctisAurora.Core.UI.Planner
             attachments.Clear();
             attachments.AddRange(other.attachments);
             follows = other.follows;
+            done = other.done;
+            archived = other.archived;
+            level = other.level;
+            subTasks = other.subTasks;
             extra.Clear();
             extra.AddRange(other.extra);
+            extraAttributes.Clear();
+            extraAttributes.AddRange(other.extraAttributes);
         }
     }
 
@@ -175,12 +261,16 @@ namespace ArctisAurora.Core.UI.Planner
         private static readonly Dictionary<string, PlannerDocument> open =
             new Dictionary<string, PlannerDocument>(StringComparer.OrdinalIgnoreCase);
 
+        // the time a planner is swept at as it opens
+        public static Func<DateTime> clock = static () => DateTime.Now;
+
         public static PlannerDocument Open(string path, PasswordKey? key = null)
         {
             if (!open.TryGetValue(path, out PlannerDocument? document))
             {
                 document = PlannerDocument.Load(path, key);
                 open[path] = document;
+                document.Sweep(clock());
             }
 
             document.views++;
@@ -201,10 +291,20 @@ namespace ArctisAurora.Core.UI.Planner
         }
     }
 
-    // Wall-clock start and exclusive end; an all-day range runs midnight to midnight.
-    public readonly record struct TimeRange(DateTime start, DateTime end, bool allDay, string? timeZone)
+    // What a time holds: nothing, an end alone, or a start and an end.
+    public enum TimeShape { None, Deadline, Range }
+
+    // Wall-clock start and exclusive end; an all-day range runs midnight to midnight. A deadline's start is its end,
+    // or the midnight its day starts at when it is all-day.
+    public readonly record struct TimeRange(DateTime start, DateTime end, bool allDay, string? timeZone, TimeShape shape = TimeShape.Range)
     {
+        // the last day it touches
+        public DateTime lastDay => allDay ? end.AddDays(-1).Date : end.Date;
+
         public static TimeRange Days(DateOnly first, DateOnly last) =>
             new TimeRange(first.ToDateTime(TimeOnly.MinValue), last.AddDays(1).ToDateTime(TimeOnly.MinValue), true, null);
+
+        public static TimeRange Due(DateTime end, bool allDay, string? timeZone = null) =>
+            new TimeRange(allDay ? end.AddDays(-1) : end, end, allDay, timeZone, TimeShape.Deadline);
     }
 }

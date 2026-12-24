@@ -6,6 +6,7 @@ using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Search;
 using ArctisAurora.Core.Security;
+using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
@@ -68,6 +69,7 @@ namespace ArctisAurora.Core.UI.Document
             ContextMenus.RegisterCondition("outside-table", c => ContentOf(c) is DocumentControl d && d.caretBlock?.parent == d);
             ContextMenus.RegisterCondition("picture-selected", c => ContentOf(c)?.SelectedPicture(out _, out _) == true);
             ContextMenus.RegisterCondition("formula-selected", c => ContentOf(c)?.SelectedMath(out _, out _) == true);
+            ContextMenus.RegisterCondition("list-task", c => ContentOf(c)?.parent is DocumentEditorControl { IsInTask: true });
         }
 
         private static DocumentControl? ContentOf(Control control)
@@ -88,13 +90,14 @@ namespace ArctisAurora.Core.UI.Document
         public override void OnDestroy()
         {
             SheetBook.changed -= BookChanged;
+            tasks?.Close();
             if (activeDocument != null) activeDocument.changed -= NoteChanged;
             ReleaseSession();
             base.OnDestroy();
         }
 
         // what the editing bar's tools do here, made the first time a bar asks
-        public BarFunctions? bar => field ??= new DocumentBar(this);
+        public BarFunctions? bar => listView != null ? listView.bar : field ??= new DocumentBar(this);
 
         // goes up with every change to the note
         internal int version { get; private set; }
@@ -108,6 +111,8 @@ namespace ArctisAurora.Core.UI.Document
         {
             get
             {
+                if (listView != null) return default;
+
                 BlockControl? block = content?.caretBlock;
                 if (ReferenceEquals(block, countedBlock) && version == countedVersion) return counted;
 
@@ -159,6 +164,14 @@ namespace ArctisAurora.Core.UI.Document
                 return;
             }
             if (change.kind == NoteChangeKind.Palette) ApplyPalette();
+            else if (change.kind == NoteChangeKind.List)
+            {
+                properties?.RefreshSoon();
+                SetTicking(IsList);
+                if (parent is TabItemControl { parent: TabViewControl strip }) Engine.Post(() => { if (!strip.destroyed) strip.ShowTabs(); });
+                if (session?.lead == content) Engine.Post(ListMarks.Raise);
+                if (!IsList) ShowList(null);
+            }
             else if (change.kind is NoteChangeKind.Properties or NoteChangeKind.ReadOnly && session?.lead != content) properties?.Refresh();
         }
 
@@ -208,10 +221,15 @@ namespace ArctisAurora.Core.UI.Document
             if (activeDocument != null) activeDocument.changed -= NoteChanged;
             activeDocument = document;
             document.changed += NoteChanged;
+            SetTicking(IsList);
             version++;
 
             // Only the content: the scroll thumbs are children too, and the fields holding them are
             // never rebuilt.
+            viewSwitch?.Finish();
+            viewSwitch?.Destroy();
+            viewSwitch = null;
+            CloseList();
             content?.Destroy();
 
             if (Source) document.layout.page = new PageLayout { mode = PageMode.Pageless };
@@ -327,6 +345,7 @@ namespace ArctisAurora.Core.UI.Document
 
             content?.DisarmStyle();
             MarkDirty();
+            tasks?.Read();
             RequestScrollToCaret();
         }
 
@@ -336,12 +355,13 @@ namespace ArctisAurora.Core.UI.Document
 
             content?.DisarmStyle();
             MarkDirty();
+            tasks?.Read();
             RequestScrollToCaret();
         }
         #endregion
 
         #region ---- search ----
-        IFindable? IFileEditor.findable => activeDocument != null ? this : null;
+        IFindable? IFileEditor.findable => activeDocument == null ? null : listView != null ? listView : this;
 
         int IFindable.version => version;
 
@@ -675,6 +695,7 @@ namespace ArctisAurora.Core.UI.Document
         public bool ShowHeading(string heading)
         {
             if (content == null) return false;
+            ShowNote();
 
             string wanted = heading.Trim();
             List<BlockControl> blocks = content.Blocks();
@@ -713,14 +734,171 @@ namespace ArctisAurora.Core.UI.Document
 
         public void SetChecked(BlockControl block, bool value)
         {
+            if (ReferenceEquals(leaving, block.note)) leaving = null;
+            else FinishLeaving();
+
             int index = content?.Blocks().IndexOf(block) ?? -1;
             if (index < 0 || !Writable) return;
 
+            NoteNode[] nodes = activeDocument.blocks;
+            int node = IsList && NoteList.IsTask(block.note) ? Array.IndexOf(nodes, block.note) : -1;
+            bool isTop = node >= 0 && !NoteList.IsSubTask(nodes, node);
+            int archive = isTop ? NoteList.ArchiveAt(nodes) : -1;
+            bool isArchived = archive >= 0 && node > archive && node < NoteList.ArchiveEnd(nodes, archive);
+            bool isSealed = block.note.seal != null || archive >= 0 && nodes[archive].seal != null;
+            bool isLeaving = value && isTop && !isArchived && !isSealed && activeDocument.list.archiveTime == ArchiveTime.Ticked;
+            DateTime? done = value && node >= 0 ? NoteList.Stamp() : null;
+
             using (BeginStep("Check"))
-                if (block.listKind == ListKind.SortedTask) content.SetCheckedSorted(index, value);
-                else content.SetBlockList(index, b => b.isChecked = value);
+                if (isArchived && !value && !isSealed) NoteList.Restore(activeDocument, session?.undo, block.note);
+                else if (block.listKind == ListKind.SortedTask && !isLeaving) content.SetCheckedSorted(index, value, done);
+                else content.SetBlockList(index, b =>
+                {
+                    b.isChecked = value;
+                    b.done = done;
+                });
+            MarkDirty();
+
+            if (listView != null)
+            {
+                if (!isLeaving) return;
+                using (BeginStep("Check", true)) NoteList.Archive(activeDocument, session?.undo, new List<NoteBlock>(1) { block.note });
+                MarkDirty();
+                return;
+            }
+            if (isLeaving) leaving = block.note;
+            if (value && node >= 0 && block.listKind != ListKind.SortedTask || isLeaving) content.Strike(block, isLeaving ? FinishLeaving : null);
+        }
+
+        #region ---- list ----
+        // a ticked task on its way to the archive, and the day the note was last swept on
+        private NoteBlock? leaving;
+        private DateTime sweptDay;
+
+        public bool IsList => activeDocument?.list.isList == true && !Source;
+
+        // Moves the task that has slid out to the archive, in the step that ticked it.
+        private void FinishLeaving()
+        {
+            if (leaving is not NoteBlock task) return;
+
+            leaving = null;
+            if (!Writable || !IsList || !task.isChecked || Array.IndexOf(activeDocument.blocks, task) < 0) return;
+
+            using (BeginStep("Check", true))
+                content.SlideThrough(() => NoteList.Archive(activeDocument, session?.undo, new List<NoteBlock>(1) { task }));
             MarkDirty();
         }
+
+        // Makes the note a list, or a plain note again with its text as it is.
+        public void SetListMark(bool isList)
+        {
+            if (!Writable || Source || Kind is not (FileKind.Note or FileKind.Markdown) || activeDocument.list.isList == isList) return;
+
+            leaving = null;
+            using (BeginStep("List")) NoteList.SetMark(activeDocument, session?.undo, isList, IsMarkdown);
+            MarkDirty();
+        }
+
+        // Changes the list's settings; turning to an archive that takes tasks when ticked takes those ticked already.
+        public void SetList(NoteListSettings list)
+        {
+            if (!Writable || !IsList || list == activeDocument.list) return;
+
+            using (BeginStep("List setting"))
+            {
+                NoteList.SetSettings(activeDocument, session?.undo, list, IsMarkdown);
+                if (list.archiveTime == ArchiveTime.Ticked) NoteList.Sweep(activeDocument, session?.undo);
+            }
+            MarkDirty();
+        }
+
+        // Ticks a task done now, or unticks it, in a view of the list.
+        internal void SetDone(NoteBlock task, bool value)
+        {
+            if (content?.Blocks().Find(block => ReferenceEquals(block.note, task)) is BlockControl line) SetChecked(line, value);
+            tasks?.Read();
+        }
+
+        // Moves a task and what is nested under it before another, or last under a heading.
+        internal void MoveTask(NoteBlock task, NoteBlock? heading, NoteBlock? before) =>
+            EditTasks("Move task", () => NoteList.Move(activeDocument, session?.undo, task, heading, before));
+
+        internal void AddTask(NoteBlock? heading, string name, TimeRange time) =>
+            EditTasks("Add task", () => NoteList.Add(activeDocument, session?.undo, heading, name, time));
+
+        internal void DeleteTask(NoteBlock task) => EditTasks("Delete task", () =>
+        {
+            NoteList.Delete(activeDocument, session?.undo, task);
+            return true;
+        });
+
+        // Changes a task's name and time, and moves it last under another heading when it is to go there.
+        internal void ChangeTask(string label, NoteBlock task, string name, TimeRange time, bool isMoved = false, NoteBlock? heading = null) =>
+            EditTasks(label, () =>
+            {
+                bool isChanged = name.Length > 0 && name != NoteList.NameOf(task) || time != task.time;
+                if (isChanged) NoteList.Change(activeDocument, session?.undo, task, name, time);
+                return isMoved && NoteList.Move(activeDocument, session?.undo, task, heading, null) || isChanged;
+            });
+
+        // One undo step made in a view of the list, which then shows what became of it.
+        private void EditTasks(string label, Func<bool> change)
+        {
+            if (Writable && IsList)
+            {
+                FinishLeaving();
+                bool isChanged;
+                using (BeginStep(label)) isChanged = change();
+                if (isChanged) MarkDirty();
+            }
+            tasks?.Read();
+        }
+
+        // Whether the caret is in a task of a list note.
+        internal bool IsInTask => IsList && content?.caretBlock is BlockControl block && block.parent == content && NoteList.IsTask(block.note);
+
+        // Opens the times of the caret's task under its line.
+        public void OpenTaskTime()
+        {
+            if (!IsInTask) return;
+
+            LayoutRect line = content.caretBlock.arrangedRect;
+            TaskTimePopup.Open(content.caretBlock, new Vector2(content.caretBlock.TextOrigin.X, line.Bottom));
+        }
+
+        public void SetTaskTime(BlockControl block, TimeRange time)
+        {
+            int index = content?.Blocks().IndexOf(block) ?? -1;
+            if (index < 0 || !Writable || time == block.note.time) return;
+
+            using (BeginStep("Deadline")) content.SetBlockList(index, b => b.time = time);
+            MarkDirty();
+        }
+
+        // A list's chips change at a deadline's minute, and at midnight its done tasks move to the archive.
+        public override void OnTick()
+        {
+            base.OnTick();
+            if (!IsList || content == null) return;
+
+            tasks?.SetAccent(Accent);
+            DateTime now = NoteList.clock();
+            if (now.Date != sweptDay)
+            {
+                bool isOpening = sweptDay == default;
+                sweptDay = now.Date;
+                content.TasksChanged();
+                if (!isOpening && session != null)
+                    using (BeginStep("Archive"))
+                        if (NoteList.Sweep(activeDocument, session.undo)) MarkDirty();
+            }
+            else if (now >= content.nextChange) content.TasksChanged();
+
+            DateTime next = content.nextChange < now.Date.AddDays(1) ? content.nextChange : now.Date.AddDays(1);
+            if (next > now) WorkScheduler.RequestFrameAt(Engine.totalTime + (next - now).TotalSeconds);
+        }
+        #endregion
 
         // Positive nests, negative un-nests.
         public void ShiftListLevel(int delta)
@@ -999,6 +1177,7 @@ namespace ArctisAurora.Core.UI.Document
 
                 editor.content.zoom = editor.zoomOverride ?? DocumentZoom;
                 editor.content.InvalidateLayout();
+                editor.listView?.SetContentZoom(DocumentZoom);
                 editor.RequestScrollToCaret();
                 return;
             }
@@ -1037,6 +1216,7 @@ namespace ArctisAurora.Core.UI.Document
         public void GoTo(int block, int offset)
         {
             if (content == null) return;
+            ShowNote();
 
             DocumentAddress at = new DocumentAddress(block, offset);
             content.Select(at, at);
@@ -1357,7 +1537,7 @@ namespace ArctisAurora.Core.UI.Document
         public override bool DraggingOver(Control dragged, Vector2 point)
         {
             DocumentControl source = DocumentControl.TextDragSource(dragged);
-            if (!Writable || source == null) return false;
+            if (!Writable || source == null || listView != null) return false;
 
             source.textDragHovered = true;
             AutoScroll(point);
@@ -1375,7 +1555,7 @@ namespace ArctisAurora.Core.UI.Document
         public override bool FinishDrag(Control dragged, Vector2 point)
         {
             DocumentControl source = DocumentControl.TextDragSource(dragged);
-            if (source == null || !Writable) return false;
+            if (source == null || !Writable || listView != null) return false;
 
             content.HideDrop();
             if (!content.CaretOffText(point, out BlockControl block, out int offset)) return true;
@@ -1415,9 +1595,136 @@ namespace ArctisAurora.Core.UI.Document
         {
             if (content == null) return;
 
+            if (listView != null)
+            {
+                UIEngine.SetActiveControl(listView);
+                return;
+            }
             UIEngine.SetActiveControl(this);
             content.FocusCaret();
         }
+
+        #region ---- list views ----
+        // the list as a board, a calendar or a Gantt chart in place of the page; null while the note itself shows
+        public PlannerEditorControl? listView { get; private set; }
+        private NoteTasks? tasks;
+        private ViewSwitchControl? viewSwitch;
+
+        // the accent the tasks of a list without a colour take
+        private Vector3 Accent => Palettes.ColorOf(Palettes.Surface(palette ?? Palettes.Default, PaletteRole.Accent));
+
+        // Shows a view of the list, or the note itself for null.
+        public void ShowList(PlannerView? view)
+        {
+            if (content == null || view == listView?.view || view != null && !IsList) return;
+
+            bool hadFocus = HasFocus();
+            if (view is not PlannerView shown)
+            {
+                CloseList();
+                if (pendingView != null) pendingView.listView = string.Empty;
+            }
+            else if (listView != null) listView.ShowView(shown);
+            else
+            {
+                FinishLeaving();
+                pendingView = ViewState();
+                content.DisarmStyle();
+                content.Blur();
+                content.Hide();
+                tasks = NoteTasks.Open(activeDocument, Accent);
+                listView = new PlannerEditorControl(this, tasks, shown);
+                AddOver(listView);
+            }
+            if (hadFocus) FocusCaret();
+        }
+
+        // Eases to a view of the list, or to the note itself for null.
+        public void TurnTo(PlannerView? view)
+        {
+            viewSwitch?.Finish();
+            if (content == null || view == listView?.view || view != null && !IsList) return;
+
+            if (viewSwitch == null) viewSwitch = new ViewSwitchControl();
+            else children.Remove(viewSwitch);
+            NoteTasks moving = NoteTasks.Open(activeDocument, Accent);
+            AddOver(viewSwitch);
+            viewSwitch.Run(ShownTasks, moving.planner.ColorOf, () =>
+            {
+                ShowList(view);
+                children.Remove(viewSwitch);
+                AddOver(viewSwitch);
+            }, moving.Close);
+        }
+
+        // Shows the note itself, for something in it to be scrolled to.
+        private void ShowNote()
+        {
+            viewSwitch?.Finish();
+            if (listView == null) return;
+
+            ShowList(null);
+            pendingView = null;
+        }
+
+        private void CloseList()
+        {
+            if (listView == null) return;
+
+            listView.Destroy();
+            listView = null;
+            tasks?.Close();
+            tasks = null;
+            content?.Show();
+            InvalidateLayout();
+        }
+
+        // A child over the content, as the scroll thumbs are.
+        private void AddOver(Control over)
+        {
+            over.parent = this;
+            children.Add(over);
+            MarkTreeOrderDirty();
+            InvalidateLayout();
+        }
+
+        // Where the tasks in view are, on the page or in the shown view.
+        private void ShownTasks(List<ShownTask> into)
+        {
+            if (listView != null)
+            {
+                listView.ShownTasks(into);
+                return;
+            }
+
+            List<BlockControl> lines = content.Blocks();
+            for (int i = 0; i < lines.Count; i++)
+                if (!lines[i].hidden && NoteList.IsTask(lines[i].note) && lines[i].arrangedRect.Overlaps(arrangedRect) && NoteTasks.TicketOf(lines[i].note) is PlannerTicket ticket)
+                    into.Add(new ShownTask(ticket, lines[i].arrangedRect));
+        }
+
+        protected override Vector2 MeasureCore(Vector2 availableSize)
+        {
+            viewSwitch?.Measure(availableSize);
+            if (listView == null) return base.MeasureCore(availableSize);
+
+            listView.Measure(availableSize);
+            arrange.desired = availableSize;
+            SetFlag(ArrangeFlags.MeasureDirty, false);
+            return arrange.desired;
+        }
+
+        private void ArrangeList(LayoutRect finalRect)
+        {
+            WriteArranged(finalRect);
+            listView!.Arrange(finalRect);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is ScrollThumbControl thumb) thumb.Arrange(LayoutRect.Empty);
+            SetFlag(ArrangeFlags.ArrangeDirty, false);
+        }
+
+        public override bool OnPointerScroll(PointerEvent e) => listView == null && base.OnPointerScroll(e);
+        #endregion
 
         // The scroll every editing path asks for happens here, because this is the first moment the
         // caret's block has the layout it now lives in.
@@ -1428,7 +1735,10 @@ namespace ArctisAurora.Core.UI.Document
         // editor permanently dirty and every later invalidate from it is silently dropped.
         protected override void ArrangeCore(LayoutRect finalRect)
         {
-            base.ArrangeCore(finalRect);
+            if (listView != null) ArrangeList(finalRect);
+            else base.ArrangeCore(finalRect);
+            viewSwitch?.Arrange(finalRect);
+            if (listView != null) return;
 
             if (pendingView != null && content != null)
             {
@@ -1471,6 +1781,8 @@ namespace ArctisAurora.Core.UI.Document
         // top of the note.
         internal void RequestScrollToCaret()
         {
+            if (listView != null) return;
+
             scrollToCaretPending = true;
             InvalidateArrange();
         }
@@ -1478,7 +1790,11 @@ namespace ArctisAurora.Core.UI.Document
         // Where the reader was: caret, selection, the line at the top of the view, the header.
         public SessionTab ViewState()
         {
-            if (pendingView != null) return pendingView;
+            if (pendingView != null)
+            {
+                listView?.SaveTo(pendingView);
+                return pendingView;
+            }
 
             SessionTab view = new SessionTab();
             if (content == null) return view;
@@ -1530,6 +1846,10 @@ namespace ArctisAurora.Core.UI.Document
 
             pendingView = view;
             InvalidateArrange();
+            if (!IsList || !Enum.TryParse(view.listView, out PlannerView shown) || !Enum.IsDefined(shown)) return;
+
+            ShowList(shown);
+            listView!.RestoreFrom(view);
         }
 
         private bool ScrollToView(SessionTab view)
@@ -1550,7 +1870,7 @@ namespace ArctisAurora.Core.UI.Document
         // The gutter and the editor's own padding, which the content does not cover.
         public override bool OnPointerPress(PointerEvent e)
         {
-            if (content == null) return false;
+            if (content == null || listView != null) return false;
 
             content.DisarmStyle();
             if (content.CaretOffText(e.point, out BlockControl block, out int offset))
@@ -1562,7 +1882,7 @@ namespace ArctisAurora.Core.UI.Document
         #region ---- focus ----
         public void OnContextAdded(string context)
         {
-            if (context != "ActiveControl") return;
+            if (context != "ActiveControl" || listView != null) return;
 
             content?.FocusCaret();
             if (session != null && content != null) session.lead = content;

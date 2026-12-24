@@ -163,6 +163,7 @@ namespace ArctisAurora.Core.UI.Document
                 else if (!atBreak && afterHere && block?.Lines is { Count: > 0 } opening && opening[0].pitch > 0f)
                     y += (opening[0].pitch >= opening[0].ink ? opening[0].pitch : opening[0].ink + block.LineSkip) - opening[0].ascent;
                 atBreak = afterHere = false;
+                if (block != null) y += block.captionHeight;
                 int gapPage = bands.PageOf(y);
                 shrink += floatShrink;
                 floatShrink = 0f;

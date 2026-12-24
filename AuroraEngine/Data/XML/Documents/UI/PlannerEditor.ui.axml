@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An open planner: the viewport its chart, board or calendar is shown in. -->
+<!-- An open planner: the viewport its chart, board or calendar is shown in, and what eases one into another. -->
 <PlannerEditor HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Surface">
-	<PlannerScroll Name="PlannerEditor.Scroll" ScrollDirection="Both" HeightStar="1" HorizontalAlignment="Stretch" Role="Surface"/>
+	<Overlay HeightStar="1" HorizontalAlignment="Stretch" Alpha="0">
+		<PlannerScroll Name="PlannerEditor.Scroll" ScrollDirection="Both" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Surface"/>
+		<ViewSwitch Name="PlannerEditor.Switch"/>
+	</Overlay>
 </PlannerEditor>

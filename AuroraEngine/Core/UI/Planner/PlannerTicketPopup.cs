@@ -49,13 +49,23 @@ namespace ArctisAurora.Core.UI.Planner
             assignees = (TextBoxControl)content.FindByName("Assignees");
             before = (TextBoxControl)content.FindByName("Before");
             after = (TextBoxControl)content.FindByName("After");
+            if (!editor.isNote) return;
+
+            for (int i = 0; i < plannerRows.Length; i++) content.FindByName(plannerRows[i]).Hide();
+            ((LabelControl)content.FindByName("CategoryLabel")).text = "Group";
         }
 
-        // Opens on a ticket, or on a new one over time (else today) when ticket is null.
-        public static void Open(PlannerEditorControl editor, Control from, Vector2 point, PlannerTicket? ticket, TimeRange? time = null, PlannerCategory? category = null) =>
-            new PlannerTicketPopup(editor, from, ticket, time, category).Show(point);
+        // the rows a list note's task has no use for
+        private static readonly string[] plannerRows = { "DescriptionRow", "AssigneesRow", "BeforeRow", "AfterRow", "FollowsRow", "ColourRow", "CreatorRow" };
 
-        // Today, all day, created now by the current user, last in the given category, else the selected ticket's.
+        // Opens on a ticket, or on a new one over time when ticket is null.
+        public static void Open(PlannerEditorControl editor, Control from, Vector2 point, PlannerTicket? ticket, TimeRange? time = null, PlannerCategory? category = null)
+        {
+            if (editor.note?.IsWritable != false) new PlannerTicketPopup(editor, from, ticket, time, category).Show(point);
+        }
+
+        // Created now by the current user, last in the given category, else the selected ticket's. Without a time given
+        // it is today, all day; a note's task has none.
         private static PlannerTicket NewTicket(PlannerEditorControl editor, TimeRange? time, PlannerCategory? filed)
         {
             PlannerDocument document = editor.document;
@@ -64,9 +74,9 @@ namespace ArctisAurora.Core.UI.Planner
             DateOnly today = DateOnly.FromDateTime(now);
             return new PlannerTicket
             {
-                name = "New ticket",
+                name = editor.isNote ? "New task" : "New ticket",
                 categoryId = category.id,
-                time = time ?? TimeRange.Days(today, today),
+                time = time ?? (editor.isNote ? default : TimeRange.Days(today, today)),
                 creator = User.current,
                 created = now,
                 order = document.NextOrder(category)
@@ -201,20 +211,27 @@ namespace ArctisAurora.Core.UI.Planner
             UIEngine.SetActiveControl(from);
         }
 
-        // An all-day end shows its last day, not the midnight after it.
-        private static string Format(TimeRange time, bool isEnd)
+        // An all-day end shows its last day, not the midnight after it; a time the ticket does not have shows nothing.
+        internal static string Format(TimeRange time, bool isEnd)
         {
+            if (time.shape == TimeShape.None || time.shape == TimeShape.Deadline && !isEnd) return "";
             DateTime at = isEnd ? time.allDay ? time.end.AddDays(-1) : time.end : time.start;
             return at.ToString(time.allDay ? dayFormat : timeFormat, CultureInfo.InvariantCulture);
         }
 
-        // Two dates make an all-day range, a time in either makes a timed one; an unreadable box keeps what it had.
-        private static TimeRange Parse(string startText, string endText, TimeRange was)
+        // Two dates make an all-day range, a time in either makes a timed one, an end alone a deadline and nothing no
+        // time; a start alone lasts a day or an hour. An unreadable box keeps what it had.
+        internal static TimeRange Parse(string startText, string endText, TimeRange was)
         {
             bool startRead = TryRead(startText, out DateTime first, out bool startDay);
             bool endRead = TryRead(endText, out DateTime last, out bool endDay);
-            if (!startRead) { first = was.start; startDay = was.allDay; }
-            if (!endRead) { last = was.allDay ? was.end.AddDays(-1) : was.end; endDay = was.allDay; }
+            if (!startRead && startText.Trim().Length > 0 && was.shape == TimeShape.Range) { first = was.start; startDay = was.allDay; startRead = true; }
+            if (!endRead && endText.Trim().Length > 0 && was.shape != TimeShape.None) { last = was.allDay ? was.end.AddDays(-1) : was.end; endDay = was.allDay; endRead = true; }
+
+            if (!startRead && !endRead) return new TimeRange(default, default, false, was.timeZone, TimeShape.None);
+            if (!startRead) return TimeRange.Due(endDay ? last.AddDays(1) : last, endDay, was.timeZone);
+            was = was with { shape = TimeShape.Range };
+            if (!endRead) { last = first; endDay = startDay; }
 
             if (startDay && endDay)
             {

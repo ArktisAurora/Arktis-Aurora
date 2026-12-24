@@ -210,6 +210,7 @@ namespace ArctisAurora.Core.UI.Document
                 keepTogether = destination.note.keepTogether,
                 strut = destination.note.strut,
                 isChecked = destination.isChecked,
+                done = destination.note.done,
                 text = last.text
             };
             landed.spans.AddRange(last.spans);
@@ -654,6 +655,9 @@ namespace ArctisAurora.Core.UI.Document
                     break;
                 case NoteChangeKind.ReadOnly:
                     readOnly = document.readOnly;
+                    break;
+                case NoteChangeKind.List:
+                    TasksChanged();
                     break;
             }
             RefreshTocs(change);

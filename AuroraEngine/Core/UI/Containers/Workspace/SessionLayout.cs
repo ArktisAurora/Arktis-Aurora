@@ -51,6 +51,25 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
         [A_XSDElementProperty("Folded", "Settings", "Block indices of a Markdown note's folded headings, comma separated.")]
         public string folded { get; set; } = "";
+
+        // the view a list note was left on, as its PlannerView, and that view's own state
+        [A_XSDElementProperty("ListView", "Settings", "View a list note was shown in: Gantt, Board or Calendar; empty for the note itself.")]
+        public string listView { get; set; } = "";
+
+        [A_XSDElementProperty("ListZoom", "Settings", "Zoom of the list's Gantt chart.")]
+        public int listZoom { get; set; } = -1;
+
+        [A_XSDElementProperty("ListSpan", "Settings", "Span of the list's calendar.")]
+        public int listSpan { get; set; } = -1;
+
+        [A_XSDElementProperty("ListDay", "Settings", "Day number the list's calendar was turned to; 0 for today.")]
+        public int listDay { get; set; }
+
+        [A_XSDElementProperty("ListScrollX", "Settings", "Horizontal scroll offset of the list's view in pixels.")]
+        public float listScrollX { get; set; }
+
+        [A_XSDElementProperty("ListScrollY", "Settings", "Vertical scroll offset of the list's view in pixels.")]
+        public float listScrollY { get; set; }
     }
 
     // What a SessionWindow may hold: its folders and its panes, or the workspaces of an old record.

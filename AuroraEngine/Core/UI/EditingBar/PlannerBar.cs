@@ -1,10 +1,11 @@
+using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.EngineWork;
 
 namespace ArctisAurora.Core.UI.EditingBar
 {
-    // The bar over a planner.
+    // The bar over a planner, or over a list note shown as one.
     internal sealed class PlannerBar : BarFunctions
     {
         // the views in the menu's order
@@ -15,6 +16,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         private static readonly string[] zoomNames = Enum.GetNames<PlannerZoom>();
         private static readonly string[] spanNames = Enum.GetNames<CalendarSpan>();
         private static readonly string[] stepNames = { "Back", "Today", "Forward" };
+        private static readonly string[] archiveNames = { "End of day", "When ticked" };
 
         private readonly PlannerEditorControl editor;
 
@@ -26,7 +28,9 @@ namespace ArctisAurora.Core.UI.EditingBar
             {
                 case BarSlot.Undo or BarSlot.Redo: return new SlotState(SlotUse.One);
                 case BarSlot.PlannerView: return new SlotState(SlotUse.Many, false, viewNames[(int)editor.view]);
-                case BarSlot.PlannerNew: return new SlotState(SlotUse.Many);
+                case BarSlot.PlannerNew or BarSlot.PlannerArchive when editor.note?.IsWritable != false: return new SlotState(SlotUse.Many);
+                case BarSlot.PlannerShow or BarSlot.PlannerDepth or BarSlot.PlannerOnTop or BarSlot.PlannerColour:
+                    return editor.note?.IsWritable == true ? new SlotState(SlotUse.Many) : default;
                 case BarSlot.PlannerZoom: return editor.view == PlannerView.Gantt ? new SlotState(SlotUse.Many, false, zoomNames[(int)editor.zoom]) : default;
                 case BarSlot.PlannerSpan: return editor.view == PlannerView.Calendar ? new SlotState(SlotUse.Many, false, spanNames[(int)editor.span]) : default;
                 case BarSlot.PlannerStep: return editor.view == PlannerView.Calendar ? new SlotState(SlotUse.Many) : default;
@@ -42,7 +46,8 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         internal override void TakeFocus()
         {
-            if (!editor.destroyed) UIEngine.SetActiveControl(editor);
+            if (editor.note is { destroyed: false } note) note.FocusCaret();
+            else if (!editor.destroyed) UIEngine.SetActiveControl(editor);
         }
 
         internal override List<ContextMenuEntry> Menu(BarSlot slot)
@@ -50,12 +55,16 @@ namespace ArctisAurora.Core.UI.EditingBar
             List<ContextMenuEntry> entries = new List<ContextMenuEntry>(4);
             switch (slot)
             {
+                case BarSlot.PlannerView when editor.note != null: return NoteViews(editor.note);
                 case BarSlot.PlannerView:
                     for (int i = 0; i < views.Length; i++)
                     {
                         PlannerView view = views[i];
-                        entries.Add(Entry(viewNames[(int)view], () => editor.ShowView(view)));
+                        entries.Add(Entry(viewNames[(int)view], () => editor.TurnTo(view)));
                     }
+                    break;
+                case BarSlot.PlannerNew when editor.note != null:
+                    entries.Add(PopupEntry("Task", editor.AddTicket));
                     break;
                 case BarSlot.PlannerNew:
                     entries.Add(PopupEntry("Ticket", editor.AddTicket));
@@ -78,6 +87,30 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.PlannerStep:
                     entries.Add(new ContextMenuChoices(string.Empty, stepNames, static () => -1, Step));
                     break;
+                case BarSlot.PlannerShow when editor.note != null: return BarMenus.ListShowEntries(editor.note);
+                case BarSlot.PlannerDepth when editor.note != null: return BarMenus.ListDepthEntries(editor.note);
+                case BarSlot.PlannerOnTop when editor.note != null: return BarMenus.ListOnTopEntries(editor.note);
+                case BarSlot.PlannerColour when editor.note != null: return BarMenus.ListColourEntries(editor.note);
+                case BarSlot.PlannerArchive when editor.note != null: return BarMenus.ListArchiveEntries(editor.note);
+                case BarSlot.PlannerArchive:
+                    entries.Add(new ContextMenuChoices("Done tickets leave", archiveNames, () => (int)editor.document.archiveTime, SetArchiveTime));
+                    break;
+            }
+            return entries;
+        }
+
+        // what the View slot reads while a list note shows as itself
+        internal const string noteName = "Note";
+
+        // A list note's views: the note itself, then a planner's.
+        internal static List<ContextMenuEntry> NoteViews(DocumentEditorControl note)
+        {
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(views.Length + 1);
+            entries.Add(new ContextMenuButton(noteName, () => { if (!note.destroyed) note.TurnTo(null); }));
+            for (int i = 0; i < views.Length; i++)
+            {
+                PlannerView view = views[i];
+                entries.Add(new ContextMenuButton(viewNames[(int)view], () => { if (!note.destroyed) note.TurnTo(view); }));
             }
             return entries;
         }
@@ -96,6 +129,11 @@ namespace ArctisAurora.Core.UI.EditingBar
             if (editor.destroyed) return;
             if (choice == 1) editor.GoToday();
             else editor.Step(choice - 1);
+        }
+
+        private void SetArchiveTime(int choice)
+        {
+            if (!editor.destroyed) editor.SetArchiveTime((ArchiveTime)choice);
         }
     }
 }

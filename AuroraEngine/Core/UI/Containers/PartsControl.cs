@@ -154,6 +154,17 @@ namespace ArctisAurora.Core.UI.Containers
             label.Arrange(new LayoutRect(cell.x + (cell.width - width) * 0.5f, cell.y + (cell.height - size.Y) * 0.5f, width, size.Y));
         }
 
+        // A box with text in it, along a cell from 0 to 1 inside its own margin, never too small for its text to be drawn.
+        internal static void PlaceBox(Control box, LayoutRect cell, float along)
+        {
+            box.Measure(unbounded);
+            Vector2 size = Vector2.Max(box.DesiredSize, new Vector2(UIEngine.detailCullSize));
+            Thickness margin = box.margin;
+            float room = cell.width - margin.totalHorizontal;
+            size.X = MathF.Min(size.X, MathF.Max(room, UIEngine.detailCullSize));
+            box.Arrange(new LayoutRect(cell.x + margin.left + (room - size.X) * along, cell.y + (cell.height - size.Y) * 0.5f, size.X, size.Y));
+        }
+
         // Four parts along the inside of a rect's sides.
         internal void PlaceOutline(LayoutRect ring, float thickness)
         {

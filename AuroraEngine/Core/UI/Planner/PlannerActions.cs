@@ -1,4 +1,5 @@
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 
 namespace ArctisAurora.Core.UI.Planner
@@ -17,6 +18,9 @@ namespace ArctisAurora.Core.UI.Planner
 
         [A_XSDActionDependency("Planner.Edit", "Input", "Opens the selected ticket's popup")]
         public static void Edit() => OpenPopup(static editor => editor.EditSelected());
+
+        [A_XSDActionDependency("Planner.ToggleDone", "Input", "Ticks the selected ticket done, or unticks it")]
+        public static void ToggleDone() => Editor()?.ToggleSelectedDone();
 
         [A_XSDActionDependency("Planner.Collapse", "Input", "Folds away the expanded ticket's description")]
         public static void Collapse() => Editor()?.Expand(null);
@@ -43,11 +47,14 @@ namespace ArctisAurora.Core.UI.Planner
             if (editor != null) Engine.Post(() => { if (!editor.destroyed) open(editor); });
         }
 
-        // Nearest planner at or above the active control.
+        // Nearest planner at or above the active control; null while a text box in it is typed in.
         internal static PlannerEditorControl? Editor()
         {
             for (Control? control = UIEngine.activeControl; control != null; control = control.parent as Control)
+            {
+                if (control is ITextField { isEditing: true }) return null;
                 if (control is PlannerEditorControl planner) return planner;
+            }
             return null;
         }
     }

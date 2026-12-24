@@ -82,7 +82,10 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         }
 
         #region ---- layout ----
-        // caption first, close button second
+        // the symbol before the caption, when the tab has one and shows it
+        private Control? Symbol => children.Count > 2 && children[2] is Control { hidden: false } symbol ? symbol : null;
+
+        // caption first, close button second, a symbol third
         public override void AddChild(Entity entity)
         {
             children.Add(entity);
@@ -100,7 +103,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             Control caption = (Control)children[0];
             Control close = (Control)children[1];
             float closeWidth = close.hidden ? 0f : close.Measure(inner).X;
-            caption.Measure(new Vector2(MathF.Max(0, inner.X - closeWidth - caption.margin.totalHorizontal),
+            float symbolWidth = Symbol is Control symbol ? symbol.Measure(inner).X + symbol.margin.totalHorizontal : 0f;
+            caption.Measure(new Vector2(MathF.Max(0, inner.X - closeWidth - symbolWidth - caption.margin.totalHorizontal),
                 MathF.Max(0, inner.Y - caption.margin.totalVertical)));
 
             arrange.desired = new Vector2(w, h);
@@ -123,7 +127,15 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
                 close.Arrange(new LayoutRect(inner.Right - closeWidth, inner.y + (inner.height - closeHeight) * 0.5f, closeWidth, closeHeight));
             }
 
-            LayoutRect area = new LayoutRect(inner.x, inner.y, MathF.Max(0, inner.width - closeWidth), inner.height).Shrink(caption.margin);
+            float symbolWidth = 0f;
+            if (Symbol is Control symbol)
+            {
+                Vector2 size = symbol.DesiredSize;
+                symbolWidth = size.X + symbol.margin.totalHorizontal;
+                symbol.Arrange(new LayoutRect(inner.x + symbol.margin.left, inner.y + (inner.height - size.Y) * 0.5f, size.X, size.Y));
+            }
+
+            LayoutRect area = new LayoutRect(inner.x + symbolWidth, inner.y, MathF.Max(0, inner.width - closeWidth - symbolWidth), inner.height).Shrink(caption.margin);
             caption.Arrange(new LayoutRect(
                 area.x + (area.width - caption.DesiredSize.X) * caption.horizontalPosition,
                 area.y + (area.height - caption.DesiredSize.Y) * caption.verticalPosition,

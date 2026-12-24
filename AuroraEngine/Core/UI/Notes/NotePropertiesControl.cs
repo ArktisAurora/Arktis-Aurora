@@ -3,10 +3,14 @@ using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.EditingBar;
+using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Text;
 using ArctisAurora.EngineWork;
 using Silk.NET.GLFW;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Notes
@@ -14,13 +18,34 @@ namespace ArctisAurora.Core.UI.Notes
     // What a property's row shows its value in; the user's own keys can be removed.
     public enum PropertyEditor : byte
     {
-        Text, Palette, Field, Check, UserText, UserField, UserLink, UserCheck
+        Text, Palette, Field, Check, UserText, UserField, UserLink, UserCheck, Choices, Colour
     }
 
     // What a property's value changes; UserKey is the key its caption names, NewKey adds one.
     public enum PropertyChange : byte
     {
-        None, LineHeight, BlockSpacing, ListIndent, ListMarkers, ReadOnly, UserKey, NewKey
+        None, LineHeight, BlockSpacing, ListIndent, ListMarkers, ReadOnly, UserKey, NewKey, List, Show, Depth, OnTop, Archive, Colour
+    }
+
+    // One choice of a property that has a few, side by side.
+    public readonly struct PropertyChoice : IListItem
+    {
+        internal readonly PropertyChange change;
+        internal readonly int index;
+        public readonly string text;
+        public readonly bool isPicked;
+        public object Key => index;
+
+        public bool isDay => change == PropertyChange.OnTop;
+        public bool isPickedDay => isDay && isPicked;
+
+        internal PropertyChoice(PropertyChange change, int index, string text, bool isPicked)
+        {
+            this.change = change;
+            this.index = index;
+            this.text = text;
+            this.isPicked = isPicked;
+        }
     }
 
     // One row of a note's properties.
@@ -44,6 +69,9 @@ namespace ArctisAurora.Core.UI.Notes
         public bool isUserField => editor == PropertyEditor.UserField;
         public bool isUserLink => editor == PropertyEditor.UserLink;
         public bool isUserCheck => editor == PropertyEditor.UserCheck;
+        public bool isChoices => editor == PropertyEditor.Choices;
+        public bool isColour => editor == PropertyEditor.Colour && text.Length > 0;
+        public bool isNoColour => editor == PropertyEditor.Colour && text.Length == 0;
 
         public PropertyItem(int place, PropertyEditor editor, string caption, string text = "", string options = "", bool isChecked = false,
             PropertyChange change = PropertyChange.None)
@@ -57,6 +85,15 @@ namespace ArctisAurora.Core.UI.Notes
             this.options = options;
             this.isChecked = isChecked;
         }
+    }
+
+    // A property's choices side by side.
+    [A_XSDType("PropertyChoices", "UI")]
+    public sealed class PropertyChoicesControl : StackPanelControl
+    {
+        public override bool takesActiveControl => false;
+
+        public PropertyChoicesControl() => ControlParts.Build(this);
     }
 
     // A note's properties as rows: dates, palette, layout, and a Markdown note's other frontmatter keys.
@@ -108,6 +145,9 @@ namespace ArctisAurora.Core.UI.Notes
                 Wire((Control)children[i]);
         }
 
+        // Refreshes once the press or edit under way is done.
+        internal void RefreshSoon() => Engine.Post(refresh);
+
         // How the host opens a [[note]] or web link; null shows links as plain values.
         public static Func<string?, string, bool>? openLink;
 
@@ -132,10 +172,21 @@ namespace ArctisAurora.Core.UI.Notes
             Add(PropertyEditor.Field, "List markers", string.Join(", ", layout.listLevels.ConvertAll(static l => l.marker)), PropertyChange.ListMarkers);
             rows.Add(new PropertyItem(rows.Count, PropertyEditor.Check, "Read only", isChecked: document.readOnly, change: PropertyChange.ReadOnly));
 
+            NoteListSettings list = document.list;
+            rows.Add(new PropertyItem(rows.Count, PropertyEditor.Check, "List", "Its checklist items are tasks", isChecked: list.isList, change: PropertyChange.List));
+            if (list.isList)
+            {
+                Add(PropertyEditor.Choices, "Show", "", PropertyChange.Show);
+                Add(PropertyEditor.Choices, "Depth", "", PropertyChange.Depth);
+                Add(PropertyEditor.Choices,"On top", "", PropertyChange.OnTop);
+                Add(PropertyEditor.Choices, "Archive", "", PropertyChange.Archive);
+                Add(PropertyEditor.Colour, "Colour", list.colorHex ?? "", PropertyChange.Colour);
+            }
+
             if (!markdown) return;
 
             foreach (Frontmatter.Entry entry in Frontmatter.Entries(document.frontmatter))
-                if (!MarkdownFormat.IsProperty(entry.key)) AddUserKey(entry);
+                if (!MarkdownFormat.IsProperty(entry.key) && !(list.isList && MarkdownFormat.IsListKey(entry.key))) AddUserKey(entry);
 
             Add(PropertyEditor.Field, "Add property", string.Empty, PropertyChange.NewKey);
         }
@@ -168,6 +219,69 @@ namespace ArctisAurora.Core.UI.Notes
             || value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
+        // a list setting's choices in the order shown
+        private static readonly string[] showNames = { "Always", "Dated only" };
+        private static readonly string[] depthNames = { "One entry", "1", "2", "3", "All" };
+        private static readonly string[] archiveNames = { "When ticked", "End of day" };
+
+        // Fills a row's choices, marking what the list has.
+        private void FillChoices(Control row)
+        {
+            if (row.FindByName("NoteProperties.Choices") is not PropertyChoicesControl panel || !ItemList.TryItem(row, out PropertyItem item)) return;
+
+            NoteListSettings list = editor.activeDocument.list;
+            string[] names = item.change switch
+            {
+                PropertyChange.Show => showNames,
+                PropertyChange.Depth => depthNames,
+                PropertyChange.OnTop => NoteListSettings.days,
+                _ => archiveNames
+            };
+            int picked = item.change switch
+            {
+                PropertyChange.Show => list.isDatedOnly ? 1 : 0,
+                PropertyChange.Depth => list.depthStep,
+                _ => list.archiveTime == ArchiveTime.Ticked ? 0 : 1
+            };
+
+            PropertyChoice[] choices = new PropertyChoice[names.Length];
+            bool isDays = item.change == PropertyChange.OnTop;
+            for (int i = 0; i < choices.Length; i++)
+                choices[i] = new PropertyChoice(item.change, i, isDays ? names[i][..1] : names[i], isDays ? list.IsOnTop(i) : i == picked);
+            panel.Fill<PropertyChoice>(choices);
+        }
+
+        [A_XSDActionDependency("NoteProperties.Choose", "UI", "Sets the list setting the pressed choice stands for")]
+        private static void Choose()
+        {
+            if (!ItemList.TryItem(UIEngine.pressTarget, out PropertyChoice choice) || Of(UIEngine.pressTarget) is not NotePropertiesControl panel) return;
+
+            NoteListSettings list = panel.editor.activeDocument.list;
+            NoteListSettings chosen = choice.change switch
+            {
+                PropertyChange.Show => list with { show = choice.index == 1 ? "Dated" : "Always" },
+                PropertyChange.Depth => list with { depth = NoteListSettings.depths[choice.index] },
+                PropertyChange.OnTop => list with { onTop = list.FlipDay(choice.index) },
+                _ => list with { archive = choice.index == 0 ? nameof(ArchiveTime.Ticked) : nameof(ArchiveTime.EndOfDay) }
+            };
+            Engine.Post(() => { if (!panel.editor.destroyed) panel.editor.SetList(chosen); });
+        }
+
+        [A_XSDActionDependency("NoteProperties.PickColour", "UI", "Opens the colour picker on the list's colour")]
+        private static void PickColour()
+        {
+            if (UIEngine.pressTarget is not Control swatch || Of(swatch) is not NotePropertiesControl panel) return;
+
+            LayoutRect at = swatch.arrangedRect;
+            ContextMenus.Open(BarMenus.ListColourEntries(panel.editor), swatch, new Vector2(at.x, at.Bottom));
+        }
+
+        private static NotePropertiesControl? Of(Control? part)
+        {
+            while (part != null && part is not NotePropertiesControl) part = part.parent as Control;
+            return part as NotePropertiesControl;
+        }
+
         private static string Date(string? stamp) =>
             DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset time)
                 ? $"{DateFormats.Date(time.LocalDateTime)} {DateFormats.Time(time.LocalDateTime)}"
@@ -187,6 +301,7 @@ namespace ArctisAurora.Core.UI.Notes
             else if (value is CheckBoxControl { onChanged: null } box) WireBox(box);
             else if (value is TextBoxControl { onCommit: null } field) WireField(field);
 
+            FillChoices(row);
             WireButton(row, "NoteProperties.Open", open);
             WireButton(row, "NoteProperties.Remove", remove);
         }
@@ -222,6 +337,7 @@ namespace ArctisAurora.Core.UI.Notes
             if (!ItemList.TryItem(box, out PropertyItem item)) return;
 
             if (item.change == PropertyChange.ReadOnly) editor.SetReadOnly(value);
+            else if (item.change == PropertyChange.List) Engine.Post(() => { if (!editor.destroyed) editor.SetListMark(value); });
             else if (item.change == PropertyChange.UserKey) editor.SetFrontmatterValue(item.caption, value ? "true" : "false");
         }
 
@@ -270,7 +386,8 @@ namespace ArctisAurora.Core.UI.Notes
         private bool AddProperty(string key)
         {
             key = key.Trim();
-            if (key.Length == 0 || key.IndexOfAny(new[] { ':', '=', '#', '[' }) >= 0 || MarkdownFormat.IsProperty(key)) return false;
+            if (key.Length == 0 || key.IndexOfAny(new[] { ':', '=', '#', '[' }) >= 0 || MarkdownFormat.IsProperty(key)
+                || editor.activeDocument.list.isList && MarkdownFormat.IsListKey(key)) return false;
             foreach (Frontmatter.Entry entry in Frontmatter.Entries(editor.activeDocument.frontmatter))
                 if (string.Equals(entry.key, key, StringComparison.OrdinalIgnoreCase)) return false;
 

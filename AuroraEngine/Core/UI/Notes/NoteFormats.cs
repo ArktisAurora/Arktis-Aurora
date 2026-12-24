@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
 using System.Globalization;
@@ -75,6 +76,37 @@ namespace ArctisAurora.Core.UI.Notes
             string.Equals(key, listMarkersKey, StringComparison.OrdinalIgnoreCase)
             || properties.Any(p => string.Equals(p.key, key, StringComparison.OrdinalIgnoreCase));
 
+        #region ---- list mark ----
+        // the frontmatter keys of a list note's settings; in any other note they are the user's own
+        private static readonly string[] listKeys = { "List", "Show", "Depth", "OnTop", "Archive", "Color" };
+
+        public static bool IsListKey(string key)
+        {
+            for (int i = 0; i < listKeys.Length; i++)
+                if (string.Equals(listKeys[i], key, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        public static NoteListSettings ReadList(string? block) => new NoteListSettings(
+            string.Equals(Frontmatter.Get(block, "List"), "true", StringComparison.OrdinalIgnoreCase),
+            Frontmatter.Get(block, "Show"), Frontmatter.Get(block, "Depth"), Frontmatter.Get(block, "OnTop"),
+            Frontmatter.Get(block, "Archive"), Frontmatter.Get(block, "Color"));
+
+        // The block with the settings written into it; one that is not set is removed.
+        public static string? WriteList(string? block, in NoteListSettings list)
+        {
+            block = WithKey(block, "List", list.isList ? "true" : null);
+            block = WithKey(block, "Show", list.show);
+            block = WithKey(block, "Depth", list.depth);
+            block = WithKey(block, "OnTop", list.onTop);
+            block = WithKey(block, "Archive", list.archive);
+            return WithKey(block, "Color", list.color);
+        }
+
+        private static string? WithKey(string? block, string key, string? value) =>
+            value == null && Frontmatter.Get(block, key) == null ? block : Frontmatter.Set(block, key, value);
+        #endregion
+
         #region ---- read ----
         public static XElement Read(string text, string name)
         {
@@ -87,6 +119,7 @@ namespace ArctisAurora.Core.UI.Notes
                 ReadProperties(root, front);
                 text = body;
             }
+            bool isList = (string?)root.Attribute("List") == "true";
             PageLayout page = new PageLayout();
             if (PropertyHolder(root, "Page", false) is XElement held) XmlReflection.ApplyAttributes(held, page, tolerant: true);
             float tableWidth = TextWidth(page);
@@ -162,8 +195,16 @@ namespace ArctisAurora.Core.UI.Notes
                 if ((match = task.Match(line)).Success || (match = bullet.Match(line)).Success)
                 {
                     bool isTask = match.Groups.Count == 4;
-                    XElement block = Block(null, ParseInline(isTask ? match.Groups[3].Value : match.Groups[2].Value));
+                    string content = isTask ? match.Groups[3].Value : match.Groups[2].Value;
+                    TaskMarks marks = isTask && isList ? TaskMarks.Read(content) : default;
+                    XElement block = Block(null, ParseInline(marks.Strip(content)));
                     block.SetAttributeValue("List", isTask ? "Task" : "Bullet");
+                    if (marks.cutCount > 0)
+                    {
+                        PlannerXml.WriteTime(block, marks.time);
+                        block.SetAttributeValue("Done", marks.done?.ToString("s", CultureInfo.InvariantCulture));
+                        block.SetAttributeValue("Group", marks.group);
+                    }
 
                     int level = ListLevel(listWidths, match.Groups[1].Value);
                     if (level > 0) block.SetAttributeValue("Level", level);
@@ -210,7 +251,18 @@ namespace ArctisAurora.Core.UI.Notes
                 listWidths.Clear();
 
                 if ((match = heading.Match(line)).Success)
-                    root.Add(Block("Heading" + match.Groups[1].Length, ParseInline(match.Groups[2].Value)));
+                {
+                    string title = match.Groups[2].Value;
+                    Match tag = TaskMarks.archiveTag.Match(title);
+                    bool isArchive = isList && tag.Success;
+                    XElement block = Block("Heading" + match.Groups[1].Length, ParseInline(isArchive ? title[..tag.Index] : title));
+                    if (isArchive)
+                    {
+                        block.SetAttributeValue("Archive", "true");
+                        block.SetAttributeValue("Folded", "true");
+                    }
+                    root.Add(block);
+                }
                 else if (line.StartsWith(quote))
                     root.Add(Block("Quote", ParseInline(line[quote.Length..])));
                 else
@@ -229,6 +281,11 @@ namespace ArctisAurora.Core.UI.Notes
             foreach (XElement block in root.Elements())
             {
                 if (block.Name.LocalName != "Block") continue;
+                if ((string?)block.Attribute("List") == "Task")
+                {
+                    Count(counters, block);
+                    continue;
+                }
 
                 int? start = (int?)block.Attribute("Start");
                 block.SetAttributeValue("Start", null);
@@ -330,6 +387,17 @@ namespace ArctisAurora.Core.UI.Notes
             {
                 string? value = Frontmatter.Get(block, key);
                 if (value != null) PropertyHolder(root, element, true)!.SetAttributeValue(attribute, value);
+            }
+
+            NoteListSettings list = ReadList(block);
+            if (list.isList)
+            {
+                root.SetAttributeValue("List", "true");
+                root.SetAttributeValue("Show", list.show);
+                root.SetAttributeValue("Depth", list.depth);
+                root.SetAttributeValue("OnTop", list.onTop);
+                root.SetAttributeValue("Archive", list.archive);
+                root.SetAttributeValue("Color", list.color);
             }
 
             string? markers = Frontmatter.Get(block, listMarkersKey);
@@ -701,6 +769,7 @@ namespace ArctisAurora.Core.UI.Notes
             int fenceAt = -1;
             int longestTicks = 0;
             bool afterList = false;
+            bool isList = (bool?)document.Attribute("List") == true;
             string? fenceLanguage = null;
 
             // the fence outgrows any line of backticks inside it
@@ -754,7 +823,7 @@ namespace ArctisAurora.Core.UI.Notes
                     if (trimmed.Length > 0 && trimmed.All(c => c == '`')) longestTicks = Math.Max(longestTicks, trimmed.Length);
                     lines.Add(line);
                 }
-                else lines.Add(BlockLine(block, styling, runs, number, afterList));
+                else lines.Add(BlockLine(block, styling, runs, number, afterList, isList));
 
                 afterList = block.Attribute("List") != null;
             }
@@ -769,6 +838,9 @@ namespace ArctisAurora.Core.UI.Notes
                 string? value = paperSize && !customPage ? null : (string?)PropertyHolder(document, element, false)?.Attribute(attribute);
                 front = Frontmatter.Set(front, key, value);
             }
+            if (isList)
+                front = WriteList(front, new NoteListSettings(true, (string?)document.Attribute("Show"), (string?)document.Attribute("Depth"),
+                    (string?)document.Attribute("OnTop"), (string?)document.Attribute("Archive"), (string?)document.Attribute("Color")));
 
             List<string> markers = PropertyHolder(document, "DocumentLayout", false)?.Elements()
                 .Where(e => e.Name.LocalName == "ListLevel")
@@ -810,10 +882,17 @@ namespace ArctisAurora.Core.UI.Notes
             return number;
         }
 
-        private static string BlockLine(XElement block, string styling, List<XElement> runs, int number, bool afterList)
+        private static string BlockLine(XElement block, string styling, List<XElement> runs, int number, bool afterList, bool isList)
         {
             string content = WriteInline(runs);
             string? list = (string?)block.Attribute("List");
+            if (isList && list is "Task" or "SortedTask")
+            {
+                PlannerXml.ReadTime(block, out TimeRange time);
+                string marks = TaskMarks.Write(time, PlannerXml.Time(block, "Done"), (string?)block.Attribute("Group"));
+                int place = TaskMarks.PlaceIn(content);
+                content = content.Insert(place, place == 0 ? marks.TrimStart() : marks);
+            }
 
             if (list == "Bullet" || list == "Task" || list == "SortedTask")
             {
@@ -831,7 +910,7 @@ namespace ArctisAurora.Core.UI.Notes
             }
 
             if (styling.StartsWith("Heading") && int.TryParse(styling["Heading".Length..], out int level))
-                return new string('#', level) + " " + content;
+                return new string('#', level) + " " + content + (isList && (bool?)block.Attribute("Archive") == true ? TaskMarks.ArchiveTag : "");
 
             if (styling == "Quote") return quote + content;
 

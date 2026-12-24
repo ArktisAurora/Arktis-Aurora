@@ -71,7 +71,8 @@ namespace ArctisAurora.Core.UI.Graph
             ((TextBoxControl)FindByName("Graph.Search")).onEdited = view.Find;
 
             view.Attach();
-            view.onPicked = ShowPicked;
+            Action showPicked = () => { if (!destroyed) ShowPicked(); };
+            view.onPicked = () => Engine.Post(showPicked);
             view.onOpened = node => Open(node, false);
             view.onDropped = Dropped;
             view.onZoomed = ShowZoom;
@@ -111,12 +112,18 @@ namespace ArctisAurora.Core.UI.Graph
         // Refreshes the link indexes and builds the graph from them.
         public void Rebuild()
         {
-            view.Filter(document.hidden);
             view.Build(Indexes(), path == null);
+            ShowSettings();
+            ShowPicked();
+        }
+
+        // Shows what the settings hide and pin, without building the graph again.
+        public void ShowSettings()
+        {
+            view.Filter(document.hidden);
             for (int i = 0; i < view.nodeCount; i++)
                 if (document.pins.TryGetValue(PinKey(i), out Vector2 pin)) view.layout.Pin(i, pin);
             ShowFilters();
-            ShowPicked();
         }
 
         private LinkIndex[] Indexes()

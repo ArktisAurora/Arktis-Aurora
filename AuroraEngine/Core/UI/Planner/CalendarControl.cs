@@ -84,19 +84,21 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly PartsControl lines;
         private readonly PartsControl weekStarts;
         private readonly PartsControl todayWash;
-        private readonly PartsControl todayDot;
         private readonly PartsControl blocks;
+        private readonly PartsControl edges;
         private readonly PartsControl attachments;
+        private readonly PartsControl blockTimes;
         private readonly PartsControl blockNames;
         private readonly PartsControl numbers;
         private readonly PartsControl nowMarks;
         private readonly PartsControl hours;
         private readonly Control headerGround;
-        private readonly PartsControl todayPill;
         private readonly PartsControl dayNames;
         private readonly PartsControl stripBlocks;
+        private readonly PartsControl stripEdges;
         private readonly PartsControl stripNames;
         private readonly PartsControl card;
+        private readonly PartsControl cardTime;
         private readonly PartsControl cardName;
         private readonly PartsControl cardTexts;
         private readonly PartsControl found;
@@ -140,25 +142,27 @@ namespace ArctisAurora.Core.UI.Planner
             lines = Parts("Calendar.Lines");
             weekStarts = Parts("Calendar.WeekStarts");
             todayWash = Parts("Calendar.Today");
-            todayDot = Parts("Calendar.TodayDot");
             blocks = Parts("Calendar.Blocks");
+            edges = Parts("Calendar.Edges");
             attachments = Parts("Calendar.Attachments");
+            blockTimes = Parts("Calendar.BlockTimes");
             blockNames = Parts("Calendar.BlockNames");
             numbers = Parts("Calendar.Numbers");
             nowMarks = Parts("Calendar.Now");
             hours = Parts("Calendar.Hours");
             headerGround = FindByName("Calendar.HeaderGround");
-            todayPill = Parts("Calendar.TodayPill");
             dayNames = Parts("Calendar.DayNames");
             stripBlocks = Parts("Calendar.StripBlocks");
+            stripEdges = Parts("Calendar.StripEdges");
             stripNames = Parts("Calendar.StripNames");
             card = Parts("Calendar.Card");
+            cardTime = Parts("Calendar.CardTime");
             cardName = Parts("Calendar.CardName");
             cardTexts = Parts("Calendar.CardTexts");
             found = Parts("Calendar.Found");
             outline = Parts("Calendar.Outline");
-            sliding = new Control[] { lines, weekStarts, todayWash, todayDot, blocks, attachments, blockNames, numbers, nowMarks, card, cardName, cardTexts, found };
-            slidingHeader = new Control[] { headerGround, todayPill, dayNames, stripBlocks, stripNames };
+            sliding = new Control[] { lines, weekStarts, todayWash, blocks, edges, attachments, blockTimes, blockNames, numbers, nowMarks, card, cardTime, cardName, cardTexts, found };
+            slidingHeader = new Control[] { headerGround, dayNames, stripBlocks, stripEdges, stripNames };
 
             Rezoom();
             SetTicking(true);
@@ -351,6 +355,12 @@ namespace ArctisAurora.Core.UI.Planner
         // A ticket that runs all day or a day or more sits in the all-day strip.
         private static bool Long(PlannerTicket ticket) => ticket.time.allDay || ticket.time.end - ticket.time.start >= TimeSpan.FromDays(1);
 
+        private static bool IsDue(PlannerTicket ticket) => ticket.time.shape == TimeShape.Deadline;
+
+        // Whether a timed ticket, its attachments included, takes any of a day.
+        private static bool Touches(PlannerTicket ticket, DateTime dayStart, DateTime dayEnd) =>
+            ticket.OuterStart < dayEnd && ticket.OuterEnd > dayStart || IsDue(ticket) && ticket.time.end >= dayStart && ticket.time.end < dayEnd;
+
         // Columns for overlapping spans: each takes the first free column of its cluster, sized by the cluster's column count.
         public static (int column, int columns)[] Pack(IReadOnlyList<(DateTime start, DateTime end)> spans)
         {
@@ -406,7 +416,7 @@ namespace ArctisAurora.Core.UI.Planner
                     DateTime dayStart = start.AddDays(d);
                     DateTime dayEnd = dayStart.AddDays(1);
                     List<PlannerTicket> on = document.tickets
-                        .Where(ticket => ticket.time.start < dayEnd && (ticket.time.end > dayStart || ticket.time.start >= dayStart))
+                        .Where(ticket => ticket.hasTime && ticket.time.start < dayEnd && (ticket.time.end > dayStart || ticket.time.start >= dayStart))
                         .OrderByDescending(Long).ThenBy(ticket => ticket.time.start).ToList();
                     for (int i = 0; i < on.Count; i++)
                         pieces.Add(new Piece { ticket = on[i], kind = PieceKind.Chip, day = d, column = i, columns = on.Count });
@@ -418,7 +428,7 @@ namespace ArctisAurora.Core.UI.Planner
             List<(DateTime, DateTime)> spans = new List<(DateTime, DateTime)>();
             foreach (PlannerTicket ticket in document.tickets)
             {
-                if (!Long(ticket) || ticket.time.end <= start || ticket.time.start >= last) continue;
+                if (!ticket.hasTime || !Long(ticket) || ticket.time.end <= start || ticket.time.start >= last) continue;
                 int from = Math.Max(0, (ticket.time.start.Date - start).Days);
                 int to = Math.Min(days - 1, (ticket.time.end.AddTicks(-1).Date - start).Days);
                 pieces.Add(new Piece { ticket = ticket, kind = PieceKind.AllDay, day = from, lastDay = to });
@@ -441,9 +451,12 @@ namespace ArctisAurora.Core.UI.Planner
                 spans.Clear();
                 foreach (PlannerTicket ticket in document.tickets)
                 {
-                    if (Long(ticket) || ticket.OuterStart >= dayEnd || ticket.OuterEnd <= dayStart) continue;
+                    if (!ticket.hasTime || Long(ticket) || !Touches(ticket, dayStart, dayEnd)) continue;
                     pieces.Add(new Piece { ticket = ticket, kind = PieceKind.Timed, day = d });
-                    spans.Add((Max(ticket.OuterStart, dayStart), Min(ticket.OuterEnd, dayEnd)));
+
+                    // a deadline takes the room its name is drawn in, half of it on either side of its time
+                    TimeSpan around = IsDue(ticket) ? TimeSpan.FromHours(labelHeight / hourHeight * 0.5f) : TimeSpan.Zero;
+                    spans.Add((Max(Min(ticket.OuterStart, ticket.time.end - around), dayStart), Min(Max(ticket.OuterEnd, ticket.time.end + around), dayEnd)));
                 }
                 packed = Pack(spans);
                 for (int i = 0; i < packed.Length; i++)
@@ -487,6 +500,7 @@ namespace ArctisAurora.Core.UI.Planner
 
             LayoutRect pinned = new LayoutRect(arrangedRect.x, view.y, arrangedRect.width, TopHeight);
             ClipSubtree(stripBlocks, pinned);
+            ClipSubtree(stripEdges, pinned);
             ClipSubtree(stripNames, pinned);
         }
 
@@ -553,13 +567,28 @@ namespace ArctisAurora.Core.UI.Planner
                 DateTime from = Max(ticket.time.start, dayStart);
                 DateTime to = Min(ticket.time.end, dayEnd);
                 piece.rect = Hidden;
-                if (to > from)
+                if (IsDue(ticket))
+                {
+                    if (ticket.time.end >= dayStart && ticket.time.end < dayEnd)
+                    {
+                        piece.rect = new LayoutRect(x, Y(dayStart, ticket.time.end) - LabelSize * 0.5f, width, LabelSize);
+                        PlaceBlock(blocks, edges, blockNames, ticket, ticket.name, piece.rect, now);
+                    }
+                }
+                else if (to > from)
                 {
                     float top = Y(dayStart, from);
                     piece.rect = new LayoutRect(x, top, width, MathF.Max(MinBlock, Y(dayStart, to) - top));
-                    blocks.Next(new ColorPart(document.ColorOf(ticket))).Arrange(piece.rect);
-                    if (piece.rect.height >= LabelSize)
-                        PartsControl.PlaceStart(blockNames.Next(new TextPart(ticket.name)), new LayoutRect(x, top, width, LabelSize));
+                    string color = document.ColorOf(ticket);
+                    blocks.Next(new TicketPart(color, ticket)).Arrange(piece.rect);
+                    PlaceEdge(edges, color, piece.rect);
+                    LayoutRect line = new LayoutRect(x, top, width, LabelSize);
+                    if (ShowsTime(ticket, piece.rect))
+                    {
+                        PartsControl.PlaceStart(blockTimes.Next(new TicketName(TimeText(ticket), ticket)), line);
+                        line = line with { y = top + LabelSize };
+                    }
+                    if (piece.rect.height >= LabelSize) PartsControl.PlaceStart(blockNames.Next(new TicketName(ticket.name, ticket)), line);
                 }
                 pieces[i] = piece;
 
@@ -591,14 +620,11 @@ namespace ArctisAurora.Core.UI.Planner
             {
                 DateTime day = start.AddDays(d);
                 bool startsWeek = (d - weekStart) % 7 == 0;
-                PaletteRole ink = day == now.Date ? PaletteRole.Chrome : startsWeek ? PaletteRole.MutedInk : PaletteRole.Ink;
-                Control name = dayNames.Next(new TextPart(day.ToString("ddd d", CultureInfo.InvariantCulture), ink, day == now.Date || startsWeek));
-                PartsControl.PlaceCentred(name, new LayoutRect(ColumnX(d), view.y, columnWidth, HeaderSize));
-                if (day != now.Date) continue;
-                LayoutRect n = name.arrangedRect;
-                Control pill = todayPill.Next();
-                Thickness room = pill.padding;
-                pill.Arrange(new LayoutRect(n.x - room.left, n.y - room.top, n.width + room.totalHorizontal, n.height + room.totalVertical));
+                bool isToday = day == now.Date;
+                Control name = dayNames.Next(new HeaderName(day.ToString("ddd d", CultureInfo.InvariantCulture), startsWeek ? PaletteRole.MutedInk : PaletteRole.Ink, startsWeek, isToday));
+                LayoutRect cell = new LayoutRect(ColumnX(d), view.y, columnWidth, HeaderSize);
+                if (isToday) PartsControl.PlaceBox(name, cell, 0.5f);
+                else PartsControl.PlaceCentred(name, cell);
             }
 
             for (int i = 0; i < pieces.Count; i++)
@@ -608,17 +634,45 @@ namespace ArctisAurora.Core.UI.Planner
                 float x = ColumnX(piece.day) + BlockInset;
                 piece.rect = new LayoutRect(x, view.y + HeaderSize + piece.column * LaneSize + BlockInset,
                     ColumnX(piece.lastDay + 1) - x - BlockInset, LaneSize - BlockInset * 2f);
-                stripBlocks.Next(new ColorPart(document.ColorOf(piece.ticket))).Arrange(piece.rect);
-                PartsControl.PlaceStart(stripNames.Next(new TextPart(piece.ticket.name)), piece.rect);
+                PlaceBlock(stripBlocks, stripEdges, stripNames, piece.ticket, piece.ticket.name, piece.rect, now);
                 pieces[i] = piece;
             }
         }
+
+        // A block one name high and its edge, or a deadline's mark, with its name on or beside it.
+        private void PlaceBlock(PartsControl into, PartsControl edges, PartsControl names, PlannerTicket ticket, string text, LayoutRect rect, DateTime now)
+        {
+            string color = editor.document.ColorOf(ticket);
+            Control block = into.Next(new TicketPart(color, ticket, ticket.IsLate(now)));
+            if (IsDue(ticket)) PartsControl.PlaceStart(block, rect);
+            else
+            {
+                block.Arrange(rect);
+                PlaceEdge(edges, color, rect);
+            }
+            PartsControl.PlaceStart(names.Next(new TicketName(DeadlineChip.NameOf(ticket, text, now), ticket)), rect);
+        }
+
+        // The solid edge down a block's left side.
+        private static void PlaceEdge(PartsControl into, string color, LayoutRect rect)
+        {
+            Control edge = into.Next(new ColorPart(color));
+            edge.Arrange(rect with { width = MathF.Min(rect.width, edge.Measure(unbounded).X) });
+        }
+
+        // Whether a block has its time over its name: one on the day grid with room for both.
+        private bool ShowsTime(PlannerTicket ticket, LayoutRect rect) =>
+            !IsMonth && !Long(ticket) && !IsDue(ticket) && rect.height >= LabelSize * 2f;
+
+        private static string TimeText(PlannerTicket ticket) =>
+            $"{DateFormats.Time(ticket.time.start)}\u2013{DateFormats.Time(ticket.time.end)}";
 
         // Weekday names over six weeks of cells; a cell lists what fits and "+N more".
         private void ArrangeMonth()
         {
             DateTime start = First;
-            DateTime today = editor.Now.Date;
+            DateTime now = editor.Now;
+            DateTime today = now.Date;
             int month = editor.anchor.Month;
             float cellWidth = CellWidth;
             float cellHeight = CellHeight;
@@ -626,7 +680,7 @@ namespace ArctisAurora.Core.UI.Planner
 
             headerGround.Arrange(new LayoutRect(arrangedRect.x, arrangedRect.y, arrangedRect.width, HeaderSize));
             for (int c = 0; c < 7; c++)
-                PartsControl.PlaceCentred(dayNames.Next(new TextPart(start.AddDays(c).ToString("ddd", CultureInfo.InvariantCulture), PaletteRole.MutedInk)),
+                PartsControl.PlaceCentred(dayNames.Next(new HeaderName(start.AddDays(c).ToString("ddd", CultureInfo.InvariantCulture), PaletteRole.MutedInk)),
                     new LayoutRect(arrangedRect.x + c * cellWidth, arrangedRect.y, cellWidth, HeaderSize));
             for (int r = 0; r <= Shown / 7; r++)
                 lines.Next().Arrange(new LayoutRect(arrangedRect.x, arrangedRect.y + HeaderSize + (r - Slide) * cellHeight - (r == 6 && Slide == 0f ? lineWidth : 0f), arrangedRect.width, lineWidth));
@@ -637,18 +691,17 @@ namespace ArctisAurora.Core.UI.Planner
             for (int d = 0; d < Shown; d++)
             {
                 DateTime day = start.AddDays(d);
-                PaletteRole role = day == today ? PaletteRole.Chrome : day.Month == month ? PaletteRole.Ink : PaletteRole.MutedInk;
-                Control number = numbers.Next(new TextPart(day.Day.ToString(CultureInfo.InvariantCulture), role));
-                PartsControl.PlaceStart(number, Cell(d) with { height = MathF.Min(CellHeader, LabelSize) });
-                if (day != today) continue;
+                Control number = numbers.Next(new HeaderName(day.Day.ToString(CultureInfo.InvariantCulture), day.Month == month ? PaletteRole.Ink : PaletteRole.MutedInk, false, day == today));
+                LayoutRect line = Cell(d) with { height = MathF.Min(CellHeader, LabelSize) };
+                if (day != today)
+                {
+                    PartsControl.PlaceStart(number, line);
+                    continue;
+                }
+                PartsControl.PlaceBox(number, line, 0f);
                 todayWash.Next().Arrange(Cell(d));
-                LayoutRect n = number.arrangedRect;
-                Control dot = todayDot.Next();
-                float side = MathF.Max(n.width, n.height) + dot.padding.totalHorizontal;
-                dot.Arrange(new LayoutRect(n.x + (n.width - side) * 0.5f, n.y + (n.height - side) * 0.5f, side, side));
             }
 
-            PlannerDocument document = editor.document;
             for (int i = 0; i < pieces.Count; i++)
             {
                 Piece piece = pieces[i];
@@ -658,13 +711,12 @@ namespace ArctisAurora.Core.UI.Planner
                 if (piece.column < shown)
                 {
                     piece.rect = new LayoutRect(cell.x + BlockInset, cell.y + CellHeader + piece.column * ChipSize, cellWidth - BlockInset * 2f, ChipSize - BlockInset);
-                    blocks.Next(new ColorPart(document.ColorOf(piece.ticket))).Arrange(piece.rect);
                     string text = Long(piece.ticket) ? piece.ticket.name
                         : DateFormats.Time(piece.ticket.time.start) + " " + piece.ticket.name;
-                    PartsControl.PlaceStart(blockNames.Next(new TextPart(text)), piece.rect);
+                    PlaceBlock(blocks, edges, blockNames, piece.ticket, text, piece.rect, now);
                 }
                 else if (piece.column == shown && fits > 0)
-                    PartsControl.PlaceStart(numbers.Next(new TextPart($"+{piece.columns - shown} more", PaletteRole.MutedInk)),
+                    PartsControl.PlaceStart(numbers.Next(new HeaderName($"+{piece.columns - shown} more", PaletteRole.MutedInk)),
                         new LayoutRect(cell.x, cell.y + CellHeader + shown * ChipSize, cellWidth, ChipSize));
                 pieces[i] = piece;
             }
@@ -679,16 +731,37 @@ namespace ArctisAurora.Core.UI.Planner
             return null;
         }
 
+        // The first block in view of every ticket.
+        internal void ShownTasks(List<ShownTask> into)
+        {
+            LayoutRect view = Viewport();
+            List<PlannerTicket> tickets = editor.document.tickets;
+            for (int i = 0; i < tickets.Count; i++)
+                if (tickets[i].hasTime && ShownBlock(tickets[i], view) is LayoutRect block && block.Overlaps(view))
+                    into.Add(new ShownTask(tickets[i], LayoutRect.Intersect(block, view)));
+        }
+
+        // the lines under the expanded ticket's name
+        private readonly List<TicketLine> expandedText = new List<TicketLine>(8);
+
         // The expanded ticket's block grown down over what lies below it, deep enough for its description.
         private void ArrangeExpanded(LayoutRect view)
         {
             expandedRect = LayoutRect.Empty;
             if (editor.expanded is not PlannerTicket ticket || ShownBlock(ticket, view) is not LayoutRect block) return;
 
-            float y = block.y + LabelSize;
-            foreach (string line in ticket.description.Split('\n'))
+            LayoutRect title = block with { height = LabelSize };
+            if (ShowsTime(ticket, block))
             {
-                Control text = cardTexts.Next(new TextPart(line));
+                PartsControl.PlaceStart(cardTime.Next(new TextPart(TimeText(ticket))), title);
+                title = title with { y = title.y + LabelSize };
+            }
+
+            float y = title.Bottom;
+            TicketLine.Read(ticket, expandedText);
+            for (int i = 0; i < expandedText.Count; i++)
+            {
+                Control text = cardTexts.Next(expandedText[i]);
                 float room = MathF.Max(0f, block.width - text.margin.totalHorizontal);
                 float height = text.Measure(new Vector2(room, float.MaxValue)).Y;
                 text.Arrange(new LayoutRect(block.x + text.margin.left, y, room, height));
@@ -696,10 +769,10 @@ namespace ArctisAurora.Core.UI.Planner
             }
 
             Control ground = card.Next(new ColorPart(editor.document.ColorOf(ticket)));
-            expandedRect = block with { height = MathF.Max(block.height, y + ground.padding.bottom - block.y) };
+            expandedRect = block with { height = MathF.Max(block.height, y + ground.margin.bottom - block.y) };
             ground.Arrange(expandedRect);
             string name = !IsMonth || Long(ticket) ? ticket.name : DateFormats.Time(ticket.time.start) + " " + ticket.name;
-            PartsControl.PlaceStart(cardName.Next(new TextPart(name)), expandedRect with { height = LabelSize });
+            PartsControl.PlaceStart(cardName.Next(new TextPart(DeadlineChip.NameOf(ticket, name, editor.Now))), title);
         }
 
         // A ring round every block of a ticket search found something in that is not under the pinned header.
@@ -761,7 +834,7 @@ namespace ArctisAurora.Core.UI.Planner
         // A timed block's top edge moves its start, its bottom edge its end; anywhere else moves it.
         private Grip GripOf(Piece piece, Vector2 point)
         {
-            if (piece.kind != PieceKind.Timed) return Grip.Move;
+            if (piece.kind != PieceKind.Timed || IsDue(piece.ticket)) return Grip.Move;
             DateTime dayStart = First.AddDays(piece.day);
             float inside = MathF.Min(gripSize, piece.rect.height / 3f);
             if (piece.ticket.time.start >= dayStart && point.Y <= piece.rect.y + inside) return Grip.Start;

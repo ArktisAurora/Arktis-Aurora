@@ -16,22 +16,30 @@
 	<Parts Name="Calendar.Today">
 		<Template><Panel Alpha="0.12" Role="Accent"/></Template>
 	</Parts>
-	<!-- its padding is the room round the day's number -->
-	<Parts Name="Calendar.TodayDot">
-		<Template><Panel Padding="2" CornerRole="Control" Role="Accent"/></Template>
-	</Parts>
 
-	<!-- the tickets -->
+	<!-- the tickets: a tint of the colour with a solid edge; a deadline is a diamond with its name beside it -->
 	<Parts Name="Calendar.Blocks">
-		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isDueDone"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" Alpha="0.28" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isLate"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" Role="Danger"/></Template>
+		<Template When="isDue"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isDone"><Panel CornerRadius="3" Alpha="0.1" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template><Panel CornerRadius="3" Alpha="0.24" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.Edges">
+		<Template><Panel Width="3" CornerRadius="3,0,3,0" ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
 	<Parts Name="Calendar.Attachments">
 		<Template><Panel Alpha="0.4" ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
+	<Parts Name="Calendar.BlockTimes">
+		<Template><Label FontSize="11" Margin="0,4,0,8" Bind="Text=text, Role=ink"/></Template>
+	</Parts>
 	<Parts Name="Calendar.BlockNames">
-		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template When="isBeside"><Label FontSize="12" Margin="0,4,0,20" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
+		<Template><Label FontSize="12" Margin="0,4,0,8" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
 	</Parts>
 	<Parts Name="Calendar.Numbers">
+		<Template When="isToday"><Panel Margin="2,0" Padding="5,0" CornerRole="Control" Role="Accent"><Label FontSize="12" FontStyle="Bold" Role="Ink" Bind="Text=text"/></Panel></Template>
 		<Template><Label FontSize="12" Margin="4,0" Bind="Text=text, Role=ink"/></Template>
 	</Parts>
 	<Parts Name="Calendar.Now">
@@ -41,31 +49,46 @@
 		<Template><Label FontSize="12" Margin="4,0" Role="MutedInk" Bind="Text=text"/></Template>
 	</Parts>
 
-	<!-- the pinned header and all-day strip; the pill's padding is the room round today's name -->
+	<!-- the pinned header and all-day strip -->
 	<Panel Name="Calendar.HeaderGround" Role="Chrome" HitTestable="false"/>
-	<Parts Name="Calendar.TodayPill">
-		<Template><Panel Padding="8,2" CornerRole="Control" Role="Accent"/></Template>
-	</Parts>
 	<Parts Name="Calendar.DayNames">
+		<Template When="isToday"><Panel Padding="8,2" CornerRole="Control" Role="Accent"><Label FontSize="12" FontStyle="Bold" Role="Ink" Bind="Text=text"/></Panel></Template>
 		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Bind="Text=text, Role=ink"/></Template>
 		<Template><Label FontSize="12" Bind="Text=text, Role=ink"/></Template>
 	</Parts>
 	<Parts Name="Calendar.StripBlocks">
-		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isDueDone"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" Alpha="0.28" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isLate"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" Role="Danger"/></Template>
+		<Template When="isDue"><Panel Width="9" Height="9" Margin="0,0,0,5" Rotation="45" CornerRadius="1" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isDone"><Panel CornerRadius="3" Alpha="0.1" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template><Panel CornerRadius="3" Alpha="0.24" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+	</Parts>
+	<Parts Name="Calendar.StripEdges">
+		<Template><Panel Width="3" CornerRadius="3,0,3,0" ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
 	<Parts Name="Calendar.StripNames">
-		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template When="isBeside"><Label FontSize="12" Margin="0,4,0,20" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
+		<Template><Label FontSize="12" Margin="0,4,0,8" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
 	</Parts>
 
-	<!-- the expanded ticket; the card's padding is the room under its description -->
+	<!-- the expanded ticket, over a ground that hides what it covers; the card's bottom margin is the room under its description -->
 	<Parts Name="Calendar.Card">
-		<Template><Panel Padding="0,0,4,0" CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template>
+			<Overlay Margin="0,0,4,0">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="3" Role="Surface"/>
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="3" Alpha="0.24" ColorHex="#000000" Bind="ColorHex=color"/>
+				<Panel Width="3" HorizontalPos="0" VerticalAlignment="Stretch" CornerRadius="3,0,3,0" ColorHex="#000000" Bind="ColorHex=color"/>
+			</Overlay>
+		</Template>
+	</Parts>
+	<Parts Name="Calendar.CardTime">
+		<Template><Label FontSize="11" Margin="0,4,0,8" Role="Ink" Bind="Text=text"/></Template>
 	</Parts>
 	<Parts Name="Calendar.CardName">
-		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template><Label FontSize="12" Margin="0,4,0,8" Role="Ink" Bind="Text=text"/></Template>
 	</Parts>
 	<Parts Name="Calendar.CardTexts">
-		<Template><WrappingLabel FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template><WrappingLabel FontSize="12" Margin="0,4,0,8" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
 	</Parts>
 	<!-- round the blocks of the tickets search found something in -->
 	<Parts Name="Calendar.Found">
