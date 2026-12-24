@@ -621,7 +621,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             editor.ViewPage(page);
         }
 
-        // Sets a custom paper size from two millimetre strings; false when either is not a positive number.
+        // Sets a custom paper size from two millimetre strings; false when either is not a positive number or no text fits.
         public static bool SetCustomSize(DocumentEditorControl editor, string width, string height)
         {
             PageLayout? current = editor.Page;
@@ -635,6 +635,8 @@ namespace ArctisAurora.Core.UI.EditingBar
             page.width = w;
             page.height = h;
             page.landscape = false;
+            if (!CanBecome(current, page)) return false;
+
             editor.SetPage(page);
             return true;
         }
@@ -664,11 +666,15 @@ namespace ArctisAurora.Core.UI.EditingBar
         // Changes a copy, so an inherited editor-wide page is never written through.
         internal static void EditPage(DocumentEditorControl editor, Action<PageLayout> change)
         {
-            if (editor.Page?.Clone() is not PageLayout page) return;
+            if (editor.Page is not PageLayout current) return;
 
+            PageLayout page = current.Clone();
             change(page);
-            editor.SetPage(page);
+            if (CanBecome(current, page)) editor.SetPage(page);
         }
+
+        // Whether a page may take a new layout: not one that leaves no room for text, unless it had none before.
+        private static bool CanBecome(PageLayout current, PageLayout page) => page.HasTextRoom() || !current.HasTextRoom();
         #endregion
 
         #region ---- cells ----

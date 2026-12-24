@@ -12,4 +12,5 @@
 	<Test Action="Layout.RewrapMatchesFresh"/>
 	<Test Action="Layout.LabelShortens"/>
 	<Test Action="Layout.TextBoxHint"/>
+	<Test Action="Layout.LeastWindowWidth"/>
 </TestSuite>

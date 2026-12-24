@@ -49,7 +49,8 @@ namespace ArctisAurora.Core.UI.Menus
         // Sets the value and keeps the box, showing what the value became.
         private void Commit(string typed)
         {
-            ((ContextMenuField)entry).set(typed);
+            ContextMenuField field = (ContextMenuField)entry;
+            if (typed != field.value()) field.set(typed);
             if (destroyed) return;
 
             ContextMenuControl.Of(this)?.Reflect();

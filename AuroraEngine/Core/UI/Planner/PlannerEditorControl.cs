@@ -525,7 +525,7 @@ namespace ArctisAurora.Core.UI.Planner
             : board != null ? board.ScrollRect(holder)
             : holder is PlannerTicket ticket ? calendar?.ScrollRect(ticket) : null;
 
-        // The tickets are one edit and each category another, all of them one step.
+        // The tickets are one edit and each category another, all of them one step. No category is left without a name.
         void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
         {
             List<(PlannerTicket ticket, PlannerTicket before, PlannerTicket after)> tickets = new List<(PlannerTicket, PlannerTicket, PlannerTicket)>();
@@ -540,7 +540,7 @@ namespace ArctisAurora.Core.UI.Planner
                 string changed = result.Replaced(hits[first..i], replacement);
                 if (piece.holder is PlannerCategory category)
                 {
-                    edits.Add(new PlannerCategoryEdit(document, category, (category.name, category.colorHex), (changed, category.colorHex)));
+                    if (!string.IsNullOrWhiteSpace(changed)) edits.Add(new PlannerCategoryEdit(document, category, (category.name, category.colorHex), (changed, category.colorHex)));
                     continue;
                 }
 

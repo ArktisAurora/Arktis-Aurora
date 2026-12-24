@@ -27,6 +27,7 @@ namespace ArctisAurora.Core.UI.Notes
 
         // set by the host
         public static Func<string?, string, string?>? findNote;
+        public static Func<string?, IEnumerable<string>>? vaultOthers;
         public static string? cacheFolder;
         public static Func<string, LinkIndex?>? indexOf;
         public static Action<string>? openFile;
@@ -94,9 +95,11 @@ namespace ArctisAurora.Core.UI.Notes
             HashSet<string> present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool changed = false;
 
-            IEnumerable<string> notes = SheetBook.vaultNotes?.Invoke(inVault) ?? Enumerable.Empty<string>();
-            IEnumerable<string> sheets = SheetBook.vaultSheets?.Invoke(inVault) ?? Enumerable.Empty<string>();
-            foreach (string path in notes.Concat(sheets))
+            List<string> listed = new List<string>(Math.Max(16, files.Count));
+            if (SheetBook.vaultNotes != null) listed.AddRange(SheetBook.vaultNotes(inVault));
+            if (SheetBook.vaultSheets != null) listed.AddRange(SheetBook.vaultSheets(inVault));
+            if (vaultOthers != null) listed.AddRange(vaultOthers(inVault));
+            foreach (string path in listed)
             {
                 string full = Path.GetFullPath(path);
                 FileInfo info = new FileInfo(full);
@@ -135,6 +138,8 @@ namespace ArctisAurora.Core.UI.Notes
                 string text = VaultFiles.ReadText(path);
                 if (SheetDocument.IsSheet(path)) FromSheet(path, text, edges);
                 else if (FileTypes.KindOf(path) == FileKind.Markdown) FromMarkdown(path, text, edges);
+                else if (FileTypes.KindOf(path) == FileKind.Tex) FromMath(path, text, edges);
+                else if (FileTypes.KindOf(path) == FileKind.Planner) FromPlanner(path, text, edges);
                 else FromXml(path, text, edges);
             }
             catch (LockedFileException)
@@ -162,7 +167,19 @@ namespace ArctisAurora.Core.UI.Notes
                 text = body;
             }
             FromText(path, text, true, edges);
+            FromMath(path, text, edges);
+        }
+
+        private static void FromMath(string path, string text, List<LinkEdge> edges)
+        {
             foreach (string reference in SheetLinks.MathReferences(text)) edges.Add(new LinkEdge(path, reference, LinkKind.Math, null));
+        }
+
+        // The links in its tasks' descriptions.
+        private static void FromPlanner(string path, string text, List<LinkEdge> edges)
+        {
+            foreach (XElement element in XElement.Parse(text).Descendants())
+                if (element.Name.LocalName == "Description") FromText(path, element.Value, false, edges);
         }
 
         private static void FromXml(string path, string text, List<LinkEdge> edges)

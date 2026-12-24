@@ -1,26 +1,182 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A vault's link graph. Each Parts is one kind of thing it draws, filled with GraphPart; the graph places them. What
-	 is not beside the node under the pointer is in the Dim one, under the rest of its kind. A node's radius is past any
-	 size it gets, so it is a circle. -->
-<GraphEditor Role="Surface" NodeSize="8" NodeGrowth="1.5" MaxNodeSize="24" MinShownSize="3" EdgeWidth="1" LabelGap="2"
-			 GripSize="4" DragDistance="3" LabelZoom="0.8" MinZoom="0.1" MaxZoom="4" ZoomStep="1.1">
+<!-- A link graph: the chips that say what it shows, a search and the zoom over it, and beside it the picked document's
+	 links, or a legend while none is picked. The chips and the legend are filled with GraphFilterItem, the picked
+	 document with GraphPickItem and its links with GraphLinkItem.
+	 In the view, each Parts is one kind of thing it draws, filled with GraphPart; the view places them. What is not beside
+	 the lit node is in the Dim one, under the rest of its kind. A ring is a disc under its node with the ground 2 inside
+	 it, because an edge cannot take the ink. A node's radius is past any size it gets, so it is a circle. -->
+<GraphEditor Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ground">
 
-	<Parts Name="Graph.DimEdges">
-		<Template><Panel Alpha="0.2" Bind="Role=role"/></Template>
-	</Parts>
-	<Parts Name="Graph.Edges">
-		<Template><Panel Bind="Role=role"/></Template>
-	</Parts>
-	<Parts Name="Graph.DimNodes">
-		<Template><Panel CornerRadius="999" Alpha="0.2" Bind="Role=role"/></Template>
-	</Parts>
-	<Parts Name="Graph.Nodes">
-		<Template><Panel CornerRadius="999" Bind="Role=role"/></Template>
-	</Parts>
-	<Parts Name="Graph.DimLabels">
-		<Template><Label FontSize="12" Alpha="0.2" Bind="Text=text, Role=role"/></Template>
-	</Parts>
-	<Parts Name="Graph.Labels">
-		<Template><Label FontSize="12" Bind="Text=text, Role=role"/></Template>
-	</Parts>
+	<StackPanel Orientation="Vertical" Alpha="0" Padding="8,16,8,16">
+	<Ends HorizontalAlignment="Stretch" Spacing="8">
+		<WrapPanel Name="Graph.Filters" Spacing="8">
+			<Label Name="Graph.Title" FontSize="18" Height="30" Margin="0,8,0,0" MaxLines="1" Role="Ink"/>
+			<Template When="IsLine">
+				<Panel Width="1" Height="20" Margin="5,4" Role="Line"/>
+			</Template>
+			<Template>
+				<Button Height="30" CornerRadius="15" EdgeThickness="1" EdgeRole="Line" PlaysParts="true" onRelease="Graph.Filter" Bind="Role=Ground">
+					<Overlay Height="30" HorizontalAlignment="Center" HitTestable="false">
+						<Panel Width="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="15" Role="Line" Alpha="0" HoverClip="tab-show"/>
+						<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Alpha="0" Spacing="8" Margin="0,12,0,12">
+							<Panel Width="9" Height="9" VerticalAlignment="Center" CornerRadius="999" Bind="Role=Dot"/>
+							<Label FontSize="13" VerticalAlignment="Center" Bind="Text=name, Role=Ink"/>
+							<Label FontSize="12" VerticalAlignment="Center" Role="MutedInk" Bind="Text=held"/>
+						</StackPanel>
+					</Overlay>
+				</Button>
+			</Template>
+		</WrapPanel>
+		<StackPanel Orientation="Horizontal" Alpha="0" Height="30" Spacing="8">
+			<StackPanel Orientation="Horizontal" Width="240" Height="30" Padding="0,4,0,10" CornerRole="Control" Role="Field" EdgeRole="Line" EdgeThickness="1">
+				<Icon Icon="search" Width="12" Height="12" VerticalAlignment="Center" Role="MutedInk" HitTestable="false"/>
+				<TextBox Name="Graph.Search" Hint="Find a document" FontSize="13" WidthStar="1" Height="30" Padding="6,0" Role="Clear"/>
+			</StackPanel>
+			<StackPanel Orientation="Horizontal" Height="30" Padding="1" CornerRole="Control" Role="Ground" EdgeRole="Line" EdgeThickness="1">
+				<ToolButton Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" onPress="Graph.ZoomOut">
+					<Icon Icon="minimize" Width="10" Height="10" Role="Ink" HitTestable="false"/>
+				</ToolButton>
+				<Label Name="Graph.Zoom" Width="48" Height="28" FontSize="12" MaxLines="1" Role="MutedInk" HitTestable="false"/>
+				<ToolButton Name="Graph.ZoomIn" Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" onPress="Graph.ZoomIn">
+					<Icon Icon="plus" Width="10" Height="10" Role="Ink" HitTestable="false"/>
+				</ToolButton>
+				<Panel Width="1" Height="28" Role="Line"/>
+				<ToolButton Height="28" Padding="0,10,0,10" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" onPress="Graph.Fit">
+					<Label Text="Fit" FontSize="12" Role="Ink" HitTestable="false"/>
+				</ToolButton>
+			</StackPanel>
+		</StackPanel>
+	</Ends>
+	</StackPanel>
+	<Panel Height="1" Role="Line"/>
+
+	<StackPanel Orientation="Horizontal" HeightStar="1" Alpha="0">
+		<GraphView Name="Graph.View" WidthStar="1" Role="Ground" ClipToBounds="true" NodeSize="8" NodeGrowth="1.5" MaxNodeSize="24" MinShownSize="3"
+				   EdgeWidth="1" LitEdgeWidth="2" LabelGap="2" RingReach="5" GripSize="4" DragDistance="3" LabelZoom="0.8" MinZoom="0.1" MaxZoom="4"
+				   ZoomStep="1.1" ButtonStep="0.2" ZoomTime="0.16" FitMargin="40">
+			<Parts Name="Graph.DimEdges">
+				<Template><Panel Alpha="0.4" Bind="Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.Edges">
+				<Template><Panel Bind="Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.LitEdges">
+				<Template><Panel Bind="Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.Rings">
+				<Template>
+					<Overlay CornerRadius="999" Bind="Role=role">
+						<Panel Margin="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="999" Role="Ground"/>
+					</Overlay>
+				</Template>
+			</Parts>
+			<Parts Name="Graph.DimNodes">
+				<Template><Panel CornerRadius="999" Alpha="0.3" Bind="Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.Nodes">
+				<Template><Panel CornerRadius="999" Bind="Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.DimLabels">
+				<Template><Label FontSize="12" Alpha="0.45" Bind="Text=text, Role=role"/></Template>
+			</Parts>
+			<Parts Name="Graph.Labels">
+				<Template><Label FontSize="12" Bind="Text=text, Role=role"/></Template>
+			</Parts>
+		</GraphView>
+
+		<StackPanel Orientation="Vertical" Width="280" Role="Surface" EdgeThickness="0,0,0,1" EdgeRole="Line" Padding="0,0,0,1">
+			<Scrollable HeightStar="1" Role="Surface">
+				<StackPanel Orientation="Vertical" Alpha="0" Padding="16,12,16,12">
+
+					<StackPanel Name="Graph.Legend" Orientation="Vertical" Alpha="0">
+						<StackPanel Orientation="Vertical" Alpha="0" Padding="0,4,12,4" Spacing="6">
+							<Label Text="Pick a document" FontSize="15" Role="Ink"/>
+							<Label Text="Click a dot to see what it links to and what links to it. Rest on one to light up its neighbours." Width="244" MaxLines="4" FontSize="13" LineHeight="1.4" Role="MutedInk"/>
+						</StackPanel>
+						<StackPanel Name="Graph.LegendRows" Orientation="Vertical" Alpha="0">
+							<Template>
+								<StackPanel Orientation="Horizontal" Alpha="0" Height="28" Padding="0,4,0,4" Spacing="8">
+									<Panel Width="10" Height="10" VerticalAlignment="Center" CornerRadius="999" Bind="Role=Dot"/>
+									<Label FontSize="13" MaxLines="1" WidthStar="1" Height="28" HorizontalPos="0" Role="Ink" Bind="Text=name"/>
+									<Label FontSize="12" Height="28" Role="MutedInk" Bind="Text=held"/>
+								</StackPanel>
+							</Template>
+						</StackPanel>
+						<StackPanel Orientation="Vertical" Alpha="0" Padding="12,4,0,4">
+							<Label Text="A bigger dot has more links." FontSize="12" Role="MutedInk"/>
+						</StackPanel>
+					</StackPanel>
+
+					<StackPanel Name="Graph.Picked" Orientation="Vertical" Alpha="0" Hidden="true">
+						<StackPanel Name="Graph.Head" Orientation="Vertical" Alpha="0">
+							<Template When="isMissing">
+								<StackPanel Orientation="Vertical" Alpha="0" Spacing="12">
+									<StackPanel Orientation="Horizontal" Alpha="0" Padding="0,4,0,4" Spacing="8">
+										<Panel Width="10" Height="10" Margin="5,0,0,0" CornerRadius="999" VerticalAlignment="Top" Bind="Role=kind"/>
+										<StackPanel Orientation="Vertical" Alpha="0" WidthStar="1" Spacing="4">
+											<Label FontSize="15" MaxLines="3" Role="Ink" Bind="Text=name"/>
+											<Label FontSize="12" MaxLines="2" Role="MutedInk" Bind="Text=meta"/>
+										</StackPanel>
+									</StackPanel>
+									<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8">
+										<Overlay WidthStar="1" Height="32">
+											<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+											<Label Text="Open" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+										</Overlay>
+										<Overlay WidthStar="1" Height="32">
+											<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+											<Label Text="Open beside" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+										</Overlay>
+									</StackPanel>
+								</StackPanel>
+							</Template>
+							<Template>
+								<StackPanel Orientation="Vertical" Alpha="0" Spacing="12">
+									<StackPanel Orientation="Horizontal" Alpha="0" Padding="0,4,0,4" Spacing="8">
+										<Panel Width="10" Height="10" Margin="5,0,0,0" CornerRadius="999" VerticalAlignment="Top" Bind="Role=kind"/>
+										<StackPanel Orientation="Vertical" Alpha="0" WidthStar="1" Spacing="4">
+											<Label FontSize="15" MaxLines="3" Role="Ink" Bind="Text=name"/>
+											<Label FontSize="12" MaxLines="2" Role="MutedInk" Bind="Text=meta"/>
+										</StackPanel>
+									</StackPanel>
+									<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8">
+										<ToolButton Name="Graph.Open" WidthStar="1" Height="32" CornerRole="Control" Role="Ground" HoverClip="underline" EdgeRole="Accent" onPress="Graph.Open">
+											<Label Text="Open" FontSize="13" Role="Ink" HitTestable="false"/>
+										</ToolButton>
+										<ToolButton Name="Graph.OpenBeside" WidthStar="1" Height="32" CornerRole="Control" Role="Ground" HoverClip="underline" EdgeRole="Accent" onPress="Graph.OpenBeside">
+											<Label Text="Open beside" FontSize="13" Role="Ink" HitTestable="false"/>
+										</ToolButton>
+									</StackPanel>
+								</StackPanel>
+							</Template>
+						</StackPanel>
+						<StackPanel Name="Graph.Links" Orientation="Vertical" Alpha="0">
+							<Template When="isHeading">
+								<StackPanel Orientation="Vertical" Alpha="0" Padding="20,4,6,4">
+									<Label FontSize="12" Role="MutedInk" Bind="Text=name"/>
+								</StackPanel>
+							</Template>
+							<Template When="isNone">
+								<StackPanel Orientation="Vertical" Alpha="0" Padding="4,6,4,6">
+									<Label FontSize="13" Role="MutedInk" Bind="Text=name"/>
+								</StackPanel>
+							</Template>
+							<Template>
+								<ToolButton Height="30" CornerRole="Control" Role="Clear" PlaysParts="true" onPress="Graph.PickRow">
+									<Overlay Width="256" Height="30" HitTestable="false">
+										<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="SubField" Alpha="0" HoverClip="tab-show"/>
+										<StackPanel Orientation="Horizontal" Alpha="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="0,6,0,6" Spacing="8">
+											<Panel Width="8" Height="8" VerticalAlignment="Center" CornerRadius="999" Bind="Role=kind"/>
+											<Label FontSize="13" MaxLines="1" WidthStar="1" Height="30" HorizontalPos="0" Role="Ink" Bind="Text=name"/>
+											<Label FontSize="12" Height="30" Role="MutedInk" Bind="Text=word"/>
+										</StackPanel>
+									</Overlay>
+								</ToolButton>
+							</Template>
+						</StackPanel>
+					</StackPanel>
+				</StackPanel>
+			</Scrollable>
+		</StackPanel>
+	</StackPanel>
 </GraphEditor>

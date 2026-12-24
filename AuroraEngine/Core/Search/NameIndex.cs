@@ -72,6 +72,9 @@ namespace ArctisAurora.Core.Search
         private volatile bool isStale = true;
         private volatile bool isScanning;
 
+        // Whether the names are being read now; changed is raised once they were.
+        public bool isReading => isScanning;
+
         public NameIndex(string root, Func<string, string?> nameOf)
         {
             this.root = root;
@@ -92,8 +95,10 @@ namespace ArctisAurora.Core.Search
 
         private void OnDiskChanged(object sender, FileSystemEventArgs e)
         {
-            if (e.Name == null || !e.Name.StartsWith('.')) isStale = true;
+            if (IsListed(e.Name) || e is RenamedEventArgs renamed && IsListed(renamed.OldName)) isStale = true;
         }
+
+        private static bool IsListed(string? name) => name == null || !name.StartsWith('.');
 
         #region ---- reading ----
         // Starts reading the names again when something changed since they were read.
@@ -114,6 +119,7 @@ namespace ArctisAurora.Core.Search
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                isStale = true;
                 Log.Warn($"the names in '{root}' could not be read: {e.Message}");
             }
             isScanning = false;

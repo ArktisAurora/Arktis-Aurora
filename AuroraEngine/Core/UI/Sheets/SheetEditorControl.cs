@@ -67,6 +67,8 @@ namespace ArctisAurora.Core.UI.Sheets
         // what the editing bar's tools do here, made the first time a bar asks
         public BarFunctions? bar => field ??= new SheetBar(this);
 
+        CaretPlace IFileEditor.place => sheet != null && !bare ? CaretPlace.Cell(activeRow, activeColumn, sheet.page.name) : default;
+
         [A_XSDElementProperty("Bare", "UI", "Shows the cells alone: no formula bar, headers, page tabs or selection.")]
         public bool bare
         {
@@ -249,7 +251,7 @@ namespace ArctisAurora.Core.UI.Sheets
             if (editing) sheet!.field.Commit();
 
             SheetPage page = document.pages[index];
-            string name = Path.GetFileName(path)[..^SheetDocument.extension.Length];
+            string name = SheetBook.BaseName(path);
             string target = Path.Combine(Path.GetDirectoryName(path)!, $"{name} - {page.name}{SheetCsv.extension}");
             SheetCsv.Export(page, target);
             return target;
@@ -495,6 +497,13 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             if (sheet != null && !editing) UIEngine.SetActiveControl(sheet);
             action();
+        }
+
+        // Runs onText on the formula box while it is typed in, else onCells on the grid.
+        internal void OnText(Action onText, Action onCells)
+        {
+            if (formula.isEditing) onText();
+            else On(onCells);
         }
 
         public void FocusFormula()

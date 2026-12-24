@@ -234,7 +234,7 @@ namespace ArctisAurora.Core.UI.Search
             if (target is Control { destroyed: false }) target.Mark(null, 0);
             target = editor?.findable;
             title = editor?.path is string path ? LinksPanelControl.NameOf(path) : "this document";
-            hits.Describe(target, GraphEditorControl.RoleOf(editor?.path ?? ""), title);
+            hits.Describe(target, GraphViewControl.RoleOf(editor?.path ?? ""), title);
             result = null;
             said = null;
             fromPiece = 0;

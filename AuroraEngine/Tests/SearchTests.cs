@@ -158,6 +158,45 @@ namespace ArctisAurora.Tests
             Directory.Delete(folder, true);
         }
 
+        [A_XSDActionDependency("Search.NamesDotRename", "Test")]
+        private static IEnumerator<int> NamesDotRename(TestContext t)
+        {
+            string folder = TempFolder(Path.Combine("Drafts", "one.md"));
+            using NameIndex names = new NameIndex(folder, Path.GetFileNameWithoutExtension);
+            names.Refresh();
+            for (int i = 0; i < readTicks && Found(names, "one") != "one"; i++) yield return 1;
+            t.Check(Found(names, "one") == "one", "a file in a folder is found");
+
+            Directory.Move(Path.Combine(folder, "Drafts"), Path.Combine(folder, ".Drafts"));
+            for (int i = 0; i < readTicks && Found(names, "one") != ""; i++)
+            {
+                names.Refresh();
+                yield return 1;
+            }
+            t.Check(Found(names, "one") == "" && Found(names, "Drafts") == "", "and not once the folder's name starts with a dot");
+            Directory.Delete(folder, true);
+        }
+
+        [A_XSDActionDependency("Search.NamesReadAgain", "Test")]
+        private static IEnumerator<int> NamesReadAgain(TestContext t)
+        {
+            string folder = TempFolder("one.md");
+            bool isBroken = true;
+            using NameIndex names = new NameIndex(folder, path => isBroken ? throw new IOException("unreachable") : Path.GetFileNameWithoutExtension(path));
+            names.Refresh();
+            yield return 60;
+            t.Check(Found(names, "one") == "", "nothing is found while the folder cannot be read");
+
+            isBroken = false;
+            for (int i = 0; i < readTicks && Found(names, "one") == ""; i++)
+            {
+                names.Refresh();
+                yield return 1;
+            }
+            t.Check(Found(names, "one") == "one", "and the names are read again once it can");
+            Directory.Delete(folder, true);
+        }
+
         private static string Found(NameIndex names, string query)
         {
             NameHit[] best = new NameHit[8];

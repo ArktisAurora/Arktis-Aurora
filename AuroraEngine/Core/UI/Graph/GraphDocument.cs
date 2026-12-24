@@ -6,14 +6,28 @@ using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Graph
 {
-    // A graph view's settings: <Graph Version Name Orphans Unresolved><Pin Path X Y/></Graph>, pins keyed by vault-relative path.
+    // What a graph leaves out: kinds of document, those with no links, and links to files that aren't there.
+    [Flags]
+    public enum GraphHidden
+    {
+        None = 0,
+        Documents = 1,
+        Sheets = 2,
+        Papers = 4,
+        Planners = 8,
+        Unlinked = 16,
+        NotFound = 32,
+        Kinds = Documents | Sheets | Papers | Planners
+    }
+
+    // A graph view's settings: <Graph Version Name Orphans Unresolved Hidden><Pin Path X Y/></Graph>, pins keyed by
+    // vault-relative path.
     public sealed class GraphDocument
     {
         public const string Extension = ".graph.axml";
 
         public string? name;
-        public bool showOrphans = true;
-        public bool showUnresolved = true;
+        public GraphHidden hidden;
         public readonly Dictionary<string, Vector2> pins = new Dictionary<string, Vector2>(StringComparer.OrdinalIgnoreCase);
         public bool unsaved;
 
@@ -25,12 +39,10 @@ namespace ArctisAurora.Core.UI.Graph
         {
             PasswordKey? key = null;
             XElement root = EncryptedFile.LoadXml(path, LoadOptions.None, ref key).Root ?? throw new Exception($"Graph '{path}' is empty.");
-            GraphDocument document = new GraphDocument
-            {
-                name = (string?)root.Attribute("Name"),
-                showOrphans = (bool?)root.Attribute("Orphans") ?? true,
-                showUnresolved = (bool?)root.Attribute("Unresolved") ?? true
-            };
+            GraphDocument document = new GraphDocument { name = (string?)root.Attribute("Name") };
+            if (Enum.TryParse((string?)root.Attribute("Hidden"), out GraphHidden kinds)) document.hidden = kinds & GraphHidden.Kinds;
+            if ((bool?)root.Attribute("Orphans") == false) document.hidden |= GraphHidden.Unlinked;
+            if ((bool?)root.Attribute("Unresolved") == false) document.hidden |= GraphHidden.NotFound;
             foreach (XElement pin in root.Elements("Pin"))
                 if ((string?)pin.Attribute("Path") is string file
                     && float.TryParse((string?)pin.Attribute("X"), NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
@@ -46,8 +58,9 @@ namespace ArctisAurora.Core.UI.Graph
 
             XElement root = new XElement("Graph",
                 new XAttribute("Version", 1),
-                new XAttribute("Orphans", showOrphans),
-                new XAttribute("Unresolved", showUnresolved));
+                new XAttribute("Orphans", (hidden & GraphHidden.Unlinked) == 0),
+                new XAttribute("Unresolved", (hidden & GraphHidden.NotFound) == 0));
+            if ((hidden & GraphHidden.Kinds) != 0) root.Add(new XAttribute("Hidden", hidden & GraphHidden.Kinds));
             if (name != null) root.Add(new XAttribute("Name", name));
             foreach ((string file, Vector2 at) in pins)
                 root.Add(new XElement("Pin",

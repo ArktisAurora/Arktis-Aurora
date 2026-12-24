@@ -1,5 +1,6 @@
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.UI.Containers;
+using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Text;
@@ -328,6 +329,52 @@ namespace ArctisAurora.Core.UI.Document
             }
 
             return blocks;
+        }
+
+        // A block's place: its line, or its paragraph counted from the heading above it, blank ones left out.
+        internal CaretPlace PlaceOf(BlockControl block, bool byLine)
+        {
+            if (block.insert is PageInsert insert) return CaretPlace.Insert(insert);
+
+            BlockControl? heading = null;
+            int number = 0;
+            bool isFound = false;
+            List<Entity> entries = children;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (entries[i] is BlockControl entry)
+                {
+                    if (entry.insert != null) continue;
+                    if (byLine)
+                    {
+                        number++;
+                        if (entry == block) return CaretPlace.Line(number);
+                        continue;
+                    }
+
+                    bool isHeading = NoteHeadings.IsHeading(entry.stylingType);
+                    if (!isHeading && entry.Length == 0 && entry != block) continue;
+                    if (isFound)
+                    {
+                        if (isHeading && heading != null) break;
+                        return CaretPlace.Paragraph(number, false, Named(heading));
+                    }
+                    if (isHeading)
+                    {
+                        if (entry == block) return CaretPlace.Heading(Named(entry));
+                        heading = entry;
+                        number = 0;
+                        continue;
+                    }
+                    number++;
+                    isFound = entry == block;
+                }
+                else if (!isFound && block.parent?.parent is TableControl table && TableIn(entries[i]) == table)
+                    return CaretPlace.Table(Named(heading));
+            }
+            return isFound ? CaretPlace.Paragraph(number, true, Named(heading)) : default;
+
+            static string Named(BlockControl? heading) => (heading?.text ?? string.Empty).Trim();
         }
 
         // The table a child of the document holds, when it is a table's viewport.

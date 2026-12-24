@@ -45,6 +45,8 @@ namespace ArctisAurora.Core.UI.Text
 
         IFindable? IFileEditor.findable => ((IFileEditor)source).findable;
 
+        CaretPlace IFileEditor.place => source.place;
+
         public XmlEditorControl()
         {
             horizontalAlignment = HorizontalAlignment.Stretch;

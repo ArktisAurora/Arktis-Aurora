@@ -1085,6 +1085,16 @@ namespace ArctisAurora.Core.UI.Document
             return mm * PxPerMm;
         }
 
+        // the least width and height of a page's text, mm
+        private const float leastText = 10f;
+
+        // Whether the margins leave room for text.
+        internal bool HasTextRoom()
+        {
+            Vector2 mm = SizePx() / PxPerMm;
+            return mm.X - marginLeft - marginRight >= leastText && mm.Y - marginTop - marginBottom >= leastText;
+        }
+
         public PageLayout Clone() => (PageLayout)MemberwiseClone();
 
         public PageStyle? StyleNamed(string? name) => styles.Find(s => s.name == name);

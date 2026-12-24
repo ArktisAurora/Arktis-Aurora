@@ -99,6 +99,25 @@ namespace ArctisAurora.Core.UI.Document
         // goes up with every change to the note
         internal int version { get; private set; }
 
+        // the caret's place, and the block and version it was counted at
+        private CaretPlace counted;
+        private BlockControl? countedBlock;
+        private int countedVersion;
+
+        public CaretPlace place
+        {
+            get
+            {
+                BlockControl? block = content?.caretBlock;
+                if (ReferenceEquals(block, countedBlock) && version == countedVersion) return counted;
+
+                countedBlock = block;
+                countedVersion = version;
+                counted = block == null ? default : content!.PlaceOf(block, Source || Kind == FileKind.PlainText);
+                return counted;
+            }
+        }
+
         // plain text view: pageless at the viewport's width, no properties header
         private static readonly float barePadMm = 8f / PageLayout.PxPerMm;
         [A_XSDElementProperty("Bare", "UI", "Shows the text alone, as wide as the view: no page and no properties.")]
