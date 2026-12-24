@@ -17,10 +17,12 @@ namespace ArctisAurora.Core.UI.EditingBar
     public static class BarMenus
     {
         // the colours and list marks used last, in any document or sheet
-        internal static string lastColour = "#E06C75";
+        internal static string lastColour = DefaultColour;
         internal static string lastHighlight = MarkdownFormat.DefaultHighlightHex;
         internal static ListMarker lastBullet = ListMarker.Disc;
         internal static ListMarker lastNumber = ListMarker.Decimal;
+
+        private const string DefaultColour = "#E06C75";
 
         // what the size field will accept
         private const int minPx = 6;
@@ -37,6 +39,15 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         // what a font's plain face is called among its variants
         private const string PlainVariant = "Regular";
+
+        // Puts what was used last back to what a launch starts with.
+        internal static void ForgetLast()
+        {
+            lastColour = DefaultColour;
+            lastHighlight = MarkdownFormat.DefaultHighlightHex;
+            lastBullet = ListMarker.Disc;
+            lastNumber = ListMarker.Decimal;
+        }
 
         private static readonly (string caption, TextStyleType type)[] styleOptions =
         {

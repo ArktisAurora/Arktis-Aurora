@@ -4,6 +4,7 @@ using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI;
+using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.EngineWork;
 using ArctisAurora.Core.Imaging;
 using System.Diagnostics;
@@ -507,6 +508,7 @@ namespace ArctisAurora.Core.Testing
                     _ticks = 0;
                     _wait = 0;
                     _errorsAtStart = Volatile.Read(ref LogSpool.errorCount);
+                    BarMenus.ForgetLast();
                     try
                     {
                         _test = (IEnumerator<int>)method.Invoke(null, new object[] { _context })!;
