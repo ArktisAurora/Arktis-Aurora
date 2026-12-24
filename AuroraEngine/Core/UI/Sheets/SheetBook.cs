@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Notes;
@@ -34,12 +35,17 @@ namespace ArctisAurora.Core.UI.Sheets
         public static SheetDocument Get(string path, PasswordKey? key = null)
         {
             path = Path.GetFullPath(path);
-            if (documents.TryGetValue(path, out SheetDocument? document)) return document;
+            if (documents.TryGetValue(path, out SheetDocument? document))
+            {
+                if (!document.unsaved) LinkedStep.Adopt(path, document.undo, document);
+                return document;
+            }
 
             document = SheetDocument.Load(path, key);
             lockedSeen.Remove(path);
             documents[path] = document;
             Register(document);
+            LinkedStep.Adopt(path, document.undo, document);
             return document;
         }
 

@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.EngineWork;
@@ -149,11 +150,81 @@ namespace ArctisAurora.Core.UI.Notes
             NoteBlock changed = NoteBlock.From(task.Snapshot());
             Rename(changed, name);
             changed.time = time;
+            Restate(document, undo, task, changed.Snapshot());
+        }
+
+        private static void Restate(RichTextDocument document, UndoStack? undo, NoteBlock task, BlockSnapshot after)
+        {
             BlockStateEdit edit = new BlockStateEdit(document, document.Blocks().IndexOf(task),
-                new List<BlockSnapshot>(1) { task.Snapshot() }, new List<BlockSnapshot>(1) { changed.Snapshot() });
+                new List<BlockSnapshot>(1) { task.Snapshot() }, new List<BlockSnapshot>(1) { after });
             undo?.Push(edit);
             edit.Redo();
         }
+
+        // Ticks a task done now, or unticks it, and moves it where its list keeps it then: into the archive, back out of
+        // it, or to its end of a sorted checklist. False when it already was.
+        public static bool SetDone(RichTextDocument document, UndoStack? undo, NoteBlock task, bool isDone)
+        {
+            NoteNode[] nodes = document.blocks;
+            int index = Array.IndexOf(nodes, task);
+            if (index < 0 || task.isChecked == isDone) return false;
+
+            bool isTop = !IsSubTask(nodes, index);
+            int archive = isTop ? ArchiveAt(nodes) : -1;
+            bool isArchived = archive >= 0 && index > archive && index < ArchiveEnd(nodes, archive);
+            bool isSealed = task.seal != null || archive >= 0 && nodes[archive].seal != null;
+            if (isArchived && !isDone && !isSealed)
+            {
+                Restore(document, undo, task);
+                return true;
+            }
+
+            BlockSnapshot after = task.Snapshot();
+            after.isChecked = isDone;
+            after.done = isDone ? Stamp() : null;
+            Restate(document, undo, task, after);
+
+            if (isDone && isTop && !isArchived && !isSealed && document.list.archiveTime == ArchiveTime.Ticked)
+                Archive(document, undo, new List<NoteBlock>(1) { task });
+            else if (task.listKind == ListKind.SortedTask) MoveSorted(document, undo, task);
+            return true;
+        }
+
+        // Moves an item of a sorted checklist, with what is nested under it, to where the ticked and unticked ones meet.
+        private static void MoveSorted(RichTextDocument document, UndoStack? undo, NoteBlock task)
+        {
+            NoteNode[] nodes = document.blocks;
+            int index = Array.IndexOf(nodes, task);
+            int level = task.listLevel;
+            int first = index;
+            while (first > 0 && IsInRun(nodes[first - 1], level)) first--;
+            while (((NoteBlock)nodes[first]).listLevel > level) first++;
+
+            bool isTickedFirst = SettingsRegistry.Get<UISettings>().sortedTasks.checkedEnd == SortedTasksSetting.CheckedEnd.Top;
+            bool goesLate = task.isChecked != isTickedFirst;
+            int at = first;
+            for (int i = first; i < nodes.Length && IsInRun(nodes[i], level); i = EndOf(nodes, i))
+            {
+                if (i == index) continue;
+                bool isLate = ((NoteBlock)nodes[i]).isChecked != isTickedFirst;
+                if (isLate && !goesLate)
+                {
+                    at = i;
+                    break;
+                }
+                if (!isLate || !goesLate) at = EndOf(nodes, i);
+            }
+            if (at == index || at == EndOf(nodes, index)) return;
+
+            List<NoteNode> added = new List<NoteNode>(4);
+            Copy(nodes, index, added, level);
+            Swap(document, undo, at, 0, added.ToArray());
+            Remove(document, undo, task);
+        }
+
+        // Whether a node is in the run of sorted items at a level, or nested in one.
+        private static bool IsInRun(NoteNode node, int level) =>
+            IsItem(node) && node is NoteBlock block && (block.listLevel > level || block.listLevel == level && block.listKind == ListKind.SortedTask);
 
         // Takes a task and what is nested under it out of the note.
         public static void Delete(RichTextDocument document, UndoStack? undo, NoteBlock task) => Remove(document, undo, task);

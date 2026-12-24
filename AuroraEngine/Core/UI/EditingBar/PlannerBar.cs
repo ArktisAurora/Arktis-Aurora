@@ -1,5 +1,6 @@
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.EngineWork;
 
@@ -28,9 +29,9 @@ namespace ArctisAurora.Core.UI.EditingBar
             {
                 case BarSlot.Undo or BarSlot.Redo: return new SlotState(SlotUse.One);
                 case BarSlot.PlannerView: return new SlotState(SlotUse.Many, false, viewNames[(int)editor.view]);
-                case BarSlot.PlannerNew or BarSlot.PlannerArchive when editor.note?.IsWritable != false: return new SlotState(SlotUse.Many);
-                case BarSlot.PlannerShow or BarSlot.PlannerDepth or BarSlot.PlannerOnTop or BarSlot.PlannerColour:
-                    return editor.note?.IsWritable == true ? new SlotState(SlotUse.Many) : default;
+                case BarSlot.PlannerNew or BarSlot.PlannerArchive or BarSlot.PlannerShow or BarSlot.PlannerOnTop or BarSlot.PlannerColour
+                    when editor.note?.IsWritable != false: return new SlotState(SlotUse.Many);
+                case BarSlot.PlannerDepth: return editor.note?.IsWritable == true ? new SlotState(SlotUse.Many) : default;
                 case BarSlot.PlannerZoom: return editor.view == PlannerView.Gantt ? new SlotState(SlotUse.Many, false, zoomNames[(int)editor.zoom]) : default;
                 case BarSlot.PlannerSpan: return editor.view == PlannerView.Calendar ? new SlotState(SlotUse.Many, false, spanNames[(int)editor.span]) : default;
                 case BarSlot.PlannerStep: return editor.view == PlannerView.Calendar ? new SlotState(SlotUse.Many) : default;
@@ -92,6 +93,9 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.PlannerOnTop when editor.note != null: return BarMenus.ListOnTopEntries(editor.note);
                 case BarSlot.PlannerColour when editor.note != null: return BarMenus.ListColourEntries(editor.note);
                 case BarSlot.PlannerArchive when editor.note != null: return BarMenus.ListArchiveEntries(editor.note);
+                case BarSlot.PlannerShow: return BarMenus.ListShowEntries(() => editor.document.list, SetList);
+                case BarSlot.PlannerOnTop: return BarMenus.ListOnTopEntries(() => editor.document.list, SetList);
+                case BarSlot.PlannerColour: return BarMenus.ListColourEntries(() => editor.document.list, SetList);
                 case BarSlot.PlannerArchive:
                     entries.Add(new ContextMenuChoices("Done tickets leave", archiveNames, () => (int)editor.document.archiveTime, SetArchiveTime));
                     break;
@@ -129,6 +133,11 @@ namespace ArctisAurora.Core.UI.EditingBar
             if (editor.destroyed) return;
             if (choice == 1) editor.GoToday();
             else editor.Step(choice - 1);
+        }
+
+        private void SetList(NoteListSettings settings)
+        {
+            if (!editor.destroyed) editor.SetList(settings);
         }
 
         private void SetArchiveTime(int choice)

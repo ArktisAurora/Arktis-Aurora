@@ -9,9 +9,9 @@ using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Search;
 using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.Core.Threading;
-using ArctisAurora.Core.Users;
 using ArctisAurora.EngineWork;
 using System.Numerics;
 
@@ -21,9 +21,12 @@ namespace ArctisAurora.Core.UI.Planner
 
     // One open planner: the Gantt chart, the board or the calendar, and the file behind them.
     [A_XSDType("PlannerEditor", "UI")]
-    public sealed class PlannerEditorControl : StackPanelControl, IFileEditor, IFindable
+    public sealed class PlannerEditorControl : StackPanelControl, IFileEditor, IFindable, ICalendarHost, ITicketHost
     {
         public PlannerDocument document { get; private set; } = null!;
+
+        // the edits of a planner's own editor; a list note's go to the note
+        private TaskList list = null!;
         public string? path { get; private set; }
         public bool unsaved => note == null && document.unsaved;
         public UndoStack undo => document.undo;
@@ -32,6 +35,14 @@ namespace ArctisAurora.Core.UI.Planner
         internal DocumentEditorControl? note { get; private set; }
         private NoteTasks? tasks;
         public bool isNote => note != null;
+        bool ITicketHost.isWritable => note?.IsWritable != false;
+
+        List<PlannerTicket> ICalendarHost.tickets => document.tickets;
+        string ICalendarHost.ColorOf(PlannerTicket ticket) => document.ColorOf(ticket);
+        bool ICalendarHost.hasFound => hasFound;
+        bool ICalendarHost.IsFound(PlannerTicket ticket) => IsFound(ticket, out _);
+        void ICalendarHost.PressedOn(PlannerTicket? ticket, Control from, Vector2 point) => PickCategory(ticket != null ? document.CategoryOf(ticket) : null, from, point);
+        void ICalendarHost.CommitTime(PlannerTicket ticket, PlannerTicket before, string label) => CommitTime(ticket, before, label);
 
         bool IFileEditor.isDirty => unsaved;
 
@@ -83,6 +94,7 @@ namespace ArctisAurora.Core.UI.Planner
         {
             ContextMenus.RegisterCondition("planner-file", static c => Of(c)?.isNote == false);
             ContextMenus.RegisterCondition("planner-note", static c => Of(c)?.isNote == true);
+            ContextMenus.RegisterCondition("full-calendar", static c => AppCalendarControl.Of(c)?.selected != null);
         }
 
         private static PlannerEditorControl? Of(Control control)
@@ -123,6 +135,7 @@ namespace ArctisAurora.Core.UI.Planner
         {
             Release();
             document = loaded;
+            list = new TaskList(loaded) { clock = () => Now };
             document.changed += DocumentChanged;
             version++;
             selected = null;
@@ -380,13 +393,7 @@ namespace ArctisAurora.Core.UI.Planner
                 note.SetDone(task, isDone);
                 return;
             }
-            if (ticket.isDone == isDone) return;
-
-            PlannerTicket after = ticket.Clone();
-            if (!isDone && ticket.archived) after.order = document.NextOrder(document.CategoryOf(ticket));
-            after.done = isDone ? Now : null;
-            after.archived = isDone && document.archiveTime == ArchiveTime.Ticked;
-            Record(isDone ? "Tick ticket" : "Untick ticket", new PlannerTicketEdit(document, ticket, ticket.Clone(), after));
+            list.SetDone(ticket, isDone);
         }
 
         public void ToggleSelectedDone()
@@ -399,23 +406,17 @@ namespace ArctisAurora.Core.UI.Planner
             if (time != document.archiveTime) Record("Archive time", new PlannerArchiveTimeEdit(document, document.archiveTime, time));
         }
 
+        // Changes how the planner shows in the app calendar.
+        public void SetList(NoteListSettings settings)
+        {
+            if (settings != document.list) Record("List setting", new PlannerListEdit(document, document.list, settings));
+        }
+
         // Adds a ticket with a name and no time last under a category.
         public void AddNamed(PlannerCategory category, string name)
         {
-            if (note != null)
-            {
-                note.AddTask(tasks!.HeadingOf(category), name, default);
-                return;
-            }
-            PlannerTicket ticket = new PlannerTicket
-            {
-                name = name,
-                categoryId = category.id,
-                creator = User.current,
-                created = Now,
-                order = document.NextOrder(category)
-            };
-            Record("Add ticket", new PlannerTicketAddEdit(document, ticket, document.tickets.Count, true));
+            if (note != null) note.AddTask(tasks!.HeadingOf(category), name, default);
+            else list.AddNamed(category, name);
         }
 
         // Files a ticket, not done from now on, under a category at a place in its column; the column is renumbered in one step.
@@ -456,7 +457,7 @@ namespace ArctisAurora.Core.UI.Planner
                 if (tasks!.BlockOf(selected) is NoteBlock task) note.DeleteTask(task);
                 return;
             }
-            Record("Delete ticket", new PlannerTicketAddEdit(document, selected, document.tickets.IndexOf(selected), false));
+            list.Delete(selected);
         }
 
         // A popup's draft: written over its ticket, or added when the ticket is new.
@@ -470,13 +471,8 @@ namespace ArctisAurora.Core.UI.Planner
                     note.ChangeTask("Edit task", task, draft.name, draft.time, !ReferenceEquals(document.CategoryOf(ticket), category), tasks.HeadingOf(category));
                 return;
             }
-            if (ticket == null)
-            {
-                Record("Add ticket", new PlannerTicketAddEdit(document, draft, document.tickets.Count, true));
-                Select(draft);
-                return;
-            }
-            Record("Edit ticket", new PlannerTicketEdit(document, WithFollowers(ticket, ticket.Clone(), draft)));
+            list.Apply(ticket, draft);
+            if (ticket == null) Select(draft);
         }
 
         // A drag that already moved the ticket, recorded as one step.
@@ -492,31 +488,7 @@ namespace ArctisAurora.Core.UI.Planner
                 });
                 return;
             }
-            Record(label, new PlannerTicketEdit(document, WithFollowers(ticket, before, ticket.Clone())));
-        }
-
-        // The ticket's edit, and every ticket downstream of it shifted by how far its end moved.
-        private List<(PlannerTicket, PlannerTicket, PlannerTicket)> WithFollowers(PlannerTicket ticket, PlannerTicket before, PlannerTicket after)
-        {
-            List<(PlannerTicket, PlannerTicket, PlannerTicket)> edits = new List<(PlannerTicket, PlannerTicket, PlannerTicket)> { (ticket, before, after) };
-            TimeSpan shift = after.hasTime && before.hasTime ? after.time.end - before.time.end : TimeSpan.Zero;
-            if (shift == TimeSpan.Zero) return edits;
-
-            HashSet<PlannerTicket> seen = new HashSet<PlannerTicket> { ticket };
-            Queue<PlannerTicket> next = new Queue<PlannerTicket>(document.Followers(ticket));
-            while (next.TryDequeue(out PlannerTicket? follower))
-            {
-                if (!seen.Add(follower)) continue;
-                if (follower.hasTime)
-                {
-                    PlannerTicket moved = follower.Clone();
-                    moved.time = follower.time with { start = follower.time.start + shift, end = follower.time.end + shift };
-                    edits.Add((follower, follower.Clone(), moved));
-                }
-                foreach (PlannerTicket further in document.Followers(follower))
-                    next.Enqueue(further);
-            }
-            return edits;
+            list.CommitTime(ticket, before, label);
         }
 
         public void PickCategory(PlannerCategory? category, Control from, Vector2 point)
@@ -593,37 +565,19 @@ namespace ArctisAurora.Core.UI.Planner
                 () => DeleteCategoryWithTickets(category), null);
         }
 
-        // A planner is swept again after either, as its edits keep a ticket as it was before a sweep.
         public void Undo()
         {
-            if (note != null)
-            {
-                note.Undo();
-                return;
-            }
-            undo.Undo();
-            document.Sweep(Now);
+            if (note != null) note.Undo();
+            else list.Undo();
         }
 
         public void Redo()
         {
-            if (note != null)
-            {
-                note.Redo();
-                return;
-            }
-            undo.Redo();
-            document.Sweep(Now);
+            if (note != null) note.Redo();
+            else list.Redo();
         }
 
-        private void Record(string label, IEditRecord edit)
-        {
-            using (undo.Begin(label))
-            {
-                edit.Redo();
-                undo.Push(edit);
-            }
-        }
+        private void Record(string label, IEditRecord edit) => list.Record(label, edit);
         #endregion
 
         #region ---- search ----
@@ -652,26 +606,12 @@ namespace ArctisAurora.Core.UI.Planner
             return foundHolders.Contains(holder);
         }
 
-        // Each category's name, then its tickets in board order: a name at an even place, its description at the odd one after.
         FindPiece[] IFindable.Pieces()
         {
             if (piecesVersion == version) return pieces;
 
             piecesVersion = version;
-            List<FindPiece> read = new List<FindPiece>(document.categories.Count + document.tickets.Count * 2);
-            for (int c = 0; c < document.categories.Count; c++)
-            {
-                PlannerCategory category = document.categories[c];
-                read.Add(new FindPiece(category.name, category, c, 0, FindPart.Heading));
-                int place = 2;
-                foreach (PlannerTicket ticket in document.TicketsIn(category))
-                {
-                    read.Add(new FindPiece(ticket.name, ticket, c, place));
-                    read.Add(new FindPiece(ticket.description, ticket, c, place + 1));
-                    place += 2;
-                }
-            }
-            return pieces = read.ToArray();
+            return pieces = DocumentPieces.Of(document);
         }
 
         string IFindable.WhereOf(in FindPiece piece) => piece.holder is PlannerTicket { hasTime: true } ticket ? DateFormats.DayMonth(ticket.time.start, false) : "";
@@ -683,7 +623,7 @@ namespace ArctisAurora.Core.UI.Planner
             if (result is { hits.Length: > 0 })
             {
                 for (int i = 0; i < result.hits.Length; i++) foundHolders.Add(result.pieces[result.hits[i].piece].holder);
-                pickedHolder = result.pieces[result.hits[picked].piece].holder;
+                if (picked >= 0) pickedHolder = result.pieces[result.hits[picked].piece].holder;
             }
             chart?.InvalidateArrange();
             calendar?.InvalidateArrange();
@@ -716,40 +656,9 @@ namespace ArctisAurora.Core.UI.Planner
             : board != null ? board.ScrollRect(holder)
             : holder is PlannerTicket ticket ? calendar?.ScrollRect(ticket) : null;
 
-        // The tickets are one edit and each category another, all of them one step. No category is left without a name.
         void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
         {
-            List<(PlannerTicket ticket, PlannerTicket before, PlannerTicket after)> tickets = new List<(PlannerTicket, PlannerTicket, PlannerTicket)>();
-            List<IEditRecord> edits = new List<IEditRecord>();
-            for (int i = 0; i < hits.Length;)
-            {
-                int first = i;
-                int index = result.hits[hits[i]].piece;
-                while (i < hits.Length && result.hits[hits[i]].piece == index) i++;
-
-                FindPiece piece = result.pieces[index];
-                string changed = result.Replaced(hits[first..i], replacement);
-                if (piece.holder is PlannerCategory category)
-                {
-                    if (!string.IsNullOrWhiteSpace(changed)) edits.Add(new PlannerCategoryEdit(document, category, (category.name, category.colorHex), (changed, category.colorHex)));
-                    continue;
-                }
-
-                PlannerTicket ticket = (PlannerTicket)piece.holder;
-                if (tickets.Count == 0 || !ReferenceEquals(tickets[^1].ticket, ticket)) tickets.Add((ticket, ticket.Clone(), ticket.Clone()));
-                PlannerTicket after = tickets[^1].after;
-                if ((piece.place & 1) == 1) after.description = changed;
-                else after.name = changed;
-            }
-            if (tickets.Count > 0) edits.Add(new PlannerTicketEdit(document, tickets));
-            if (edits.Count == 0) return;
-
-            using (undo.Begin("Replace"))
-                foreach (IEditRecord edit in edits)
-                {
-                    edit.Redo();
-                    undo.Push(edit);
-                }
+            using (undo.Begin("Replace")) DocumentPieces.Replace(document, undo, result, hits, replacement);
         }
 
         void IFindable.TakeFocus() => UIEngine.SetActiveControl(this);

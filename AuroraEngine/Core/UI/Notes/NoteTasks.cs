@@ -37,12 +37,16 @@ namespace ArctisAurora.Core.UI.Notes
 
         #region ---- views ----
         // The note's tasks, read again with every change until each view that opened them has closed them.
-        internal static NoteTasks Open(RichTextDocument document, Vector3 accent)
+        // With keepsAccent, one already open keeps the colour it has.
+        internal static NoteTasks Open(RichTextDocument document, Vector3 accent, bool keepsAccent = false)
         {
             NoteTasks tasks = open.GetValue(document, static note => new NoteTasks(note));
             if (tasks.views++ == 0) document.changed += tasks.NoteChanged;
-            tasks.accent = accent;
-            tasks.accentHex = ColorPickerControl.ToHex(accent);
+            if (tasks.views == 1 || !keepsAccent)
+            {
+                tasks.accent = accent;
+                tasks.accentHex = ColorPickerControl.ToHex(accent);
+            }
             tasks.Read();
             return tasks;
         }
@@ -94,6 +98,7 @@ namespace ArctisAurora.Core.UI.Notes
             NoteNode[] nodes = document.blocks;
             planner.name = document.name;
             planner.archiveTime = document.list.archiveTime;
+            planner.list = document.list;
             planner.categories.Clear();
             planner.tickets.Clear();
             blockOf.Clear();

@@ -15,6 +15,7 @@ using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Planner;
+using ArctisAurora.Core.UI.Search;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Tex;
 using ArctisAurora.Core.UI.Text;
@@ -371,17 +372,12 @@ namespace ArctisAurora.Core.UI.Document
         private FindPiece[] pieces = Array.Empty<FindPiece>();
         private int piecesVersion = -1;
 
-        // A piece per block, at the block's flat index.
         FindPiece[] IFindable.Pieces()
         {
             if (piecesVersion == version) return pieces;
 
             piecesVersion = version;
-            List<NoteBlock> blocks = activeDocument.Blocks();
-            pieces = new FindPiece[blocks.Count];
-            for (int i = 0; i < blocks.Count; i++)
-                pieces[i] = new FindPiece(blocks[i].run.text ?? string.Empty, blocks[i], 0, i, NoteHeadings.IsHeading(blocks[i].stylingType) ? FindPart.Heading : FindPart.Body);
-            return pieces;
+            return pieces = DocumentPieces.Of(activeDocument);
         }
 
         string IFindable.WhereOf(in FindPiece piece) => (Source ? "line " : "paragraph ") + (piece.place + 1);
@@ -406,45 +402,13 @@ namespace ArctisAurora.Core.UI.Document
             return false;
         }
 
-        // Rewrites the blocks from the first hit's to the last hit's, each from its end back so its hits stay where they are.
         void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
         {
             if (content == null || !Writable || hits.Length == 0) return;
 
-            FindHit[] replaced = new FindHit[hits.Length];
-            for (int i = 0; i < hits.Length; i++) replaced[i] = result.hits[hits[i]];
-
-            int first = replaced[0].piece;
-            int last = replaced[^1].piece;
-            int block = first;
-            int next = 0;
-            using (BeginStep("Replace"))
-            {
-                List<BlockSnapshot> before = content.SnapshotBlocks(first, last);
-                activeDocument.ChangeBlocks(first, last, changed =>
-                {
-                    int from = next;
-                    while (next < replaced.Length && replaced[next].piece == block) next++;
-                    block++;
-                    if (next > from) Replace(changed.run, replaced.AsSpan(from, next - from), result.query, replacement);
-                });
-                session?.undo.Push(new BlockStateEdit(activeDocument, first, before, content.SnapshotBlocks(first, last)));
-            }
+            using (BeginStep("Replace")) DocumentPieces.Replace(activeDocument, session?.undo, result, hits, replacement);
             content.DisarmStyle();
             MarkDirty();
-        }
-
-        // The new text goes in after a hit's first character and so takes its look.
-        private static void Replace(TextRunData run, ReadOnlySpan<FindHit> hits, TextQuery query, string replacement)
-        {
-            string[] filled = query.Replacements(run.text, hits, replacement);
-            for (int i = hits.Length - 1; i >= 0; i--)
-            {
-                int start = hits[i].start;
-                run.InsertText(start + 1, filled[i]);
-                run.RemoveText(start + 1 + filled[i].Length, hits[i].length - 1);
-                run.RemoveText(start, 1);
-            }
         }
 
         void IFindable.TakeFocus() => FocusCaret();

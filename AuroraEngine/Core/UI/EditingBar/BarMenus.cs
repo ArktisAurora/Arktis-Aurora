@@ -346,10 +346,14 @@ namespace ArctisAurora.Core.UI.EditingBar
         private static readonly string[] archiveNames = { "End of day", "When ticked" };
         private static readonly string[] dayNames = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
 
-        internal static List<ContextMenuEntry> ListShowEntries(DocumentEditorControl editor) => new List<ContextMenuEntry>(1)
+        internal static List<ContextMenuEntry> ListShowEntries(DocumentEditorControl editor) =>
+            ListShowEntries(() => editor.activeDocument.list, editor.SetList);
+
+        // The settings a planner has too, over whichever holds them.
+        internal static List<ContextMenuEntry> ListShowEntries(Func<NoteListSettings> list, Action<NoteListSettings> set) => new List<ContextMenuEntry>(1)
         {
-            new ContextMenuChoices("In the app calendar", showNames, () => editor.activeDocument.list.isDatedOnly ? 1 : 0,
-                index => editor.SetList(editor.activeDocument.list with { show = index == 1 ? "Dated" : "Always" }))
+            new ContextMenuChoices("In the app calendar", showNames, () => list().isDatedOnly ? 1 : 0,
+                index => set(list() with { show = index == 1 ? "Dated" : "Always" }))
         };
 
         internal static List<ContextMenuEntry> ListDepthEntries(DocumentEditorControl editor) => new List<ContextMenuEntry>(1)
@@ -358,14 +362,17 @@ namespace ArctisAurora.Core.UI.EditingBar
                 index => editor.SetList(editor.activeDocument.list with { depth = NoteListSettings.depths[index] }))
         };
 
-        internal static List<ContextMenuEntry> ListOnTopEntries(DocumentEditorControl editor)
+        internal static List<ContextMenuEntry> ListOnTopEntries(DocumentEditorControl editor) =>
+            ListOnTopEntries(() => editor.activeDocument.list, editor.SetList);
+
+        internal static List<ContextMenuEntry> ListOnTopEntries(Func<NoteListSettings> list, Action<NoteListSettings> set)
         {
             List<ContextMenuEntry> entries = new List<ContextMenuEntry>(dayNames.Length);
             for (int i = 0; i < dayNames.Length; i++)
             {
                 int day = i;
-                entries.Add(new ContextMenuCheck(dayNames[i], () => editor.activeDocument.list.IsOnTop(day),
-                    _ => editor.SetList(editor.activeDocument.list with { onTop = editor.activeDocument.list.FlipDay(day) })));
+                entries.Add(new ContextMenuCheck(dayNames[i], () => list().IsOnTop(day),
+                    _ => set(list() with { onTop = list().FlipDay(day) })));
             }
             return entries;
         }
@@ -376,9 +383,12 @@ namespace ArctisAurora.Core.UI.EditingBar
                 index => editor.SetList(editor.activeDocument.list with { archive = ((ArchiveTime)index).ToString() }))
         };
 
-        internal static List<ContextMenuEntry> ListColourEntries(DocumentEditorControl editor) => new List<ContextMenuEntry>(1)
+        internal static List<ContextMenuEntry> ListColourEntries(DocumentEditorControl editor) =>
+            ListColourEntries(() => editor.activeDocument.list, editor.SetList);
+
+        internal static List<ContextMenuEntry> ListColourEntries(Func<NoteListSettings> list, Action<NoteListSettings> set) => new List<ContextMenuEntry>(1)
         {
-            new ContextMenuContent(Picker(editor.activeDocument.list.colorHex, hex => editor.SetList(editor.activeDocument.list with { color = hex })))
+            new ContextMenuContent(Picker(list().colorHex, hex => set(list() with { color = hex })))
         };
         #endregion
 

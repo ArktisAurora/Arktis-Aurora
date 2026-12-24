@@ -776,6 +776,7 @@ namespace ArctisAurora.Core.UI.Document
                 session = new DocumentEditSession(RichTextDocument.Load(path, key), path);
                 session.sync = new NoteFileSync(session);
                 open[path] = session;
+                LinkedStep.Adopt(path, session.undo, session.document);
                 if (NoteList.Sweep(session.document, null)) session.MarkDirty();
             }
 

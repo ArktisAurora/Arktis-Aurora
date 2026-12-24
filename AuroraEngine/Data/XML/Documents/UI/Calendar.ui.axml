@@ -6,6 +6,11 @@
 		  BlockInset="2" MinBlockHeight="4" LineWidth="1" NowWidth="2" DotSize="8" OutlineWidth="2" GripSize="6"
 		  SlideRate="0.25" SnapSeconds="0.15" LaneSeconds="0.08">
 
+	<!-- the day picked in the full calendar: its month cell here, its name in the header below -->
+	<Parts Name="Calendar.PickedCell">
+		<Template><Panel Role="SubField" EdgeThickness="0,0,2,0" EdgeRole="Accent"/></Template>
+	</Parts>
+
 	<!-- the grid -->
 	<Parts Name="Calendar.Lines">
 		<Template><Panel Role="Line"/></Template>
@@ -51,6 +56,9 @@
 
 	<!-- the pinned header and all-day strip -->
 	<Panel Name="Calendar.HeaderGround" Role="Chrome" HitTestable="false"/>
+	<Parts Name="Calendar.PickedName">
+		<Template><Panel Role="SubField" EdgeThickness="0,0,2,0" EdgeRole="Accent"/></Template>
+	</Parts>
 	<Parts Name="Calendar.DayNames">
 		<Template When="isToday"><Panel Padding="8,2" CornerRole="Control" Role="Accent"><Label FontSize="12" FontStyle="Bold" Role="Ink" Bind="Text=text"/></Panel></Template>
 		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Bind="Text=text, Role=ink"/></Template>

@@ -1,4 +1,5 @@
 using ArctisAurora.Core.Editing;
+using ArctisAurora.Core.UI.Notes;
 
 namespace ArctisAurora.Core.UI.Planner
 {
@@ -53,6 +54,31 @@ namespace ArctisAurora.Core.UI.Planner
         private void Apply(ArchiveTime time)
         {
             document.archiveTime = time;
+            document.Changed();
+        }
+    }
+
+    // How a planner shows in the app calendar, before and after an edit.
+    public sealed class PlannerListEdit : IEditRecord
+    {
+        private readonly PlannerDocument document;
+        private readonly NoteListSettings before;
+        private readonly NoteListSettings after;
+
+        public PlannerListEdit(PlannerDocument document, in NoteListSettings before, in NoteListSettings after)
+        {
+            this.document = document;
+            this.before = before;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(in NoteListSettings list)
+        {
+            document.list = list;
             document.Changed();
         }
     }

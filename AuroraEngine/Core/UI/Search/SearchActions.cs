@@ -31,6 +31,13 @@ namespace ArctisAurora.Core.UI.Search
                 Engine.Post(() => panel.Toggle(item.which));
         }
 
+        [A_XSDActionDependency("Search.Scope", "UI", "Looks in the pressed scope: the document, its vault or every open vault")]
+        public static void Scope()
+        {
+            if (Pressed() is SearchPanelControl panel && ItemList.TryItem(UIEngine.pressTarget, out SearchScopeItem item))
+                Engine.Post(() => panel.SetScope(item.which));
+        }
+
         [A_XSDActionDependency("Search.Replace", "UI", "Replaces the picked hit and goes to the next")]
         public static void Replace()
         {
@@ -39,7 +46,7 @@ namespace ArctisAurora.Core.UI.Search
             panel?.LeaveToDocument();
         }
 
-        [A_XSDActionDependency("Search.ReplaceAll", "UI", "Replaces every hit in the document as one undo step")]
+        [A_XSDActionDependency("Search.ReplaceAll", "UI", "Replaces every hit in the scope as one undo step")]
         public static void ReplaceAll()
         {
             SearchPanelControl? panel = Pressed();

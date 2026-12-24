@@ -1,16 +1,17 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Security;
+using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.Users;
 using System.Globalization;
 using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Planner
 {
-    // <Planner Name NameWidth Archive><Category Id Name Color Width/><Ticket Id Name Category Color Start End AllDay TimeZone Creator Created Order Follows Done><Description/><Assignee User/><Attachment Kind Side Minutes/></Ticket><Archive><Ticket/></Archive></Planner>
+    // <Planner Name NameWidth Archive Show OnTop Color><Category Id Name Color Width/><Ticket Id Name Category Color Start End AllDay TimeZone Creator Created Order Follows Done><Description/><Assignee User/><Attachment Kind Side Minutes/></Ticket><Archive><Ticket/></Archive></Planner>
     public static class PlannerXml
     {
         // the attributes read here; any other is kept as it came
-        private static readonly string[] plannerAttributes = { "Name", "NameWidth" };
+        private static readonly string[] plannerAttributes = { "Name", "NameWidth", "Show", "OnTop", "Color" };
         private static readonly string[] categoryAttributes = { "Id", "Name", "Color", "Width" };
         private static readonly string[] ticketAttributes = { "Id", "Name", "Category", "Color", "Start", "End", "AllDay", "TimeZone", "Creator", "Created", "Order", "Follows" };
 
@@ -38,6 +39,12 @@ namespace ArctisAurora.Core.UI.Planner
             PlannerDocument document = new PlannerDocument { name = (string?)root.Attribute("Name") };
             if (float.TryParse((string?)root.Attribute("NameWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out float nameWidth))
                 document.nameWidth = nameWidth;
+            document.list = new NoteListSettings
+            {
+                show = (string?)root.Attribute("Show"),
+                onTop = (string?)root.Attribute("OnTop"),
+                color = (string?)root.Attribute("Color")
+            };
             bool hasArchiveTime = Named((string?)root.Attribute("Archive"), out document.archiveTime);
             KeepAttributes(root, plannerAttributes, hasArchiveTime ? "Archive" : null, document.extraAttributes);
 
@@ -201,6 +208,9 @@ namespace ArctisAurora.Core.UI.Planner
             if (document.nameWidth != PlannerDocument.defaultNameWidth)
                 root.SetAttributeValue("NameWidth", document.nameWidth.ToString(CultureInfo.InvariantCulture));
             if (document.archiveTime != ArchiveTime.EndOfDay) root.SetAttributeValue("Archive", document.archiveTime.ToString());
+            root.SetAttributeValue("Show", document.list.show);
+            root.SetAttributeValue("OnTop", document.list.onTop);
+            root.SetAttributeValue("Color", document.list.color);
             WriteKept(root, document.extraAttributes);
 
             foreach (PlannerCategory category in document.categories)

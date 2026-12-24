@@ -334,7 +334,7 @@ namespace ArctisAurora.Core.UI.Notes
                 session.Save();
                 if (!Segmented) warned = false;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or LockedFileException)
             {
                 if (!warned) Log.Warn($"Could not save '{session.path}': {e.Message}");
                 warned = true;

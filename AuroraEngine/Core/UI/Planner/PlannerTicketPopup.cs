@@ -16,7 +16,7 @@ namespace ArctisAurora.Core.UI.Planner
         private const string dayFormat = "yyyy-MM-dd";
         private const string timeFormat = "yyyy-MM-dd HH:mm";
 
-        private readonly PlannerEditorControl editor;
+        private readonly ITicketHost editor;
         private readonly Control from;
         private readonly PlannerTicket? ticket;
         private readonly PlannerTicket draft;
@@ -33,7 +33,7 @@ namespace ArctisAurora.Core.UI.Planner
 
         private const string noTicket = "(none)";
 
-        private PlannerTicketPopup(PlannerEditorControl editor, Control from, PlannerTicket? ticket, TimeRange? time, PlannerCategory? category)
+        private PlannerTicketPopup(ITicketHost editor, Control from, PlannerTicket? ticket, TimeRange? time, PlannerCategory? category)
         {
             this.editor = editor;
             this.from = from;
@@ -59,14 +59,14 @@ namespace ArctisAurora.Core.UI.Planner
         private static readonly string[] plannerRows = { "DescriptionRow", "AssigneesRow", "BeforeRow", "AfterRow", "FollowsRow", "ColourRow", "CreatorRow" };
 
         // Opens on a ticket, or on a new one over time when ticket is null.
-        public static void Open(PlannerEditorControl editor, Control from, Vector2 point, PlannerTicket? ticket, TimeRange? time = null, PlannerCategory? category = null)
+        public static void Open(ITicketHost editor, Control from, Vector2 point, PlannerTicket? ticket, TimeRange? time = null, PlannerCategory? category = null)
         {
-            if (editor.note?.IsWritable != false) new PlannerTicketPopup(editor, from, ticket, time, category).Show(point);
+            if (editor.isWritable) new PlannerTicketPopup(editor, from, ticket, time, category).Show(point);
         }
 
         // Created now by the current user, last in the given category, else the selected ticket's. Without a time given
         // it is today, all day; a note's task has none.
-        private static PlannerTicket NewTicket(PlannerEditorControl editor, TimeRange? time, PlannerCategory? filed)
+        private static PlannerTicket NewTicket(ITicketHost editor, TimeRange? time, PlannerCategory? filed)
         {
             PlannerDocument document = editor.document;
             PlannerCategory category = filed ?? (editor.selected != null ? document.CategoryOf(editor.selected) : document.categories[0]);

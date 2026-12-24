@@ -40,11 +40,17 @@ namespace ArctisAurora.Core.Search
             public readonly string folded;
             public readonly bool isFolder;
 
-            public Entry(string path, string name, bool isFolder)
+            // a file's length and write time
+            public readonly long size;
+            public readonly long ticks;
+
+            public Entry(string path, string name, bool isFolder, long size, long ticks)
             {
                 this.path = path;
                 this.name = name;
                 this.isFolder = isFolder;
+                this.size = size;
+                this.ticks = ticks;
                 folded = TextFolder.Fold(name);
             }
         }
@@ -68,12 +74,15 @@ namespace ArctisAurora.Core.Search
         private readonly Func<string, string?> nameOf;
         private readonly FileSystemWatcher watcher;
 
-        private Entry[] entries = Array.Empty<Entry>();
+        private static readonly Entry[] none = Array.Empty<Entry>();
+        private Entry[] entries = none;
         private volatile bool isStale = true;
-        private volatile bool isScanning;
+        private int scanning;
 
         // Whether the names are being read now; changed is raised once they were.
-        public bool isReading => isScanning;
+        public bool isReading => Volatile.Read(ref scanning) != 0;
+
+        internal Entry[] all => Volatile.Read(ref entries);
 
         public NameIndex(string root, Func<string, string?> nameOf)
         {
@@ -104,15 +113,25 @@ namespace ArctisAurora.Core.Search
         // Starts reading the names again when something changed since they were read.
         public void Refresh()
         {
-            if (!isStale || isScanning) return;
+            if (!isStale || Interlocked.Exchange(ref scanning, 1) != 0) return;
 
-            isStale = false;
-            isScanning = true;
             Task.Run(Scan);
         }
 
+        // Reads the names on this thread, with every file's length and write time as they are now.
+        internal void ReadNow()
+        {
+            while (Interlocked.Exchange(ref scanning, 1) != 0) Thread.Sleep(1);
+            Scan();
+        }
+
+        // Names to go by until the folder was read for the first time.
+        internal void Seed(Entry[] known) => Interlocked.CompareExchange(ref entries, known, none);
+
         private void Scan()
         {
+            bool isNews = isStale;
+            isStale = false;
             try
             {
                 Volatile.Write(ref entries, Read());
@@ -122,8 +141,8 @@ namespace ArctisAurora.Core.Search
                 isStale = true;
                 Log.Warn($"the names in '{root}' could not be read: {e.Message}");
             }
-            isScanning = false;
-            changed?.Invoke();
+            Volatile.Write(ref scanning, 0);
+            if (isNews) changed?.Invoke();
         }
 
         // Every file with a name and every folder, but for folders starting with a dot and what is in them.
@@ -136,16 +155,16 @@ namespace ArctisAurora.Core.Search
                 AttributesToSkip = 0,
                 MaxRecursionDepth = maxDepth
             };
-            FileSystemEnumerable<(string path, bool isFolder)> found = new FileSystemEnumerable<(string path, bool isFolder)>(root,
-                static (ref FileSystemEntry entry) => (entry.ToSpecifiedFullPath(), entry.IsDirectory), options)
+            FileSystemEnumerable<(string path, bool isFolder, long size, long ticks)> found = new FileSystemEnumerable<(string path, bool isFolder, long size, long ticks)>(root,
+                static (ref FileSystemEntry entry) => (entry.ToSpecifiedFullPath(), entry.IsDirectory, entry.IsDirectory ? 0 : entry.Length, entry.LastWriteTimeUtc.UtcTicks), options)
             {
                 ShouldIncludePredicate = static (ref FileSystemEntry entry) => !IsDotFolder(ref entry),
                 ShouldRecursePredicate = static (ref FileSystemEntry entry) => !IsDotFolder(ref entry)
             };
 
             List<Entry> read = new List<Entry>(Math.Max(entries.Length, 256));
-            foreach ((string path, bool isFolder) in found)
-                if ((isFolder ? Path.GetFileName(path) : nameOf(path)) is string name) read.Add(new Entry(path, name, isFolder));
+            foreach ((string path, bool isFolder, long size, long ticks) in found)
+                if ((isFolder ? Path.GetFileName(path) : nameOf(path)) is string name) read.Add(new Entry(path, name, isFolder, size, ticks));
             return read.ToArray();
         }
 
