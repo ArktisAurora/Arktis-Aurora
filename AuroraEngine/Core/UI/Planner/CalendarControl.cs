@@ -162,7 +162,7 @@ namespace ArctisAurora.Core.UI.Planner
         private Vector2 pressPoint;
         private CursorShape shownCursor = CursorShape.Arrow;
 
-        // the minute the now line was drawn at
+        // the time the grid is placed by; arranging reads this, never the clock, so a second pass places the same
         private DateTime shownMinute;
         private float slide;
         private float shownLanes = -1f;
@@ -178,6 +178,7 @@ namespace ArctisAurora.Core.UI.Planner
         public CalendarControl(ICalendarHost editor)
         {
             this.editor = editor;
+            shownMinute = MinuteOf(editor.Now);
             ParseXML("calendar", this);
             lines = Parts("Calendar.Lines");
             weekStarts = Parts("Calendar.WeekStarts");
@@ -254,6 +255,8 @@ namespace ArctisAurora.Core.UI.Planner
             Changed();
         }
 
+        private static DateTime MinuteOf(DateTime time) => new DateTime(time.Year, time.Month, time.Day, time.Hour, time.Minute, 0);
+
         // Redraws when the minute turns, and asks for a frame then.
         public override void OnTick()
         {
@@ -282,7 +285,7 @@ namespace ArctisAurora.Core.UI.Planner
                 InvalidateLayout();
             }
             DateTime now = editor.Now;
-            DateTime minute = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0);
+            DateTime minute = MinuteOf(now);
             if (minute != shownMinute)
             {
                 shownMinute = minute;
@@ -401,7 +404,10 @@ namespace ArctisAurora.Core.UI.Planner
 
         // Whether a timed ticket, its attachments included, takes any of a day.
         private static bool Touches(PlannerTicket ticket, DateTime dayStart, DateTime dayEnd) =>
-            ticket.OuterStart < dayEnd && ticket.OuterEnd > dayStart || IsDue(ticket) && ticket.time.end >= dayStart && ticket.time.end < dayEnd;
+            ticket.OuterStart < dayEnd && ticket.OuterEnd > dayStart || (IsDue(ticket) || IsMoment(ticket)) && ticket.time.end >= dayStart && ticket.time.end < dayEnd;
+
+        // Ends as it starts; drawn one line of text high.
+        private static bool IsMoment(PlannerTicket ticket) => ticket.time.shape == TimeShape.Range && ticket.time.end == ticket.time.start;
 
         // Columns for overlapping spans: each takes the first free column of its cluster, sized by the cluster's column count.
         public static (int column, int columns)[] Pack(IReadOnlyList<(DateTime start, DateTime end)> spans)
@@ -498,7 +504,8 @@ namespace ArctisAurora.Core.UI.Planner
 
                     // a deadline takes the room its name is drawn in, half of it on either side of its time
                     TimeSpan around = IsDue(ticket) ? TimeSpan.FromHours(labelHeight / hourHeight * 0.5f) : TimeSpan.Zero;
-                    spans.Add((Max(Min(ticket.OuterStart, ticket.time.end - around), dayStart), Min(Max(ticket.OuterEnd, ticket.time.end + around), dayEnd)));
+                    TimeSpan below = IsMoment(ticket) ? TimeSpan.FromHours(labelHeight / hourHeight) : around;
+                    spans.Add((Max(Min(ticket.OuterStart, ticket.time.end - around), dayStart), Min(Max(ticket.OuterEnd, ticket.time.end + below), dayEnd)));
                 }
                 packed = Pack(spans);
                 for (int i = 0; i < packed.Length; i++)
@@ -589,7 +596,7 @@ namespace ArctisAurora.Core.UI.Planner
             for (int d = weekStart; d < Shown; d += 7)
                 weekStarts.Next().Arrange(new LayoutRect(ColumnX(d), view.y, columnWidth, view.height));
 
-            DateTime now = editor.Now;
+            DateTime now = shownMinute;
             int today = (now.Date - start).Days;
             if (today >= 0 && today < Shown)
                 todayWash.Next().Arrange(new LayoutRect(ColumnX(today), view.y, columnWidth, view.height));
@@ -616,10 +623,10 @@ namespace ArctisAurora.Core.UI.Planner
                         PlaceBlock(blocks, edges, blockNames, ticket, ticket.name, piece.rect, now);
                     }
                 }
-                else if (to > from)
+                else if (to > from || IsMoment(ticket) && to == from)
                 {
                     float top = Y(dayStart, from);
-                    piece.rect = new LayoutRect(x, top, width, MathF.Max(MinBlock, Y(dayStart, to) - top));
+                    piece.rect = new LayoutRect(x, top, width, MathF.Max(IsMoment(ticket) ? LabelSize : MinBlock, Y(dayStart, to) - top));
                     string color = editor.ColorOf(ticket);
                     blocks.Next(new TicketPart(color, ticket)).Arrange(piece.rect);
                     PlaceEdge(edges, color, piece.rect);
@@ -714,7 +721,7 @@ namespace ArctisAurora.Core.UI.Planner
         private void ArrangeMonth()
         {
             DateTime start = First;
-            DateTime now = editor.Now;
+            DateTime now = shownMinute;
             DateTime today = now.Date;
             int month = editor.anchor.Month;
             float cellWidth = CellWidth;
@@ -816,7 +823,7 @@ namespace ArctisAurora.Core.UI.Planner
             expandedRect = block with { height = MathF.Max(block.height, y + ground.margin.bottom - block.y) };
             ground.Arrange(expandedRect);
             string name = !IsMonth || Long(ticket) ? ticket.name : DateFormats.Time(ticket.time.start) + " " + ticket.name;
-            PartsControl.PlaceStart(cardName.Next(new TextPart(DeadlineChip.NameOf(ticket, name, editor.Now))), title);
+            PartsControl.PlaceStart(cardName.Next(new TextPart(DeadlineChip.NameOf(ticket, name, shownMinute))), title);
         }
 
         // A ring round every block of a ticket search found something in that is not under the pinned header.

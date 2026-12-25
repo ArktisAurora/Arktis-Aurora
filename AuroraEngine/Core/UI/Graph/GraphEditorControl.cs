@@ -32,6 +32,7 @@ namespace ArctisAurora.Core.UI.Graph
         public GraphDocument document { get; private set; } = GraphDocument.Blank(null);
         public string? path { get; private set; }
         bool IFileEditor.isDirty => path != null && document.unsaved;
+        bool IFileEditor.hasBar => false;
 
         // a file's vault; the map's vaults, and what keeps its settings
         private string? vault;

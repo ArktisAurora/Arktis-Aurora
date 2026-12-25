@@ -329,6 +329,8 @@
   <xs:attributeGroup name="CalendarLists.Attributes">
     <xs:attribute name="NewTasks" type="xs:string" />
     <xs:attribute name="Span" type="types:CalendarSpan" />
+    <xs:attribute name="ListsWidth" type="xs:float" />
+    <xs:attribute name="DayWidth" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="CalendarLists" type="types:CalendarLists" />
   <xs:group name="CalendarEntry.Children">
@@ -349,6 +351,26 @@
       <xs:enumeration value="Month" />
     </xs:restriction>
   </xs:simpleType>
+  <xs:attributeGroup name="OutsideTick.Attributes">
+    <xs:attribute name="Id" type="xs:string" />
+    <xs:attribute name="IsTicked" type="xs:boolean" />
+  </xs:attributeGroup>
+  <xs:element name="OutsideTick" type="types:OutsideTick" />
+  <xs:complexType name="OutsideTick">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:OutsideTick.Attributes" />
+  </xs:complexType>
+  <xs:element name="OutsideTicks" type="types:OutsideTicks" />
+  <xs:group name="OutsideTick.Children">
+    <xs:choice>
+      <xs:element name="OutsideTick" type="types:OutsideTick" />
+    </xs:choice>
+  </xs:group>
+  <xs:complexType name="OutsideTicks">
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:OutsideTick.Children" />
+    </xs:sequence>
+  </xs:complexType>
   <xs:attributeGroup name="DocumentSettings.Attributes">
     <xs:attribute name="StampModified" type="xs:boolean" />
   </xs:attributeGroup>
@@ -535,6 +557,7 @@
       <xs:element name="Fonts" type="types:Fonts" />
       <xs:element name="Sheets" type="types:Sheets" />
       <xs:element name="CalendarLists" type="types:CalendarLists" />
+      <xs:element name="OutsideTicks" type="types:OutsideTicks" />
       <xs:element name="DocumentSettings" type="types:DocumentSettings" />
       <xs:element name="Session" type="types:Session" />
       <xs:element name="Threading" type="types:Threading" />

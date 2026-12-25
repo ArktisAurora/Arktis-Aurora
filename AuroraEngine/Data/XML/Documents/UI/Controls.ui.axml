@@ -874,8 +874,9 @@
 		</StackPanel>
 		<Panel Height="1" Role="Line"/>
 		<StackPanel Orientation="Horizontal" Alpha="0" HeightStar="1">
-			<CalendarListColumn Name="AppCalendar.Lists" Width="222"/>
-			<StackPanel Width="280" Orientation="Vertical" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line" Padding="0,1,0,0">
+			<CalendarListColumn Name="AppCalendar.Lists" Width="222" MinWidth="160" EdgeThickness="0" Padding="0"/>
+			<Splitter Name="AppCalendar.ListsGrip" Width="3"/>
+			<StackPanel Name="AppCalendar.Day" Width="280" MinWidth="200" Orientation="Vertical" Role="Surface">
 				<Scrollable HeightStar="1" Role="Surface">
 					<StackPanel Orientation="Vertical" Alpha="0" Padding="14,14,16,16">
 						<Label Name="AppCalendar.DayTitle" FontSize="15" Role="Ink"/>
@@ -931,6 +932,7 @@
 					</StackPanel>
 				</Scrollable>
 			</StackPanel>
+			<Splitter Name="AppCalendar.DayGrip" Width="3"/>
 			<Scrollable Name="AppCalendar.Scroll" WidthStar="1" ScrollDirection="Both" Role="Surface"/>
 		</StackPanel>
 	</AppCalendar>
@@ -986,6 +988,34 @@
 								</Overlay>
 							</ToolButton>
 						</StackPanel>
+					</Template>
+					<Template When="isSource">
+						<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8" Height="34" Padding="6,8,0,8">
+							<Icon Icon="calendar" Width="14" Height="14" VerticalAlignment="Center" Role="MutedInk"/>
+							<Label WidthStar="1" Height="28" FontSize="12" FontStyle="Bold" MaxLines="1" HorizontalPos="0" Role="Ink" Bind="Text=text"/>
+						</StackPanel>
+					</Template>
+					<Template When="isStatus">
+						<StackPanel Orientation="Vertical" Alpha="0" Padding="2,8,6,8">
+							<Label FontSize="12" Role="MutedInk" Bind="Text=text"/>
+						</StackPanel>
+					</Template>
+					<Template When="isOutside">
+						<ToolButton Height="38" CornerRole="Control" Role="Clear" PlaysParts="true">
+							<Overlay HorizontalAlignment="Stretch" Height="38">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="SubField" Alpha="0" HoverClip="tab-show" HitTestable="false"/>
+								<StackPanel Orientation="Horizontal" Alpha="0" Spacing="6" HorizontalAlignment="Stretch" HorizontalPos="0" Padding="0,6,0,20">
+									<ToolButton Name="CalendarListColumn.Tick" Width="18" Height="38" Role="Clear">
+										<TaskTick Name="CalendarListColumn.Box" HitTestable="false"/>
+									</ToolButton>
+									<Icon Icon="calendar" Width="12" Height="12" VerticalAlignment="Center" ColorHex="#000000" HitTestable="false" Bind="ColorHex=color"/>
+									<StackPanel WidthStar="1" Orientation="Vertical" VerticalAlignment="Center" Alpha="0" HitTestable="false">
+										<Label FontSize="13" MaxLines="1" Bind="Text=text, Role=ink"/>
+										<Label FontSize="11" MaxLines="1" Role="MutedInk" Bind="Text=caption"/>
+									</StackPanel>
+								</StackPanel>
+							</Overlay>
+						</ToolButton>
 					</Template>
 					<Template><Panel Height="2" Bind="Role=mark"/></Template>
 				</StackPanel>

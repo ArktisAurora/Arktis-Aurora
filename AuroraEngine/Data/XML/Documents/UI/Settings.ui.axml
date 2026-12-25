@@ -85,6 +85,36 @@
 								</StackPanel>
 							</StackPanel>
 						</Template>
+						<Template When="isSignIn">
+							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
+								<Button Name="Editor" Width="190" Height="40" ColorHex="#FFFFFF" EdgeColorHex="#747775" EdgeThickness="1" CornerRole="Control">
+									<StackPanel Orientation="Horizontal" Alpha="0" Spacing="10" HitTestable="false">
+										<Image Source="XML/Documents/UI/google-g.png" Width="18" Height="18" VerticalAlignment="Center"/>
+										<Label Text="Sign in with Google" FontSize="14" Height="20" ColorHex="#1F1F1F"/>
+									</StackPanel>
+								</Button>
+								<Label Bind="Text=text" FontSize="13" Height="40" Role="MutedInk"/>
+							</StackPanel>
+						</Template>
+						<Template When="isSigningIn">
+							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
+								<Label Bind="Text=text" FontSize="14" Width="220" Height="40" HorizontalPos="0" Role="MutedInk"/>
+								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control">
+									<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
+								</Button>
+							</StackPanel>
+						</Template>
+						<Template When="isSignedIn">
+							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
+								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
+								<Label Bind="Text=text" FontSize="14" Width="220" Height="40" HorizontalPos="0" Role="Ink"/>
+								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control">
+									<Label Text="Sign out" FontSize="14" Role="MutedInk"/>
+								</Button>
+							</StackPanel>
+						</Template>
 						<Template>
 							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
 								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>

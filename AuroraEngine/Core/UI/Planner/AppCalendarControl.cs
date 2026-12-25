@@ -45,6 +45,7 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly ContainerControl spans;
         private readonly ContainerControl rows;
         private readonly CalendarListsControl lists;
+        private readonly Control dayColumn;
         private readonly ScrollableControl scroller;
         public CalendarControl calendar { get; }
 
@@ -90,6 +91,14 @@ namespace ArctisAurora.Core.UI.Planner
             rows = (ContainerControl)FindByName("AppCalendar.Rows");
             lists = (CalendarListsControl)FindByName("AppCalendar.Lists");
             scroller = (ScrollableControl)FindByName("AppCalendar.Scroll");
+            dayColumn = (Control)FindByName("AppCalendar.Day");
+
+            CalendarLists saved = SettingsRegistry.Get<CalendarLists>();
+            lists.preferredWidth = saved.listsWidth;
+            dayColumn.preferredWidth = saved.dayWidth;
+            Action<bool> saveWidths = _ => AppCalendar.SetWidths(lists.preferredWidth, dayColumn.preferredWidth);
+            ((SplitterControl)FindByName("AppCalendar.ListsGrip")).onDragStop += saveWidths;
+            ((SplitterControl)FindByName("AppCalendar.DayGrip")).onDragStop += saveWidths;
 
             refill = Refill;
             pickSpan = PickSpan;
@@ -174,6 +183,8 @@ namespace ArctisAurora.Core.UI.Planner
             DateTime now = Now;
             readAt = MinuteOf(now);
             look = palette ?? Palettes.Default;
+            AppCalendar.Want(anchor);
+            AppCalendar.Want(picked);
             DayList.Timed(AppCalendar.shown, tickets, listOf);
             if (selected != null && !listOf.ContainsKey(selected)) selected = null;
             if (expanded != null && (!listOf.ContainsKey(expanded) || !CanExpand(expanded))) expanded = null;

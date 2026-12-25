@@ -38,6 +38,8 @@
       <xs:enumeration value="CalendarList" />
       <xs:enumeration value="CalendarLists" />
       <xs:enumeration value="CalendarSpan" />
+      <xs:enumeration value="OutsideTick" />
+      <xs:enumeration value="OutsideTicks" />
       <xs:enumeration value="DocumentSettings" />
       <xs:enumeration value="SessionTab" />
       <xs:enumeration value="SessionPane" />

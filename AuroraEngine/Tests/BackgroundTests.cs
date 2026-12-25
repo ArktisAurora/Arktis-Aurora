@@ -1,4 +1,3 @@
-using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Testing;
 using ArctisAurora.Core.UI;
@@ -6,7 +5,6 @@ using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
-using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
 using Silk.NET.GLFW;
@@ -61,8 +59,13 @@ namespace ArctisAurora.Tests
         [A_XSDActionDependency("Background.ClosePrompt", "Test")]
         private static IEnumerator<int> ClosePrompt(TestContext t)
         {
-            t.Show(new StackPanelControl());
-            yield return 2;
+            ButtonControl close = ShowCloseButton(t);
+            close.RegisterOnRelease(_ =>
+            {
+                WindowActions.Close(Engine.primary);
+                return true;
+            });
+            yield return 4;
 
             TraySetting tray = SettingsRegistry.Get<GraphicsSettings>().tray;
             bool trayWas = tray.enabled;
@@ -71,57 +74,129 @@ namespace ArctisAurora.Tests
             WindowSetting.CloseAction was = setting.onClose;
             setting.onClose = WindowSetting.CloseAction.Ask;
 
-            WindowActions.Close(Engine.primary);
+            yield return t.Click(close);
+            yield return 30;
+            t.Check(ContextMenus.IsOpen && Part("ClosePrompt.Quit") != null, "closing the last window asks under its X");
+
+            yield return t.Click(close);
             yield return 4;
-            t.Check(ConfirmWindow.isOpen, "closing the main window asks");
+            t.Check(!ContextMenus.IsOpen, "the X shuts the open prompt");
 
-            ButtonControl? minimize = ConfirmButton("Minimize");
-            t.Check(minimize != null && ConfirmButton("Cancel") != null && ConfirmButton("Close") != null,
-                "the prompt offers Cancel, Minimize and Close");
+            yield return t.Click(close);
+            yield return 30;
+            yield return t.Click((Control)close.parent, new System.Numerics.Vector2(20f, 300f));
+            yield return 4;
+            t.Check(!ContextMenus.IsOpen && !Engine.primary.hidden, "a press outside cancels");
 
-            if (!Background.canTray)
+            WindowActions.Close(Engine.primary);
+            yield return 30;
+            t.Check(ContextMenus.IsOpen, "a close without the X, as Alt+F4 is, asks after a cancel");
+            ContextMenus.Close();
+            yield return 4;
+
+            Iconify(Engine.primary);
+            yield return 10;
+            WindowActions.Close(Engine.primary);
+            yield return 30;
+            t.Check(!Iconified(Engine.primary) && Part("ClosePrompt.Quit") != null,
+                "closing a minimized window restores it and asks in it");
+
+            if (Background.canTray && Part("ClosePrompt.Tray")?.children[0] is Control minimize)
             {
-                t.Check(minimize != null && !minimize.enabled, "without a tray, Minimize is greyed out");
-                if (minimize != null) yield return t.Click(minimize);
-                yield return 4;
-                t.Check(ConfirmWindow.isOpen && !Engine.primary.hidden && Visible(Engine.primary), "a greyed Minimize ignores the click");
-
-                ButtonControl? cancel = ConfirmButton("Cancel");
-                if (cancel != null) yield return t.Click(cancel);
-                yield return 4;
-                t.Check(!ConfirmWindow.isOpen, "Cancel closes the prompt");
-
-                setting.onClose = was;
-                tray.enabled = trayWas;
-                yield break;
+                yield return t.Click(minimize);
+                yield return 10;
+                t.Check(!ContextMenus.IsOpen && Engine.primary.hidden && !Visible(Engine.primary), "Minimize to tray hides the window");
+                t.Check(setting.onClose == WindowSetting.CloseAction.Ask, "an unticked check leaves the setting asking");
+                Background.Show();
             }
 
-            if (minimize != null) yield return t.Click(minimize);
-            yield return 10;
-
-            t.Check(!ConfirmWindow.isOpen && Engine.primary.hidden && !Visible(Engine.primary), "Minimize hides the main window");
-            t.Check(setting.onClose == WindowSetting.CloseAction.Ask, "an unticked check leaves the setting asking");
-
+            ContextMenus.Close();
             setting.onClose = was;
             tray.enabled = trayWas;
-            Background.Show();
             yield return 2;
         }
 
-        private static ButtonControl? ConfirmButton(string caption)
+        [A_XSDActionDependency("Background.ClosePromptRows", "Test")]
+        private static IEnumerator<int> ClosePromptRows(TestContext t)
         {
-            if (!Engine.windows.TryGetValue("confirm", out RenderWindow? window) || window.ui?.uiRoot == null) return null;
+            ButtonControl close = ShowCloseButton(t);
+            yield return 4;
 
-            Stack<Entity> open = new Stack<Entity>();
-            open.Push(window.ui.uiRoot);
-            while (open.Count > 0)
+            WindowSetting.CloseAction? chosen = null;
+            bool isAlways = false;
+            Action<WindowSetting.CloseAction, bool> answer = (action, always) =>
             {
-                Entity entity = open.Pop();
-                if (entity is ButtonControl button && button.children.OfType<LabelControl>().Any(l => l.text == caption)) return button;
-                foreach (Entity child in entity.children) open.Push(child);
-            }
-            return null;
+                chosen = action;
+                isAlways = always;
+            };
+
+            Core.UI.Windows.ClosePrompt.Open(Engine.primary, true, answer);
+            ((LabelControl)Part("ClosePrompt.QuitText")!).text = "Quit Thorium";
+            yield return 40;
+            yield return t.Golden("Rows", Panel());
+            yield return t.MoveTo(Part("ClosePrompt.Quit")!);
+            yield return 30;
+            yield return t.Golden("QuitHovered", Panel());
+
+            yield return t.Click(Part("ClosePrompt.Always")!);
+            yield return 4;
+            yield return t.Click(Part("ClosePrompt.Quit")!);
+            yield return 4;
+            t.Check(chosen == WindowSetting.CloseAction.Quit && isAlways && !ContextMenus.IsOpen, "Quit answers with the ticked check");
+
+            chosen = null;
+            Core.UI.Windows.ClosePrompt.Open(Engine.primary, true, answer);
+            yield return 30;
+            yield return t.Click((Control)Part("ClosePrompt.Tray")!.children[0]);
+            yield return 4;
+            t.Check(chosen == WindowSetting.CloseAction.Tray && !isAlways, "the tray row answers with the check unticked");
+
+            chosen = null;
+            Core.UI.Windows.ClosePrompt.Open(Engine.primary, false, answer);
+            ((LabelControl)Part("ClosePrompt.QuitText")!).text = "Quit Thorium";
+            yield return 40;
+            yield return t.Golden("NoTray", Panel());
+            yield return t.Click((Control)Part("ClosePrompt.Tray")!.children[0]);
+            yield return 4;
+            t.Check(chosen == null && ContextMenus.IsOpen, "without a tray, its row ignores the click");
+
+            ContextMenus.Close();
+            yield return 2;
         }
+
+        // An empty window with an X at its top right.
+        private static ButtonControl ShowCloseButton(TestContext t)
+        {
+            StackPanelControl ground = new StackPanelControl
+            {
+                horizontalAlignment = HorizontalAlignment.Stretch,
+                verticalAlignment = VerticalAlignment.Stretch
+            };
+            ButtonControl close = new ButtonControl
+            {
+                name = "CloseButton",
+                preferredWidth = 40,
+                preferredHeight = 26,
+                horizontalAlignment = HorizontalAlignment.Right
+            };
+            ground.AddChild(close);
+            t.Show(ground).paletteName = "default";
+            return close;
+        }
+
+        private static Control? Part(string name) => Engine.primary.ui.uiRoot.FindByName(name);
+
+        private static Control Panel()
+        {
+            Control panel = Part("ClosePrompt.Quit")!;
+            while (panel is not ContextMenuControl) panel = (Control)panel.parent;
+            return panel;
+        }
+
+        private static void Iconify(RenderWindow window) => AGlfwWindow._glfw.IconifyWindow(window.os.handle);
+
+        private static bool Iconified(RenderWindow window) =>
+            AGlfwWindow._glfw.GetWindowAttrib(window.os.handle, WindowAttributeGetter.Iconified);
 
         private static bool Visible(RenderWindow window) =>
             AGlfwWindow._glfw.GetWindowAttrib(window.os.handle, WindowAttributeGetter.Visible);

@@ -29,6 +29,12 @@ namespace ArctisAurora.Core.UI.Planner
         [A_XSDElementProperty("Span", "Settings", "How much the full calendar shows at a time.")]
         public CalendarSpan span { get; set; } = CalendarSpan.Week;
 
+        [A_XSDElementProperty("ListsWidth", "Settings", "Width of the full calendar's column of lists, in pixels.")]
+        public float listsWidth { get; set; } = 222f;
+
+        [A_XSDElementProperty("DayWidth", "Settings", "Width of the full calendar's column for the picked day, in pixels.")]
+        public float dayWidth { get; set; } = 280f;
+
         public int IndexOf(string path)
         {
             for (int i = 0; i < entries.Count; i++)
@@ -58,6 +64,18 @@ namespace ArctisAurora.Core.UI.Planner
             this.tasks = tasks;
             name = LinksPanelControl.NameOf(path);
         }
+
+        // An outside calendar, whose key stands for a path.
+        internal CalendarList(OutsideCalendar calendar)
+        {
+            path = calendar.key;
+            name = calendar.name;
+            tasks = new TaskList(calendar);
+            outside = calendar;
+        }
+
+        // the outside calendar it shows; null for a list in a file
+        public readonly OutsideCalendar? outside;
     }
 
     // The lists of every folder the app knows, and the ticked ones among them, shared by every open calendar.
@@ -112,8 +130,11 @@ namespace ArctisAurora.Core.UI.Planner
 
             accent = color;
             sweptDay = clock().Date;
+            wantedFrom = DateOnly.FromDateTime(sweptDay).AddDays(-wantedDays);
+            wantedTo = DateOnly.FromDateTime(sweptDay).AddDays(wantedDays);
             Gather();
             Sync();
+            outside?.Refresh(true);
         }
 
         public static void Close()
@@ -139,6 +160,7 @@ namespace ArctisAurora.Core.UI.Planner
         {
             if (views == 0) return;
 
+            outside?.Refresh(false);
             DateTime day = clock().Date;
             if (day != sweptDay)
             {
@@ -169,6 +191,90 @@ namespace ArctisAurora.Core.UI.Planner
         {
             isRaising = false;
             changed?.Invoke();
+        }
+        #endregion
+
+        #region ---- outside calendars ----
+        // how far round a day looked at outside calendars are laid out: past a month grid and the next one
+        private const int wantedDays = 62;
+
+        private static readonly Action outsideChanged = OutsideChanged;
+
+        // the local days they are laid out for, the last one exclusive; wider with every day looked at
+        private static DateOnly wantedFrom;
+        private static DateOnly wantedTo;
+
+        // Where calendars that are no file come from; none until the app sets it.
+        public static IOutsideSource? outside
+        {
+            get => field;
+            set
+            {
+                if (field != null) field.changed -= outsideChanged;
+                field = value;
+                if (field != null) field.changed += outsideChanged;
+                OutsideChanged();
+            }
+        }
+
+        // Lays the outside calendars out for the days round one too; called by a view before it reads what is shown.
+        public static void Want(DateOnly day)
+        {
+            if (views == 0) return;
+
+            DateOnly from = day.AddDays(-wantedDays);
+            DateOnly to = day.AddDays(wantedDays);
+            if (from >= wantedFrom && to <= wantedTo) return;
+
+            if (from < wantedFrom) wantedFrom = from;
+            if (to > wantedTo) wantedTo = to;
+            for (int i = 0; i < open.Count; i++) open[i].outside?.Build(wantedFrom, wantedTo);
+        }
+
+        public static void Tick(OutsideCalendar calendar, bool isTicked)
+        {
+            if (calendar.isTicked == isTicked) return;
+
+            SettingsRegistry.Get<OutsideTicks>().Set(calendar.key, isTicked);
+            SettingsRegistry.SaveAll();
+            IndexChanged();
+        }
+
+        private static void OutsideChanged()
+        {
+            if (views == 0) return;
+
+            for (int i = open.Count - 1; i >= 0; i--)
+                if (open[i].outside != null) Drop(i);
+            Sync();
+            Raise();
+        }
+
+        // Opens the ticked outside calendars after the lists, and closes the others.
+        private static void SyncOutside(int lists)
+        {
+            OutsideCalendar[] calendars = outside?.calendars ?? Array.Empty<OutsideCalendar>();
+            int count = lists;
+            for (int i = 0; i < calendars.Length; i++)
+            {
+                if (!calendars[i].isTicked) continue;
+
+                int at = count;
+                while (at < open.Count && open[at].outside != calendars[i]) at++;
+                CalendarList list;
+                if (at < open.Count)
+                {
+                    list = open[at];
+                    open.RemoveAt(at);
+                }
+                else
+                {
+                    list = new CalendarList(calendars[i]);
+                    calendars[i].Build(wantedFrom, wantedTo);
+                }
+                open.Insert(count++, list);
+            }
+            for (int i = open.Count - 1; i >= count; i--) Drop(i);
         }
         #endregion
 
@@ -303,6 +409,15 @@ namespace ArctisAurora.Core.UI.Planner
                 SettingsRegistry.SaveAll();
             }
         }
+
+        public static void SetWidths(float lists, float day)
+        {
+            CalendarLists settings = SettingsRegistry.Get<CalendarLists>();
+            if (settings.listsWidth == lists && settings.dayWidth == day) return;
+            settings.listsWidth = lists;
+            settings.dayWidth = day;
+            SettingsRegistry.SaveAll();
+        }
         #endregion
 
         #region ---- rank ----
@@ -426,7 +541,7 @@ namespace ArctisAurora.Core.UI.Planner
         {
             CalendarLists ticked = SettingsRegistry.Get<CalendarLists>();
             for (int i = open.Count - 1; i >= 0; i--)
-                if (ticked.IndexOf(open[i].path) < 0 || !CanShow(open[i].path)) Drop(i);
+                if (open[i].outside == null && (ticked.IndexOf(open[i].path) < 0 || !CanShow(open[i].path))) Drop(i);
 
             int count = 0;
             for (int i = 0; i < ticked.entries.Count; i++)
@@ -446,6 +561,7 @@ namespace ArctisAurora.Core.UI.Planner
                 }
                 open.Insert(count++, list);
             }
+            SyncOutside(count);
         }
 
         private static bool CanShow(string path) => FolderOf(path) != null && File.Exists(path) && !VaultLock.Refuses(path);

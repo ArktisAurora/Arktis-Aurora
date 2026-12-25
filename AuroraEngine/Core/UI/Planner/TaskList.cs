@@ -30,6 +30,7 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly bool isFile;
         private readonly DocumentEditSession? session;
         private readonly NoteTasks? tasks;
+        private readonly bool isReadOnly;
         private bool isClosed;
 
         // the time tasks are ticked, made and swept at
@@ -37,7 +38,7 @@ namespace ArctisAurora.Core.UI.Planner
         public DateTime Now => clock();
 
         public bool isNote => session != null;
-        public bool isWritable => session == null || !session.document.readOnly && session.document.list.isList;
+        public bool isWritable => session == null ? !isReadOnly : !session.document.readOnly && session.document.list.isList;
         public UndoStack undo => session?.undo ?? document.undo;
 
         PlannerTicket? ITicketHost.selected => null;
@@ -49,6 +50,9 @@ namespace ArctisAurora.Core.UI.Planner
             this.document = document;
             clock = static () => DateTime.Now;
         }
+
+        // An outside calendar's planner, which no edit changes.
+        internal TaskList(OutsideCalendar calendar) : this(calendar.document) => isReadOnly = true;
 
         private TaskList(string file) : this(PlannerBook.Open(file))
         {
@@ -104,7 +108,7 @@ namespace ArctisAurora.Core.UI.Planner
                 EditNote(isDone ? "Tick task" : "Untick task", ticket, task => NoteList.SetDone(session.document, session.undo, task, isDone));
                 return;
             }
-            if (ticket.isDone == isDone) return;
+            if (isReadOnly || ticket.isDone == isDone) return;
 
             PlannerTicket after = ticket.Clone();
             if (!isDone && ticket.archived) after.order = document.NextOrder(document.CategoryOf(ticket));
@@ -130,6 +134,8 @@ namespace ArctisAurora.Core.UI.Planner
         // A draft written over its ticket, or added when the ticket is null.
         public void Apply(PlannerTicket? ticket, PlannerTicket draft)
         {
+            if (isReadOnly) return;
+
             PlannerCategory category = document.CategoryOf(draft);
             if (session != null)
             {
@@ -151,7 +157,7 @@ namespace ArctisAurora.Core.UI.Planner
         // A drag that already moved the ticket, recorded as one step.
         public void CommitTime(PlannerTicket ticket, PlannerTicket before, string label)
         {
-            if (ticket.time == before.time) return;
+            if (isReadOnly || ticket.time == before.time) return;
             if (session != null)
             {
                 TimeRange time = ticket.time;
@@ -163,6 +169,8 @@ namespace ArctisAurora.Core.UI.Planner
 
         public void Delete(PlannerTicket ticket)
         {
+            if (isReadOnly) return;
+
             if (session != null)
             {
                 EditNote("Delete task", ticket, task =>

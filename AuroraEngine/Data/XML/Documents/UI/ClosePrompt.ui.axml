@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ClosePrompt: what closing the last window does, a row per outcome, split by lines. The tray row is filled with
+     TrayChoice. The cross and its diamond are the title bar's close button. -->
+<StackPanel Orientation="Vertical" Width="256" Alpha="0">
+
+	<StackPanel Name="ClosePrompt.Tray" Orientation="Vertical" Alpha="0">
+		<Template When="canUse">
+			<Button Height="52" Alpha="0" PlaysParts="true">
+				<Overlay Width="256" Height="52" HitTestable="false">
+					<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+					<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+						<Overlay Width="24" Height="24" VerticalAlignment="Center">
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+							<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+							<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+								<Icon Icon="tray" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+							</Overlay>
+						</Overlay>
+						<StackPanel Orientation="Vertical" Alpha="0" Spacing="2" VerticalAlignment="Center">
+							<Label Text="Minimize to tray" FontSize="14" Role="Ink"/>
+							<Label Text="Hides the window, stays running" FontSize="12" Role="MutedInk"/>
+						</StackPanel>
+					</StackPanel>
+				</Overlay>
+			</Button>
+		</Template>
+		<Template>
+			<Overlay Width="256" Height="52">
+				<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="SubField"/>
+				<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+					<Overlay Width="24" Height="24" VerticalAlignment="Center">
+						<Icon Icon="tray" Width="14" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+						<Panel Width="22" Height="2" Rotation="45" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+					</Overlay>
+					<StackPanel Orientation="Vertical" Alpha="0" Spacing="2" VerticalAlignment="Center">
+						<Label Text="Minimize to tray" FontSize="14" Role="Drained"/>
+						<Label Text="Cannot be used: no tray here" FontSize="12" Role="Drained"/>
+					</StackPanel>
+				</StackPanel>
+				<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+			</Overlay>
+		</Template>
+	</StackPanel>
+
+	<Panel Height="1" Role="Line"/>
+
+	<Button Name="ClosePrompt.Quit" Height="52" Alpha="0" PlaysParts="true">
+		<Overlay Width="256" Height="52" HitTestable="false">
+			<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Danger" Alpha="0" HoverClip="tab-wash"/>
+			<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+				<Overlay Width="24" Height="24" VerticalAlignment="Center">
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+					<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+						<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+					</Overlay>
+				</Overlay>
+				<StackPanel Orientation="Vertical" Alpha="0" Spacing="2" VerticalAlignment="Center">
+					<Label Name="ClosePrompt.QuitText" FontSize="14" Role="Ink"/>
+					<Label Text="Saves your files and exits" FontSize="12" Role="MutedInk"/>
+				</StackPanel>
+			</StackPanel>
+		</Overlay>
+	</Button>
+
+	<Panel Height="1" Role="Line"/>
+
+	<Panel Height="34" Padding="12,0" Alpha="0">
+		<StackPanel Orientation="Horizontal" Alpha="0" Spacing="8" HorizontalPos="0">
+			<CheckBox Name="ClosePrompt.Always" Role="Field" EdgeRole="Line" EdgeThickness="1" VerticalAlignment="Center"/>
+			<Label Text="Always do this" FontSize="13" Role="MutedInk" VerticalAlignment="Center"/>
+		</StackPanel>
+	</Panel>
+</StackPanel>

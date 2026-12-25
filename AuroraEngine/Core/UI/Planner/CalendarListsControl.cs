@@ -9,9 +9,10 @@ using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Planner
 {
-    public enum ListColumnRow : byte { Folder, List, End }
+    public enum ListColumnRow : byte { Folder, List, End, Source, Status, Outside }
 
-    // One row of the full calendar's list column: a folder, a list in it, or the place under the last row.
+    // One row of the full calendar's list column: a folder, a list in it, the place under the last of them, or where
+    // outside calendars come from, what is wrong there and a calendar of it.
     public readonly struct ListColumnItem : IListItem
     {
         public readonly ListColumnRow row;
@@ -25,6 +26,7 @@ namespace ArctisAurora.Core.UI.Planner
         public bool isPlanner { get; init; }
         public bool isTicked { get; init; }
         public bool isTarget { get; init; }
+        public OutsideCalendar? outside { get; init; }
 
         // whether it can be dragged, and whether a drop lands over it
         public bool isRanked { get; init; }
@@ -42,6 +44,9 @@ namespace ArctisAurora.Core.UI.Planner
 
         public bool isFolder => row == ListColumnRow.Folder;
         public bool isList => row == ListColumnRow.List;
+        public bool isSource => row == ListColumnRow.Source;
+        public bool isStatus => row == ListColumnRow.Status;
+        public bool isOutside => row == ListColumnRow.Outside;
 
         // what picks its look
         public bool isNotPlanner => !isPlanner;
@@ -97,6 +102,7 @@ namespace ArctisAurora.Core.UI.Planner
             }
             bool isEmpty = count == 0;
             Add(new ListColumnItem(ListColumnRow.End, null, string.Empty, string.Empty));
+            isEmpty &= !AddOutside();
             hint.text = !isEmpty ? "Tick a list to show it in the calendar." : isRead ? "No lists found" : "Looking for lists...";
             FillRows();
         }
@@ -130,6 +136,26 @@ namespace ArctisAurora.Core.UI.Planner
                     color = AppCalendar.folderColor?.Invoke(folder.root, look) ?? PlannerDocument.defaultColor,
                     isRanked = isRanked
                 };
+        }
+
+        // The calendars that are no file, under where they come from; true when there are any.
+        private bool AddOutside()
+        {
+            if (AppCalendar.outside is not IOutsideSource source || source.name.Length == 0) return false;
+
+            Add(new ListColumnItem(ListColumnRow.Source, null, source.name, source.name));
+            if (source.status.Length > 0) Add(new ListColumnItem(ListColumnRow.Status, null, string.Empty, source.status));
+            OutsideCalendar[] calendars = source.calendars;
+            for (int i = 0; i < calendars.Length; i++)
+                Add(new ListColumnItem(ListColumnRow.Outside, null, calendars[i].key, calendars[i].name)
+                {
+                    caption = "Read-only",
+                    color = calendars[i].colorHex,
+                    hasColor = true,
+                    isTicked = calendars[i].isTicked,
+                    outside = calendars[i]
+                });
+            return calendars.Length > 0;
         }
 
         private static ListColumnItem RowOf(ListIndex folder, in FoundList list, bool isTicked, string? target)
@@ -172,11 +198,10 @@ namespace ArctisAurora.Core.UI.Planner
             rows.Fill<ListColumnItem>(items.AsSpan(0, count));
             for (int i = 0; i < count; i++)
             {
-                if (items[i].row == ListColumnRow.End) continue;
-
                 Control row = (Control)rows.children[i];
-                ((TabToolsControl.TabToolButton)row.FindByName("CalendarListColumn.Grip")).pressed = items[i].isRanked ? grab : null;
-                if (!items[i].isList) continue;
+                if (items[i].isFolder || items[i].isList)
+                    ((TabToolsControl.TabToolButton)row.FindByName("CalendarListColumn.Grip")).pressed = items[i].isRanked ? grab : null;
+                if (!items[i].isList && !items[i].isOutside) continue;
 
                 ((TabToolsControl.TabToolButton)row.FindByName("CalendarListColumn.Tick")).pressed = tick;
                 ((TaskTickControl)row.FindByName("CalendarListColumn.Box")).Fill<TaskTick>(new[] { new TaskTick(items[i].isTicked, items[i].hasColor ? items[i].color : null) });
@@ -186,7 +211,13 @@ namespace ArctisAurora.Core.UI.Planner
 
         private static void Tick(TabToolsControl.TabToolButton button)
         {
-            if (ItemList.TryItem(button, out ListColumnItem item)) Engine.Post(() => AppCalendar.Tick(item.path, !item.isTicked));
+            if (!ItemList.TryItem(button, out ListColumnItem item)) return;
+
+            Engine.Post(() =>
+            {
+                if (item.outside != null) AppCalendar.Tick(item.outside, !item.isTicked);
+                else AppCalendar.Tick(item.path, !item.isTicked);
+            });
         }
 
         #region ---- ranking ----

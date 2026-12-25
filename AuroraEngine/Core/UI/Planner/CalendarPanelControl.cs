@@ -180,6 +180,8 @@ namespace ArctisAurora.Core.UI.Planner
 
             DateTime now = AppCalendar.clock();
             readAt = MinuteOf(now);
+            AppCalendar.Want(shownMonth);
+            AppCalendar.Want(picked);
             FillMonth(DateOnly.FromDateTime(now));
             FillDay(now);
         }

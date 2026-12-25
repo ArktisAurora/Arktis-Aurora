@@ -5,4 +5,5 @@
 	<Test Action="Background.HideShow"/>
 	<Test Action="Background.MenuClamp"/>
 	<Test Action="Background.ClosePrompt"/>
+	<Test Action="Background.ClosePromptRows"/>
 </TestSuite>
