@@ -43,7 +43,9 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.NumberFormat: return canStyle ? new SlotState(SlotUse.Many, false, BarMenus.NumberCaption(format.number)) : default;
 
                 case BarSlot.RowAbove or BarSlot.ColumnLeft or BarSlot.ClearCells or BarSlot.Sum or BarSlot.Function: return Use(canStyle, SlotUse.One);
-                case BarSlot.SheetPage or BarSlot.Layer: return Use(hasSheet, SlotUse.One);
+                case BarSlot.SheetPage: return Use(hasSheet && !editor.document!.isCsv, SlotUse.One);
+                case BarSlot.Layer: return Use(hasSheet, SlotUse.Many);
+                case BarSlot.TableSize: return Use(canStyle, SlotUse.Many);
                 case BarSlot.FindByResult: return canStyle ? new SlotState(SlotUse.One, format.isFindable) : default;
                 case BarSlot.Csv: return Use(hasSheet, editor.document?.isCsv == true && convertCsv == null ? SlotUse.One : SlotUse.Many);
 
@@ -57,11 +59,11 @@ namespace ArctisAurora.Core.UI.EditingBar
         {
             switch (slot)
             {
-                case BarSlot.Undo: editor.On(editor.Undo); break;
-                case BarSlot.Redo: editor.On(editor.Redo); break;
-                case BarSlot.Cut: editor.On(TextInputActions.Cut); break;
-                case BarSlot.Copy: editor.On(TextInputActions.Copy); break;
-                case BarSlot.Paste: editor.On(SheetActions.PasteLink); break;
+                case BarSlot.Undo: editor.OnText(TextInputActions.Undo, editor.Undo); break;
+                case BarSlot.Redo: editor.OnText(TextInputActions.Redo, editor.Redo); break;
+                case BarSlot.Cut: editor.OnText(TextInputActions.Cut, TextInputActions.Cut); break;
+                case BarSlot.Copy: editor.OnText(TextInputActions.Copy, TextInputActions.Copy); break;
+                case BarSlot.Paste: editor.OnText(TextInputActions.Paste, SheetActions.PasteLink); break;
 
                 case BarSlot.Bold: editor.On(editor.ToggleBold); break;
                 case BarSlot.Highlight: editor.On(() => editor.SetFill(BarMenus.lastHighlight)); break;
@@ -73,10 +75,14 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Function: editor.FocusFormula(); break;
 
                 case BarSlot.SheetPage: editor.On(editor.AddPage); break;
-                case BarSlot.Layer: editor.On(editor.AddLayer); break;
                 case BarSlot.FindByResult: editor.On(editor.ToggleFindable); break;
                 case BarSlot.Csv: ExportCsv(); break;
             }
+        }
+
+        internal override void TakeFocus()
+        {
+            if (!editor.destroyed) editor.On(static () => { });
         }
 
         internal override List<ContextMenuEntry> Menu(BarSlot slot)
@@ -86,11 +92,13 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Paste:
                     return new List<ContextMenuEntry>
                     {
-                        new ContextMenuButton("Reference to each cell", () => editor.On(SheetActions.PasteLink)),
-                        new ContextMenuButton("Values only", () => editor.On(TextInputActions.Paste))
+                        new ContextMenuButton("Reference to each cell", () => editor.OnText(TextInputActions.Paste, SheetActions.PasteLink)),
+                        new ContextMenuButton("Values only", () => editor.OnText(TextInputActions.Paste, TextInputActions.Paste))
                     };
                 case BarSlot.Highlight: return BarMenus.FillEntries(editor);
-                case BarSlot.NumberFormat: return BarMenus.NumberEntries(() => editor);
+                case BarSlot.NumberFormat: return BarMenus.NumberEntries(editor);
+                case BarSlot.TableSize: return BarMenus.BandSizeEntries(editor);
+                case BarSlot.Layer: return new List<ContextMenuEntry>(1) { new ContextMenuContent(new SheetLayersControl(editor)) };
                 case BarSlot.Csv:
                     List<ContextMenuEntry> entries = new List<ContextMenuEntry>(2);
                     if (editor.document?.isCsv != true) entries.Add(new ContextMenuButton("Import CSV...", ImportCsv));

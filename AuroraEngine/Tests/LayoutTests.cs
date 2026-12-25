@@ -5,13 +5,37 @@ using ArctisAurora.Core.Testing;
 using ArctisAurora.Core.UI;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Text;
+using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Registry;
+using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
 
 namespace ArctisAurora.Tests
 {
     internal static class LayoutTests
     {
+        [A_XSDActionDependency("Layout.LeastWindowWidth", "Test")]
+        private static IEnumerator<int> LeastWindowWidth(TestContext t)
+        {
+            RenderWindow window = Engine.OpenWindow("layout-least", 1100, 400, 100, 100);
+            window.ui.uiRoot = new WindowRoot { minWidth = 1024f };
+            yield return 5;
+            t.Check(Narrowed(window) >= 1024, $"a window stays as wide as its tree needs: {Narrowed(window)}");
+            window.ui.uiRoot = new WindowRoot();
+            yield return 5;
+            t.Check(Narrowed(window) < 1024, $"and one whose tree needs no width does not: {Narrowed(window)}");
+            Engine.CloseWindow(window);
+            yield return 3;
+        }
+
+        // How wide the window is after it was asked to be 600 px.
+        private static unsafe int Narrowed(RenderWindow window)
+        {
+            AGlfwWindow._glfw.SetWindowSize(window.os.handle, 600, 400);
+            AGlfwWindow._glfw.GetWindowSize(window.os.handle, out int width, out _);
+            return width;
+        }
+
         [A_XSDActionDependency("Layout.StackPanelArranges", "Test")]
         private static IEnumerator<int> StackPanelArranges(TestContext t)
         {

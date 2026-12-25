@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Text;
 using System.Xml.Linq;
 
@@ -51,6 +52,10 @@ namespace ArctisAurora.Core.UI.Document
         public bool strut;
         public int? listStart;
         public bool isChecked;
+        public TimeRange time;
+        public DateTime? done;
+        public string? group;
+        public bool isArchive;
         public string text = string.Empty;
         public readonly List<StyleSpan> spans = new List<StyleSpan>();
     }
@@ -324,32 +329,48 @@ namespace ArctisAurora.Core.UI.Document
 
     // A note's own fields beside its entries.
     public readonly record struct NoteHeader(string? name, string? palette, bool readOnly, string? frontmatter,
-        string? created, string? modified, DocumentLayout layout)
+        string? created, string? modified, DocumentLayout layout, NoteListSettings list)
     {
-        public static NoteHeader Of(RichTextDocument d) => new(d.name, d.palette, d.readOnly, d.frontmatter, d.created, d.modified, d.layout);
+        public static NoteHeader Of(RichTextDocument d) => new(d.name, d.palette, d.readOnly, d.frontmatter, d.created, d.modified, d.layout, d.list);
 
-        // Sets these fields on the note through its setters, raising only what differs.
-        public void ApplyTo(RichTextDocument d)
+        // Sets the fields that differ from another header on the note, and leaves the rest as the note has them.
+        public void ApplyTo(RichTextDocument d, in NoteHeader from)
         {
-            d.name = name;
-            d.created = created;
-            d.modified = modified;
-            if (d.palette != palette) d.SetPalette(palette);
-            if (d.readOnly != readOnly) d.SetReadOnly(readOnly);
-            if (d.layout != layout)
+            if (name != from.name) d.name = name;
+            if (created != from.created) d.created = created;
+            if (modified != from.modified) d.modified = modified;
+            if (palette != from.palette) d.SetPalette(palette);
+            if (readOnly != from.readOnly) d.SetReadOnly(readOnly);
+            if (layout != from.layout)
             {
                 d.SetLayout(layout);
                 d.SetPage(layout.page);
             }
 
-            if (d.frontmatter == frontmatter) return;
-            foreach (string key in Keys(d.frontmatter).Union(Keys(frontmatter), StringComparer.OrdinalIgnoreCase).ToList())
-                if (Frontmatter.Get(d.frontmatter, key) != Frontmatter.Get(frontmatter, key))
-                    d.SetFrontmatterValue(key, Frontmatter.Get(frontmatter, key));
-            d.frontmatter = frontmatter;
+            bool isRelisted = list != from.list;
+            if (frontmatter != from.frontmatter)
+            {
+                bool isUntouched = d.frontmatter == from.frontmatter;
+                if (!isUntouched || !isRelisted)
+                {
+                    SetKeys(d, from.frontmatter, Frontmatter.Entries(from.frontmatter));
+                    SetKeys(d, from.frontmatter, Frontmatter.Entries(frontmatter));
+                }
+                if (isUntouched) d.frontmatter = frontmatter;
+            }
+            if (isRelisted) d.SetList(list);
         }
 
-        private static IEnumerable<string> Keys(string? block) => Frontmatter.Entries(block).Where(e => e.editable).Select(e => e.key);
+        private void SetKeys(RichTextDocument d, string? from, List<Frontmatter.Entry> entries)
+        {
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (!entries[i].editable) continue;
+                string key = entries[i].key;
+                string? value = Frontmatter.Get(frontmatter, key);
+                if (Frontmatter.Get(from, key) != value && Frontmatter.Get(d.frontmatter, key) != value) d.SetFrontmatterValue(key, value);
+            }
+        }
     }
 
     // Entries put into a sealed run or taken out of one.
@@ -396,13 +417,13 @@ namespace ArctisAurora.Core.UI.Document
         public void Undo()
         {
             if (before.Length + after.Length > 0) document.ReplaceNodes(first, after.Length, before);
-            headerBefore.ApplyTo(document);
+            headerBefore.ApplyTo(document, headerAfter);
         }
 
         public void Redo()
         {
             if (before.Length + after.Length > 0) document.ReplaceNodes(first, before.Length, after);
-            headerAfter.ApplyTo(document);
+            headerAfter.ApplyTo(document, headerBefore);
         }
     }
 }

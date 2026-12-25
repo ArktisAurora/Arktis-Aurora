@@ -946,6 +946,7 @@ namespace ArctisAurora.Core.UI.Document
         internal void FoldsChanged()
         {
             foldsDirty = true;
+            tasksDirty = true;
             InvalidateLayout();
         }
 
@@ -1081,7 +1082,7 @@ namespace ArctisAurora.Core.UI.Document
                 b.listLevel = 0;
                 b.listMarker = null;
                 b.listStart = null;
-                b.isChecked = false;
+                b.ClearTask();
             });
             SetCaret(Blocks()[added], 0);
             return true;
@@ -1141,6 +1142,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             if (listsDirty) RenumberLists();
             if (foldsDirty) ApplyFolds();
+            if (tasksDirty || captions.Count > 0 && captionZoom != zoom) ShowTasks();
 
             Vector2 paper = fitWidth && float.IsFinite(availableSize.X) ? new Vector2(availableSize.X, page.SizePx().Y * zoom) : page.SizePx() * zoom;
             if (isMeasureDirty || paper != measuredPaper || LayoutEngine.NoSkip)
@@ -1261,6 +1263,7 @@ namespace ArctisAurora.Core.UI.Document
             for (int i = 0; i < insertControls.Count; i++)
                 insertControls[i].Arrange(new LayoutRect(textX, top + insertTops[i], textWidth, insertHeights[i]));
             ArrangeChevrons(textX);
+            ArrangeCaptions(textX);
             Profiling.Zone.End("Document.ArrangeBlocks");
 
             // after the blocks, so every line's geometry is this frame's
@@ -1340,6 +1343,8 @@ namespace ArctisAurora.Core.UI.Document
             }
             for (int i = 0; i < insertControls.Count; i++)
                 if (insertTops[i] < to && insertTops[i] + insertHeights[i] > from) walked += UIEngine.Collect(insertControls[i], z);
+            for (int i = 0; i < captions.Count; i++)
+                walked += UIEngine.Collect(captions[i].chip, z);
             if (UIEngine.recorder == null)
                 foreach (FoldChevron chevron in chevrons)
                     walked += UIEngine.Collect(chevron, z);

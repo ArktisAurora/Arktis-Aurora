@@ -202,6 +202,7 @@
       <xs:enumeration value="FolderInk" />
       <xs:enumeration value="Drained" />
       <xs:enumeration value="DrainedLine" />
+      <xs:enumeration value="Lost" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="CornerRole">
@@ -278,6 +279,7 @@
     <xs:attribute name="FolderInk" type="xs:string" />
     <xs:attribute name="Drained" type="xs:string" />
     <xs:attribute name="DrainedLine" type="xs:string" />
+    <xs:attribute name="Lost" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="KindSet" type="types:KindSet" />
   <xs:group name="FolderSwatch.Children">
@@ -344,6 +346,7 @@
     <xs:attribute name="FolderInk" type="xs:string" />
     <xs:attribute name="Drained" type="xs:string" />
     <xs:attribute name="DrainedLine" type="xs:string" />
+    <xs:attribute name="Lost" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="Palette" type="types:Palette" />
   <xs:group name="IPaletteChild.Children">
@@ -386,6 +389,7 @@
     <xs:attributeGroup ref="types:TextRun.Attributes" />
     <xs:attribute name="MaxLines" type="xs:int" />
     <xs:attribute name="TextAlign" type="types:TextAlignment" />
+    <xs:attribute name="Strikethrough" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="Label" type="types:Label" />
   <xs:complexType name="Label">
@@ -502,9 +506,19 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="AppCalendar.Attributes">
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+    <xs:attribute name="TopHour" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="AppCalendar" type="types:AppCalendar" />
+  <xs:complexType name="AppCalendar">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:AppCalendar.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="Calendar.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="GutterWidth" type="xs:float" />
+    <xs:attribute name="DayNameWidth" type="xs:float" />
     <xs:attribute name="HeaderHeight" type="xs:float" />
     <xs:attribute name="LaneHeight" type="xs:float" />
     <xs:attribute name="HourHeight" type="xs:float" />
@@ -527,12 +541,23 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:Calendar.Attributes" />
   </xs:complexType>
+  <xs:element name="CalendarListColumn" type="types:CalendarListColumn" />
+  <xs:complexType name="CalendarListColumn">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
+  <xs:element name="CalendarPanel" type="types:CalendarPanel" />
+  <xs:complexType name="CalendarPanel">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="GanttChart.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="BandHeight" type="xs:float" />
     <xs:attribute name="RowHeight" type="xs:float" />
     <xs:attribute name="BarInset" type="xs:float" />
     <xs:attribute name="ElbowWidth" type="xs:float" />
+    <xs:attribute name="LevelIndent" type="xs:float" />
     <xs:attribute name="LineWidth" type="xs:float" />
     <xs:attribute name="TodayWidth" type="xs:float" />
     <xs:attribute name="OutlineWidth" type="xs:float" />
@@ -588,6 +613,15 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="ViewSwitch.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Amount" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="ViewSwitch" type="types:ViewSwitch" />
+  <xs:complexType name="ViewSwitch">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:ViewSwitch.Attributes" />
+  </xs:complexType>
   <xs:element name="LinksPanel" type="types:LinksPanel" />
   <xs:complexType name="LinksPanel">
     <xs:sequence />
@@ -598,6 +632,11 @@
     <xs:sequence />
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
   </xs:complexType>
+  <xs:element name="PropertyChoices" type="types:PropertyChoices" />
+  <xs:complexType name="PropertyChoices">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="NoteProperties.Attributes">
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
     <xs:attribute name="NoPalette" type="xs:string" />
@@ -607,10 +646,25 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:NoteProperties.Attributes" />
   </xs:complexType>
+  <xs:element name="OutlinePanel" type="types:OutlinePanel" />
+  <xs:complexType name="OutlinePanel">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
   <xs:element name="Sealed" type="types:Sealed" />
   <xs:complexType name="Sealed">
     <xs:sequence />
     <xs:attributeGroup ref="types:Button.Attributes" />
+  </xs:complexType>
+  <xs:element name="TaskChip" type="types:TaskChip" />
+  <xs:complexType name="TaskChip">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
+  <xs:element name="TaskTick" type="types:TaskTick" />
+  <xs:complexType name="TaskTick">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
   <xs:element name="Toc" type="types:Toc" />
   <xs:complexType name="Toc">
@@ -677,25 +731,49 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:MenuButton.Attributes" />
   </xs:complexType>
-  <xs:attributeGroup name="GraphEditor.Attributes">
+  <xs:element name="MenuChoices" type="types:MenuChoices" />
+  <xs:complexType name="MenuChoices">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="MenuField.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Spacing" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="MenuField" type="types:MenuField" />
+  <xs:complexType name="MenuField">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:MenuField.Attributes" />
+  </xs:complexType>
+  <xs:element name="GraphEditor" type="types:GraphEditor" />
+  <xs:complexType name="GraphEditor">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:StackPanel.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="GraphView.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="NodeSize" type="xs:float" />
     <xs:attribute name="NodeGrowth" type="xs:float" />
     <xs:attribute name="MaxNodeSize" type="xs:float" />
     <xs:attribute name="MinShownSize" type="xs:float" />
     <xs:attribute name="EdgeWidth" type="xs:float" />
+    <xs:attribute name="LitEdgeWidth" type="xs:float" />
     <xs:attribute name="LabelGap" type="xs:float" />
+    <xs:attribute name="RingReach" type="xs:float" />
     <xs:attribute name="GripSize" type="xs:float" />
     <xs:attribute name="DragDistance" type="xs:float" />
     <xs:attribute name="LabelZoom" type="xs:float" />
     <xs:attribute name="MinZoom" type="xs:float" />
     <xs:attribute name="MaxZoom" type="xs:float" />
     <xs:attribute name="ZoomStep" type="xs:float" />
+    <xs:attribute name="ButtonStep" type="xs:float" />
+    <xs:attribute name="ZoomTime" type="xs:float" />
+    <xs:attribute name="FitMargin" type="xs:float" />
   </xs:attributeGroup>
-  <xs:element name="GraphEditor" type="types:GraphEditor" />
-  <xs:complexType name="GraphEditor">
+  <xs:element name="GraphView" type="types:GraphView" />
+  <xs:complexType name="GraphView">
     <xs:sequence />
-    <xs:attributeGroup ref="types:GraphEditor.Attributes" />
+    <xs:attributeGroup ref="types:GraphView.Attributes" />
   </xs:complexType>
   <xs:simpleType name="BarTool">
     <xs:restriction base="xs:string">
@@ -854,12 +932,15 @@
       <xs:enumeration value="SyncPreview" />
       <xs:enumeration value="PreviewZoom" />
       <xs:enumeration value="PlannerView" />
+      <xs:enumeration value="PlannerNew" />
       <xs:enumeration value="PlannerShow" />
       <xs:enumeration value="PlannerDepth" />
       <xs:enumeration value="PlannerOnTop" />
       <xs:enumeration value="PlannerArchive" />
       <xs:enumeration value="PlannerColour" />
       <xs:enumeration value="PlannerZoom" />
+      <xs:enumeration value="PlannerSpan" />
+      <xs:enumeration value="PlannerStep" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="SlotMenu">
@@ -883,7 +964,6 @@
   </xs:complexType>
   <xs:attributeGroup name="EditingBar.Attributes">
     <xs:attributeGroup ref="types:StackPanel.Attributes" />
-    <xs:attribute name="ShowsInspector" type="xs:boolean" />
     <xs:attribute name="ConvertCsv" type="actions:UI" />
   </xs:attributeGroup>
   <xs:element name="EditingBar" type="types:EditingBar" />
@@ -988,6 +1068,12 @@
     <xs:attributeGroup ref="types:DocumentPage.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Document.Attributes">
+    <xs:attribute name="List" type="xs:boolean" />
+    <xs:attribute name="Show" type="xs:string" />
+    <xs:attribute name="Depth" type="xs:string" />
+    <xs:attribute name="OnTop" type="xs:string" />
+    <xs:attribute name="Archive" type="xs:string" />
+    <xs:attribute name="Color" type="xs:string" />
     <xs:attribute name="Name" type="xs:string" />
     <xs:attribute name="Palette" type="xs:string" />
     <xs:attribute name="Created" type="xs:string" />
@@ -1537,11 +1623,6 @@
   <xs:complexType name="WrapPanel">
     <xs:sequence />
     <xs:attributeGroup ref="types:WrapPanel.Attributes" />
-  </xs:complexType>
-  <xs:element name="Inspector" type="types:Inspector" />
-  <xs:complexType name="Inspector">
-    <xs:sequence />
-    <xs:attributeGroup ref="types:StackPanel.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="Workspace.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />

@@ -37,6 +37,8 @@ namespace ArctisAurora.Core.UI.Notes
         private int inFlight;
         private readonly ConcurrentQueue<Exception?> landed = new ConcurrentQueue<Exception?>();
 
+        internal bool isWriting => Volatile.Read(ref inFlight) > 0;
+
         // the .axml file's segments and bytes, and its length and write time as this last wrote or read it
         private List<NoteSegment>? map;
         private byte[]? file;
@@ -332,7 +334,7 @@ namespace ArctisAurora.Core.UI.Notes
                 session.Save();
                 if (!Segmented) warned = false;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or LockedFileException)
             {
                 if (!warned) Log.Warn($"Could not save '{session.path}': {e.Message}");
                 warned = true;

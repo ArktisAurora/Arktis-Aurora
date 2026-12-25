@@ -45,6 +45,8 @@ namespace ArctisAurora.Core.UI.Text
 
         IFindable? IFileEditor.findable => ((IFileEditor)source).findable;
 
+        CaretPlace IFileEditor.place => source.place;
+
         public XmlEditorControl()
         {
             horizontalAlignment = HorizontalAlignment.Stretch;
@@ -378,14 +380,7 @@ namespace ArctisAurora.Core.UI.Text
             public override object Parse(string text, string path) =>
                 PlannerXml.Parse(XDocument.Parse(text, LoadOptions.PreserveWhitespace).Root ?? throw new XmlException("The file has no root element."));
 
-            public override object Snapshot()
-            {
-                PlannerDocument copy = new PlannerDocument { name = document.name, nameWidth = document.nameWidth };
-                copy.categories.AddRange(document.categories);
-                copy.tickets.AddRange(document.tickets);
-                copy.extra.AddRange(document.extra);
-                return copy;
-            }
+            public override object Snapshot() => document.Snapshot();
 
             public override void Replace(object content) => document.ReplaceAll((PlannerDocument)content);
             public override void Repath(string newPath) => path = newPath;

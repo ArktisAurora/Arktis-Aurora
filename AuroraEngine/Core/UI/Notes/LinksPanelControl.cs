@@ -2,6 +2,8 @@ using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Containers.Workspace;
+using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Sheets;
 
 namespace ArctisAurora.Core.UI.Notes
@@ -13,6 +15,9 @@ namespace ArctisAurora.Core.UI.Notes
         public readonly string kind;
         public readonly PaletteRole ink;
         public readonly bool isHeading;
+
+        // stands in for the links of a file that can have none
+        public bool isNone { get; init; }
 
         // the file a press opens; null when the link names none
         public readonly string? opens;
@@ -38,10 +43,13 @@ namespace ArctisAurora.Core.UI.Notes
         }
     }
 
-    // A file's backlinks and outgoing links, read from the link index of its vault and of the vaults referencing it.
+    // The backlinks and outgoing links of the focused pane's file, read from the link index of its vault and of the
+    // vaults referencing it.
     [A_XSDType("LinksPanel", "UI")]
-    public sealed class LinksPanelControl : StackPanelControl
+    public sealed class LinksPanelControl : StackPanelControl, ISidePanel
     {
+        private static readonly LinkItem[] none = { new LinkItem(0, "No links") { isNone = true } };
+
         private static readonly Action<TabToolsControl.TabToolButton> open = button =>
         {
             if (ItemList.TryItem(button, out LinkItem item) && item.opens != null) LinkIndex.openFile?.Invoke(item.opens);
@@ -50,15 +58,68 @@ namespace ArctisAurora.Core.UI.Notes
         // the rows being shown, reused from one file to the next
         private LinkItem[] links = Array.Empty<LinkItem>();
 
-        public LinksPanelControl() => ControlParts.Build(this);
+        private readonly ContainerControl rows;
+        private WorkspaceControl? workspace;
+
+        // the file whose links show, and whether it had edits not on disk yet
+        private string? shownPath;
+        private bool wasUnsaved;
+
+        public override bool takesActiveControl => false;
+
+        public LinksPanelControl()
+        {
+            ControlParts.Build(this);
+            rows = (ContainerControl)FindByName("LinksPanel.Rows");
+        }
+
+        public void Opened()
+        {
+            SetTicking(true);
+            Follow(Focused());
+        }
+
+        public void Closed() => SetTicking(false);
+
+        // Follows the focused pane's file and its saves.
+        public override void OnTick()
+        {
+            base.OnTick();
+            IFileEditor? editor = Focused();
+            bool isUnsaved = IsUnsaved(editor);
+            if (editor?.path != shownPath || wasUnsaved && !isUnsaved) Follow(editor);
+            else wasUnsaved = isUnsaved;
+        }
+
+        // Edited since its last save, or that save is still being written.
+        private static bool IsUnsaved(IFileEditor? editor) =>
+            editor?.isDirty == true || editor is DocumentEditorControl { session.sync.isWriting: true };
+
+        private IFileEditor? Focused()
+        {
+            if (workspace == null || workspace.destroyed) workspace = WorkspaceControl.Beside(this);
+            return workspace?.FocusedEditor();
+        }
+
+        private void Follow(IFileEditor? editor)
+        {
+            shownPath = editor?.path;
+            wasUnsaved = IsUnsaved(editor);
+            Show(shownPath);
+        }
 
         // Refreshes the indexes the file's links live in and fills the rows.
         public void Show(string? path)
         {
             int count = Collect(path);
-            Fill<LinkItem>(links.AsSpan(0, count));
+            if (count == 0)
+            {
+                rows.Fill<LinkItem>(none);
+                return;
+            }
+            rows.Fill<LinkItem>(links.AsSpan(0, count));
             for (int i = 0; i < count; i++)
-                if (!links[i].isHeading) ((TabToolsControl.TabToolButton)((Control)children[i]).FindByName("LinksPanel.Open")).pressed = open;
+                if (!links[i].isHeading) ((TabToolsControl.TabToolButton)((Control)rows.children[i]).FindByName("LinksPanel.Open")).pressed = open;
         }
 
         // Puts a file's rows in links and says how many there are.

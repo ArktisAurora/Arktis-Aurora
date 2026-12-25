@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Find and replace in the open document: what to look for and how, how many were found, and a row per hit. The switches
-	 are filled with SearchSwitchItem and the rows in view with SearchHitRow. A dashed scope is one that is not there yet.
-	 A row's width is the panel's, less the line down its side. -->
+<!-- Find and replace in the open document, its vault or every open vault: where to look, what to look for and how, how many
+	 were found, what is not searched, and a row per hit. The scopes are filled with SearchScopeItem, the switches with
+	 SearchSwitchItem, the notices with SearchNotice and the rows in view with SearchHitRow. A row's width is the panel's,
+	 less the line down its side. -->
 <SearchPanel Orientation="Vertical" Padding="0,1,0,0" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line">
 
 	<StackPanel Orientation="Vertical" Alpha="0" Padding="16,15,12,16" Spacing="8">
 		<Label Text="Search" FontSize="14" Role="Ink"/>
 
-		<StackPanel Orientation="Horizontal" Padding="2" Spacing="2" CornerRole="Control" Role="Ground">
-			<Panel WidthStar="1" Height="26" CornerRole="Control" Role="SubField" AccentRole="Under">
-				<Label Text="This document" FontSize="12" Role="Accent" HitTestable="false"/>
-			</Panel>
-			<Overlay WidthStar="1" Height="26">
-				<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
-				<Label Text="This vault" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
-			</Overlay>
-			<Overlay WidthStar="1" Height="26">
-				<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
-				<Label Text="All open vaults" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
-			</Overlay>
+		<StackPanel Name="SearchPanel.Scopes" Orientation="Horizontal" Padding="2" Spacing="2" CornerRole="Control" Role="Ground">
+			<Template When="isOn">
+				<ToolButton WidthStar="1" Height="26" CornerRole="Control" Role="SubField" AccentRole="Under" onPress="Search.Scope">
+					<Label FontSize="12" Role="Accent" HitTestable="false" Bind="Text=text"/>
+				</ToolButton>
+			</Template>
+			<Template>
+				<ToolButton WidthStar="1" Height="26" CornerRole="Control" Role="Ground" onPress="Search.Scope">
+					<Label FontSize="12" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+				</ToolButton>
+			</Template>
 		</StackPanel>
 
 		<StackPanel Orientation="Horizontal" Alpha="0" Spacing="6">
@@ -80,6 +80,30 @@
 					<Icon Icon="chevron-down" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
 				</Overlay>
 			</ToolButton>
+		</StackPanel>
+
+		<StackPanel Name="SearchPanel.Notices" Orientation="Vertical" Alpha="0" Spacing="6" Hidden="true">
+			<Template When="isProgress">
+				<StackPanel Orientation="Vertical" Alpha="0" Spacing="2">
+					<Label FontSize="12" MaxLines="2" Role="MutedInk" Bind="Text=text"/>
+					<StackPanel Orientation="Horizontal" Alpha="0" Height="12">
+						<Panel Height="3" VerticalAlignment="Center" Role="Accent" Bind="WidthStar=done"/>
+						<Panel Height="3" VerticalAlignment="Center" Role="SubField" Bind="WidthStar=left"/>
+					</StackPanel>
+				</StackPanel>
+			</Template>
+			<Template When="isLocked">
+				<StackPanel Orientation="Horizontal" Alpha="0" Spacing="6">
+					<Overlay Width="12" Height="16">
+						<Ring Width="6" Height="7" HorizontalPos="0.5" VerticalPos="0.2" CornerRadius="3" EdgeThickness="1" EdgeRole="MutedInk"/>
+						<Panel Width="10" Height="7" HorizontalPos="0.5" VerticalPos="0.8" CornerRadius="1" Role="MutedInk"/>
+					</Overlay>
+					<Label WidthStar="1" Height="16" FontSize="12" MaxLines="1" HorizontalPos="0" Role="MutedInk" Bind="Text=text"/>
+				</StackPanel>
+			</Template>
+			<Template>
+				<Label FontSize="12" MaxLines="3" Role="MutedInk" Bind="Text=text"/>
+			</Template>
 		</StackPanel>
 	</StackPanel>
 

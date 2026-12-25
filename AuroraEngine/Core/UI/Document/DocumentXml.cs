@@ -5,6 +5,7 @@ using ArctisAurora.Core.Filing.Xml;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Planner;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -175,7 +176,14 @@ namespace ArctisAurora.Core.UI.Document
             block.keepTogether = (bool?)element.Attribute("KeepTogether") ?? false;
             block.strut = (bool?)element.Attribute("Strut") ?? false;
             block.folded = (bool?)element.Attribute("Folded") ?? false;
-            block.listStart = (int?)element.Attribute("Start");
+            block.isArchive = (bool?)element.Attribute("Archive") ?? false;
+            if (block.listKind is ListKind.Task or ListKind.SortedTask)
+            {
+                if (PlannerXml.ReadTime(element, out TimeRange time)) block.time = time;
+                block.done = PlannerXml.Time(element, "Done");
+                block.group = (string?)element.Attribute("Group");
+            }
+            else block.listStart = (int?)element.Attribute("Start");
 
             foreach (XElement child in element.Elements())
             {
@@ -475,7 +483,15 @@ namespace ArctisAurora.Core.UI.Document
                 element.SetAttributeValue("Strut", "true");
             if (block.folded && NoteHeadings.IsHeading(block.stylingType))
                 element.SetAttributeValue("Folded", "true");
-            if (block.listStart.HasValue)
+            if (block.isArchive && NoteHeadings.IsHeading(block.stylingType))
+                element.SetAttributeValue("Archive", "true");
+            if (block.listKind is ListKind.Task or ListKind.SortedTask)
+            {
+                PlannerXml.WriteTime(element, block.time);
+                element.SetAttributeValue("Done", block.done?.ToString("s", CultureInfo.InvariantCulture));
+                element.SetAttributeValue("Group", block.group);
+            }
+            else if (block.listStart.HasValue)
                 element.SetAttributeValue("Start", block.listStart.Value);
 
             foreach (Run run in block.run.Runs())

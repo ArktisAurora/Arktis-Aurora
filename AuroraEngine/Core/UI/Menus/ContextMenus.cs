@@ -309,13 +309,15 @@ namespace ArctisAurora.Core.UI.Menus
         }
 
         // A clicked button row runs its action, then closes the menu, or only the list opened from inside a panel.
+        // A popup the action opened in the menu's place stays.
         internal static void Clicked(ContextMenuControl.Row row)
         {
             if (row.entry is not ContextMenuButton button) return;
 
-            int from = NestedFrom((ContextMenuControl)row.parent);
+            ContextMenuControl panel = (ContextMenuControl)row.parent;
+            int from = NestedFrom(panel);
             button.action?.Invoke();
-            CloseFrom(from);
+            if (_open.Contains(panel)) CloseFrom(from);
         }
 
         // A press anywhere but on an open panel closes the menu; inside one, it closes a list opened from it.

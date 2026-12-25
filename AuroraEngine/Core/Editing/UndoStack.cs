@@ -20,6 +20,17 @@ namespace ArctisAurora.Core.Editing
 
         public bool CanRedo => _redo.Count > 0;
 
+        // the step the next Undo or Redo takes
+        internal EditStep? last => _undo.Count > 0 ? _undo[^1] : null;
+        internal EditStep? next => _redo.Count > 0 ? _redo[^1] : null;
+
+        // Gives a new history the steps made while its file was closed, each list with the nearest last.
+        internal void Adopt(List<EditStep> past, List<EditStep> future)
+        {
+            _undo.AddRange(past);
+            _redo.AddRange(future);
+        }
+
         // With join, a step labelled the same as the last one reopens it instead of starting another.
         public EditScope Begin(string label, bool join = false)
         {

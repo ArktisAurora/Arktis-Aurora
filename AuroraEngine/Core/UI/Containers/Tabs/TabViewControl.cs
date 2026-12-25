@@ -20,6 +20,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         public readonly PaletteRole ground;
         public readonly AccentRole accent;
         public readonly bool staysOpen;
+        public readonly bool isNoList;
 
         public object Key => item;
 
@@ -30,6 +31,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             ground = isActive ? PaletteRole.Ground : PaletteRole.Surface;
             accent = isActive ? bar : AccentRole.None;
             staysOpen = !item.closable;
+            isNoList = !item.isList;
         }
     }
 
@@ -57,7 +59,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         [A_XSDElementProperty("StickyDocument", "UI", "UI document a tab pinned to the desktop opens in.")]
         public string stickyDocument = "";
 
-        [A_XSDElementProperty("Bare", "UI", "Pane holds plain text views: no tab-row tools, pageless full-width editors.")]
+        [A_XSDElementProperty("Bare", "UI", "Pane holds plain text views: pageless full-width editors.")]
         public bool bare;
 
         [A_XSDElementProperty("NewButton", "UI", "Whether the strip ends in a + button that asks the host for a new file.")]
@@ -79,9 +81,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         private readonly StackPanelControl strip;
         private TabHeader[] headers = Array.Empty<TabHeader>();
 
-        // tab row beside the strip: the + button and the active editor's tools
+        // tab row beside the strip: the + button
         private readonly Control plus;
-        private Control? tools;
         private float stripWidth;
         private float fittedTab;
 
@@ -188,7 +189,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             ShowTabs();
             if (activeItem == null && next != null) SetActive(next);
             if (wasActive && activeItem == null) activeChanged?.Invoke(this);
-            SyncTools();
+            SyncBare();
             InvalidateLayout();
 
             CloseIfEmptied();
@@ -430,25 +431,15 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             activeItem?.Show();
 
             ShowTabs();
-            SyncTools();
+            SyncBare();
             InvalidateLayout();
             activeChanged?.Invoke(this);
         }
 
-        // Mounts the active editor's tools on the tab row, taking them from wherever they were.
-        internal void SyncTools()
+        // Shows the active editor as plain text when the pane holds plain text views.
+        internal void SyncBare()
         {
-            IFileEditor? editor = activeItem != null ? FileEditorOf(activeItem) : null;
-            if (editor is DocumentEditorControl document) document.bare = bare;
-            Control? wanted = bare ? null : editor?.tools;
-            if (ReferenceEquals(wanted, tools) && (wanted == null || ReferenceEquals(wanted.parent, this))) return;
-
-            if (tools != null && ReferenceEquals(tools.parent, this)) base.RemoveChild(tools);
-            tools = wanted;
-            if (tools == null) return;
-
-            tools.parent?.RemoveChild(tools);
-            base.AddChild(tools);
+            if (activeItem != null && EditorOf(activeItem) is DocumentEditorControl document) document.bare = bare;
         }
 
         // Writes an edited note, then tears the whole subtree down — the strip button with it.
@@ -528,7 +519,7 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             ShowTabs();
             if (activeItem == null && next != null) SetActive(next);
             if (wasActive && activeItem == null) activeChanged?.Invoke(this);
-            SyncTools();
+            SyncBare();
             InvalidateLayout();
 
             CloseIfEmptied();
@@ -695,11 +686,8 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             float innerW = MathF.Max(0, w - padding.totalHorizontal);
             float innerH = MathF.Max(0, h - padding.totalVertical);
 
-            float toolsW = 0f;
-            if (tools != null && ReferenceEquals(tools.parent, this))
-                toolsW = tools.Measure(new Vector2(innerW, tabHeight)).X;
             float plusW = plus.hidden ? 0f : plus.Measure(new Vector2(innerW, tabHeight)).X + plus.margin.totalHorizontal;
-            stripWidth = MathF.Max(0, innerW - plusW - toolsW);
+            stripWidth = MathF.Max(0, innerW - plusW);
 
             FitTabs(stripWidth);
             strip.Measure(new Vector2(stripWidth, tabHeight));
@@ -726,8 +714,6 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
                 plus.Arrange(new LayoutRect(inner.x + MathF.Min(fittedTab * strip.children.Count, stripWidth) + plus.margin.left,
                     inner.y + (tabHeight - height) * 0.5f, size.X, height));
             }
-            if (tools != null && ReferenceEquals(tools.parent, this))
-                tools.Arrange(new LayoutRect(inner.x + inner.width - tools.DesiredSize.X, inner.y, tools.DesiredSize.X, tabHeight));
 
             activeItem?.Arrange(new LayoutRect(inner.x, inner.y + tabHeight, inner.width,
                 MathF.Max(0, inner.height - tabHeight)));

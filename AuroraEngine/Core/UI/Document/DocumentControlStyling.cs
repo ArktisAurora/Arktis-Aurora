@@ -1,3 +1,4 @@
+using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
 
@@ -240,6 +241,32 @@ namespace ArctisAurora.Core.UI.Document
 
             List<BlockSnapshot> before = SnapshotBlocks(first, last);
             document.ChangeBlocks(first, last, b => b.alignment = alignment);
+            undo?.Push(new BlockStateEdit(document, first, before, SnapshotBlocks(first, last)));
+            return true;
+        }
+
+        // The paragraphs the selection touches, or the caret's; false without a caret.
+        internal bool SelectedParagraphs(out int first, out int last)
+        {
+            first = last = -1;
+            if (caretBlock == null) return false;
+
+            if (OrderedSelection(out DocumentAddress from, out DocumentAddress to))
+            {
+                first = from.block;
+                last = to.block;
+            }
+            else first = last = Blocks().IndexOf(caretBlock);
+            return first >= 0 && last >= 0;
+        }
+
+        // Changes a run of paragraphs; false when the note no longer has them.
+        internal bool ChangeParagraphs(int first, int last, Action<NoteBlock> change)
+        {
+            if (first < 0 || last < first || last >= Blocks().Count) return false;
+
+            List<BlockSnapshot> before = SnapshotBlocks(first, last);
+            document.ChangeBlocks(first, last, change);
             undo?.Push(new BlockStateEdit(document, first, before, SnapshotBlocks(first, last)));
             return true;
         }

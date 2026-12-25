@@ -65,8 +65,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         private readonly Control held;
         private readonly Control outline;
         private readonly Control colour;
-
-        internal readonly Action menuClosed;
+        private readonly Control lost;
 
         private bool isMenuOpen;
 
@@ -86,6 +85,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             held = (Control)FindByName("BarSlot.Held");
             outline = (Control)FindByName("BarSlot.Outline");
             colour = (Control)FindByName("BarSlot.Colour");
+            lost = (Control)FindByName("BarSlot.Lost");
 
             ink.Hide();
             caption.Hide();
@@ -95,7 +95,6 @@ namespace ArctisAurora.Core.UI.EditingBar
 
             press.pressed = _ => EditingBarControl.Of(this)?.Press(this);
             more.pressed = _ => EditingBarControl.Of(this)?.OpenMenu(this);
-            menuClosed = () => SetMenuOpen(false);
         }
 
         // Shows what the focused editor makes of the tool; a state it already shows writes nothing.
@@ -116,7 +115,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         private void Reflect()
         {
             bool usable = shown.use != SlotUse.None;
-            PaletteRole role = usable ? PaletteRole.Ink : PaletteRole.Drained;
+            PaletteRole role = !usable ? PaletteRole.Drained : shown.isLost ? PaletteRole.Lost : PaletteRole.Ink;
             ink.role = arrow.role = role;
             if (caption.role != role)
             {
@@ -131,6 +130,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             SetShown(outline, !usable);
             SetShown(held, shown.isOn || isMenuOpen);
             SetShown(colour, shown.colourHex != null);
+            SetShown(lost, shown.isLost);
             SetShown(more, menu != SlotMenu.None && shown.use == SlotUse.Many);
             SetShown(arrow, menu != SlotMenu.None && shown.use != SlotUse.One);
         }

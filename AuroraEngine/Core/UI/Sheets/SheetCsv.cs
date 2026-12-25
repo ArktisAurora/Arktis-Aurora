@@ -108,9 +108,10 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // A CSV file as one page of one layer, named after the file; cells hold the text as read.
-        public static SheetDocument Load(string path)
+        public static SheetDocument Load(string path) => Parse(VaultFiles.ReadBytes(path), path);
+
+        public static SheetDocument Parse(byte[] bytes, string path)
         {
-            byte[] bytes = VaultFiles.ReadBytes(path);
             bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
             string text = Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
             char delimiter = Delimiter(text);

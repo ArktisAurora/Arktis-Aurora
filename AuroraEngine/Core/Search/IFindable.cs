@@ -159,6 +159,20 @@ namespace ArctisAurora.Core.Search
         // the newest run asked for; an older one gives up
         private int newest;
 
+        // Looks through pieces once, on this thread, keeping nothing. A pattern that takes too long throws.
+        internal static FindResult Once(FindPiece[] pieces, TextQuery query)
+        {
+            Order(pieces);
+            List<FindHit> hits = new List<FindHit>(64);
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                if (pieces[i].text.Length == 0) continue;
+                FoldedText folded = query.Fold(pieces[i].text);
+                query.Find(in folded, i, hits);
+            }
+            return new FindResult(query, 0, pieces, hits.ToArray(), hits.Count);
+        }
+
         internal int Ask() => Interlocked.Increment(ref newest);
 
         internal bool IsNewest(int run) => run == Volatile.Read(ref newest);

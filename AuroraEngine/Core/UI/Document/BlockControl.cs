@@ -260,6 +260,9 @@ namespace ArctisAurora.Core.UI.Document
                  : italic ? FontStyle.Italic : FontStyle.Regular;
     }
 
+    // How a list note shows a line: a task's tick and colour, and the chip beside its text.
+    internal readonly record struct TaskLook(bool isTask, bool isDone, string? color, TaskChip chip);
+
     // One block of a note — a paragraph or a heading — as a single control: the whole block's string
     // with its runs as spans over it. Headings are not a subclass; a block names a styling type and
     // the styles scheme says what that looks like.
@@ -377,6 +380,45 @@ namespace ArctisAurora.Core.UI.Document
             }
         }
 
+        // how a list note shows this item, its chip, and the room above it for a day's caption
+        private TaskLook look;
+        private TaskChipControl? chip;
+        internal float captionHeight;
+
+        // reveal draws the line through a ticked task, or slides one out to the right
+        internal bool strikes;
+        internal bool leaves;
+
+        protected override float Struck => !look.isDone ? 0f : strikes ? 1f - reveal : 1f;
+
+        internal void ShowTask(in TaskLook next)
+        {
+            if (next == look) return;
+
+            if (next.isDone != look.isDone) role = next.isDone ? PaletteRole.MutedInk : PaletteRole.Ink;
+            bool isRechipped = next.chip != look.chip;
+            look = next;
+            if (isRechipped) BuildChip();
+            SyncMarker();
+            InvalidateLayout();
+        }
+
+        private void BuildChip()
+        {
+            chip?.Destroy();
+            chip = look.chip.kind == TaskChipKind.None ? null : new TaskChipControl(look.chip, textZoom);
+            if (chip != null) AddChild(chip);
+        }
+
+        // the marker, and a list note's chip
+        public override void AddChild(Entity entity)
+        {
+            children.Add(entity);
+            entity.parent = this;
+            MarkTreeOrderDirty();
+            InvalidateLayout();
+        }
+
         // code block and rule geometry
         private const float codeInset = 10f;
         private const float ruleWeight = 1f;
@@ -431,6 +473,8 @@ namespace ArctisAurora.Core.UI.Document
 
             textZoom = zoom;
             ApplyInset();
+            if (look.isTask) SyncMarker();
+            if (chip != null) BuildChip();
             SizeMarker();
             InvalidateLayout();
         }
@@ -459,7 +503,7 @@ namespace ArctisAurora.Core.UI.Document
                 number.InvalidateLayout();
                 return;
             }
-            if (marker == null) return;
+            if (marker is null or TaskTickControl) return;
 
             marker.preferredWidth = bulletSize * textZoom;
             marker.preferredHeight = bulletSize * textZoom;
@@ -468,7 +512,9 @@ namespace ArctisAurora.Core.UI.Document
         // Wraps inside the indent.
         protected override Vector2 MeasureCore(Vector2 availableSize)
         {
-            Vector2 desired = base.MeasureCore(new Vector2(MathF.Max(0f, availableSize.X - padding.left - padding.right), availableSize.Y));
+            chip?.Measure(availableSize);
+            float chipWidth = chip == null || chip.Kind == TaskChipKind.Count ? 0f : chip.DesiredSize.X;
+            Vector2 desired = base.MeasureCore(new Vector2(MathF.Max(0f, availableSize.X - padding.left - padding.right - chipWidth), availableSize.Y));
             marker?.Measure(availableSize);
             return desired;
         }
@@ -532,12 +578,21 @@ namespace ArctisAurora.Core.UI.Document
                 slideDistance = from - finalRect.y;
                 slideFrom = null;
             }
-            finalRect.y += slideDistance * reveal;
+            if (leaves) finalRect.x += finalRect.width * reveal;
+            else if (!strikes) finalRect.y += slideDistance * reveal;
 
             base.ArrangeCore(finalRect);
-            if (marker == null || Lines == null || Lines.Count == 0) return;
+            if (Lines == null || Lines.Count == 0) return;
 
             TextLine first = Lines[0];
+            if (chip != null)
+            {
+                Vector2 chipSize = chip.DesiredSize;
+                float chipX = chip.Kind == TaskChipKind.Count ? TextOrigin.X + first.left + first.width : finalRect.Right - chipSize.X;
+                chip.Arrange(new LayoutRect(chipX, TextOrigin.Y + first.top + (first.height - chipSize.Y) * 0.5f, chipSize.X, chipSize.Y));
+            }
+            if (marker == null) return;
+
             Vector2 size = marker.DesiredSize;
             float indent = listIndent * textZoom;
             float x = marker is LabelControl
@@ -563,6 +618,7 @@ namespace ArctisAurora.Core.UI.Document
             bool numbered = ListMarkers.IsNumbered(shownMarker);
             bool fits = listKind switch
             {
+                ListKind.Task or ListKind.SortedTask when look.isTask => marker is TaskTickControl shown && shown.Shows(new TaskTick(isChecked, look.color), textZoom),
                 ListKind.Task or ListKind.SortedTask => marker is CheckBoxControl,
                 ListKind.Bullet => numbered
                     ? marker is LabelControl
@@ -575,6 +631,8 @@ namespace ArctisAurora.Core.UI.Document
                 marker?.Destroy();
                 marker = listKind switch
                 {
+                    ListKind.Task or ListKind.SortedTask when look.isTask =>
+                        new TaskTickControl(new TaskTick(isChecked, look.color), textZoom, value => Editor()?.SetChecked(this, value)),
                     ListKind.Task or ListKind.SortedTask => new CheckBoxControl
                     {
                         role = PaletteRole.SubField,
@@ -611,7 +669,7 @@ namespace ArctisAurora.Core.UI.Document
         }
 
         // The editor above, however deep the block sits.
-        private DocumentEditorControl? Editor()
+        internal DocumentEditorControl? Editor()
         {
             for (Entity? e = parent; e != null; e = e.parent)
                 if (e is DocumentEditorControl editor) return editor;

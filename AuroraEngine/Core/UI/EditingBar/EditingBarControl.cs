@@ -5,6 +5,7 @@ using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.EngineWork;
 
 namespace ArctisAurora.Core.UI.EditingBar
 {
@@ -49,7 +50,7 @@ namespace ArctisAurora.Core.UI.EditingBar
     }
 
     // The window's one editing bar: the tools always in view and the categories, over the picked category's tools,
-    // acting on the focused pane's editor.
+    // acting on the focused pane's editor. In a <Reveal> it slides shut while that pane has no editor with a bar.
     [A_XSDType("EditingBar", "UI")]
     public sealed class EditingBarControl : StackPanelControl
     {
@@ -58,26 +59,12 @@ namespace ArctisAurora.Core.UI.EditingBar
         [A_XSDElementProperty("ConvertCsv", "UI", "Runs when a CSV is asked to become a sheet; the CSV tool offers it only when this is set.")]
         public Action? convertCsv;
 
-        [A_XSDElementProperty("ShowsInspector", "UI", "Whether the bar has the button that shows and hides the window's inspector.")]
-        public bool showsInspector
-        {
-            get => field;
-            set
-            {
-                field = value;
-                if (value) inspector.Show(); else inspector.Hide();
-            }
-        }
-
         private WorkspaceControl? workspace;
         private BarFunctions? functions;
 
         // its parts
         private readonly ContainerControl categoryButtons;
         private readonly ContainerControl rows;
-        private readonly TabToolsControl.TabToolButton inspector;
-        private readonly IconControl inspectorInk;
-        private bool? shownInspector;
 
         // the picked category, and by category whether its row has been built
         private int picked = -1;
@@ -94,10 +81,6 @@ namespace ArctisAurora.Core.UI.EditingBar
             ControlParts.Build(this);
             categoryButtons = (ContainerControl)FindByName("EditingBar.Categories");
             rows = (ContainerControl)FindByName("EditingBar.Rows");
-            inspector = (TabToolsControl.TabToolButton)FindByName("EditingBar.Inspector");
-            inspectorInk = (IconControl)FindByName("EditingBar.InspectorInk");
-            inspector.pressed = _ => ToggleInspector();
-            inspector.Hide();
 
             Gather((Control)FindByName("EditingBar.Always"));
             alwaysCount = slots.Count;
@@ -122,12 +105,13 @@ namespace ArctisAurora.Core.UI.EditingBar
             int wanted = Math.Max(0, Array.IndexOf(categories, shell?.ribbonCategory));
             if (wanted != picked) Pick(wanted);
 
-            functions = shell?.FocusedEditor()?.bar;
+            IFileEditor? editor = shell?.FocusedEditor();
+            if (parent is RevealControl reveal && InputHandler.instance.primaryPointer is not { down: not 0 }) reveal.Slide(editor is { hasBar: true });
+
+            functions = editor?.bar;
             functions?.Refresh(this);
             for (int i = 0; i < slots.Count; i++)
                 slots[i].Show(functions != null ? functions.StateOf(slots[i].slot) : default);
-
-            if (showsInspector) TabToolsControl.Light(inspectorInk, shell?.inspectorShown == true, ref shownInspector);
         }
 
         // The workspace in this bar's window, found once.
@@ -139,12 +123,6 @@ namespace ArctisAurora.Core.UI.EditingBar
             while (root.parent is Control up) root = up;
             workspace = WorkspaceControl.In(root);
             return workspace;
-        }
-
-        private void ToggleInspector()
-        {
-            WorkspaceControl? shell = Workspace();
-            if (shell != null) shell.inspectorShown = !shell.inspectorShown;
         }
 
         #region ---- categories ----
@@ -199,7 +177,12 @@ namespace ArctisAurora.Core.UI.EditingBar
             List<ContextMenuEntry> entries = functions.Menu(slot.slot);
             if (entries.Count == 0) return;
 
-            ContextMenus.OpenUnder(entries, slot, slot.menuClosed);
+            BarFunctions from = functions;
+            ContextMenus.OpenUnder(entries, slot, () =>
+            {
+                slot.SetMenuOpen(false);
+                if (ContextMenuControl.Of(UIEngine.activeControl) != null) from.TakeFocus();
+            });
             slot.SetMenuOpen(true);
         }
         #endregion

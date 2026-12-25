@@ -1,24 +1,88 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One ticket's card on the board: its text filled with CardLine and its assignees' initials filled with CardChip, and
-	 over them a strip of its colour, filled with CardStrip. The text's top padding leaves room for the strip. -->
+<!-- One ticket's card on the board: its text filled with CardLine, its deadline with DeadlineChip and its assignees'
+	 initials with CardChip, how many sub-tasks are done with CardProgress, its checkbox with CardTick, and over them a
+	 strip of its colour, filled with CardStrip. The Reveal closes the card when its ticket leaves the column. The text's
+	 left padding is the room beside the checkbox. A sub-task's checkbox is the first thing in its line. -->
 <PlannerCard HorizontalAlignment="Stretch" CornerRole="Control" Role="Surface" DragDistance="4">
-	<StackPanel Spacing="2" Padding="0,8,8,8" Alpha="0" HitTestable="false">
-		<StackPanel Name="PlannerCard.Lines" Spacing="2" Padding="12,0,0,0" Alpha="0">
-			<Template When="isTitle">
-				<WrappingLabel FontSize="14" Role="Ink" Bind="Text=text"/>
-			</Template>
-			<Template>
-				<WrappingLabel FontSize="12" Bind="Text=text, Role=ink"/>
-			</Template>
-		</StackPanel>
-		<WrapPanel Name="PlannerCard.Chips" Spacing="4" Alpha="0">
-			<Template>
-				<StackPanel Height="18" Padding="6,0" CornerRole="Control" Role="SubField">
-					<Label FontSize="12" FontStyle="Bold" VerticalPos="0.5" Role="Ink" Bind="Text=initials"/>
+	<Reveal Name="PlannerCard.Slide" Amount="1" HorizontalAlignment="Stretch" Alpha="0">
+		<Overlay HorizontalAlignment="Stretch">
+			<StackPanel Alpha="0" HorizontalAlignment="Stretch" HitTestable="false">
+				<StackPanel Name="PlannerCard.Lines" Spacing="2" Padding="13,10,10,35" Height="50" Alpha="0">
+					<Template When="isTitle">
+						<WrappingLabel FontSize="14" Bind="Text=text, Role=ink, Strikethrough=struck"/>
+					</Template>
+					<Template When="isSubDone">
+						<StackPanel Orientation="Horizontal" Spacing="7" Padding="2,0" Alpha="0">
+							<Panel Width="13" Height="13" CornerRadius="2" VerticalAlignment="Center" ColorHex="#000000" Bind="ColorHex=color">
+								<Icon Width="9" Height="9" Icon="check" Role="Surface"/>
+							</Panel>
+							<WrappingLabel FontSize="12" WidthStar="1" Bind="Text=text, Role=ink, Strikethrough=struck"/>
+						</StackPanel>
+					</Template>
+					<Template When="isSubTask">
+						<StackPanel Orientation="Horizontal" Spacing="7" Padding="2,0" Alpha="0">
+							<Panel Width="13" Height="13" CornerRadius="2" VerticalAlignment="Center" Role="MutedInk">
+								<Panel Width="10" Height="10" CornerRadius="1" Role="Surface"/>
+							</Panel>
+							<WrappingLabel FontSize="12" WidthStar="1" Bind="Text=text, Role=ink"/>
+						</StackPanel>
+					</Template>
+					<Template>
+						<WrappingLabel FontSize="12" Bind="Text=text, Role=ink"/>
+					</Template>
 				</StackPanel>
-			</Template>
-		</WrapPanel>
-	</StackPanel>
+				<StackPanel Name="PlannerCard.Foot" Orientation="Horizontal" Spacing="6" Margin="-6,0,0,0" Padding="0,10,10,35" Alpha="0">
+					<StackPanel Name="PlannerCard.Due" Alpha="0" VerticalAlignment="Center">
+						<Template When="isLate">
+							<Overlay Height="20" HorizontalAlignment="Left">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="Danger" Alpha="0.14"/>
+								<Label FontSize="12" Margin="8,0" Role="Danger" Bind="Text=text"/>
+							</Overlay>
+						</Template>
+						<Template When="isToday">
+							<Overlay Height="20" HorizontalAlignment="Left">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="Accent" Alpha="0.18"/>
+								<Label FontSize="12" FontStyle="Bold" Margin="8,0" Role="Ink" Bind="Text=text"/>
+							</Overlay>
+						</Template>
+						<Template>
+							<Overlay Height="20" HorizontalAlignment="Left">
+								<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRadius="10" Role="SubField"/>
+								<Label FontSize="12" Margin="8,0" Role="MutedInk" Bind="Text=text"/>
+							</Overlay>
+						</Template>
+					</StackPanel>
+					<WrapPanel Name="PlannerCard.Chips" Spacing="4" WidthStar="1" Alpha="0">
+						<Template>
+							<StackPanel Height="18" Padding="6,0" CornerRole="Control" Role="SubField">
+								<Label FontSize="12" FontStyle="Bold" VerticalPos="0.5" Role="Ink" Bind="Text=initials"/>
+							</StackPanel>
+						</Template>
+					</WrapPanel>
+					<StackPanel Name="PlannerCard.Progress" Hidden="true" Alpha="0" VerticalAlignment="Center">
+						<Template>
+							<StackPanel Orientation="Horizontal" Spacing="3" Height="20" Alpha="0">
+								<Icon Width="11" Height="11" Icon="list-task" Role="MutedInk" VerticalAlignment="Center"/>
+								<Label FontSize="12" Height="20" Role="MutedInk" Bind="Text=text"/>
+							</StackPanel>
+						</Template>
+					</StackPanel>
+				</StackPanel>
+			</StackPanel>
+			<StackPanel Name="PlannerCard.Tick" Width="16" Height="16" Margin="15,0,0,10" HorizontalAlignment="Left" VerticalAlignment="Top" HorizontalPos="0" VerticalPos="0" Alpha="0">
+				<Template When="isDone">
+					<Button Width="16" Height="16" CornerRadius="2" ColorHex="#000000" Bind="ColorHex=color">
+						<Icon Width="11" Height="11" Icon="check" Role="Surface" HitTestable="false"/>
+					</Button>
+				</Template>
+				<Template>
+					<Button Width="16" Height="16" CornerRadius="2" Role="MutedInk">
+						<Panel Width="13" Height="13" CornerRadius="1" Role="Surface" HitTestable="false"/>
+					</Button>
+				</Template>
+			</StackPanel>
+		</Overlay>
+	</Reveal>
 	<!-- round a card search found something in, and the picked hit's -->
 	<Ring Name="PlannerCard.Found" Hidden="true" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeRole="Accent" HitTestable="false"/>
 	<Ring Name="PlannerCard.FoundPicked" Hidden="true" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="3" EdgeRole="Accent" HitTestable="false"/>

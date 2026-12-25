@@ -2,6 +2,7 @@ using ArctisAurora.Core.Animation;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Text;
+using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
 
@@ -140,7 +141,7 @@ namespace ArctisAurora.Core.UI.Document
                 b.listLevel = 0;
                 b.listMarker = null;
                 b.listStart = null;
-                b.isChecked = false;
+                b.ClearTask();
             });
             SetCaret(Blocks()[index], 0);
             return true;
@@ -361,6 +362,7 @@ namespace ArctisAurora.Core.UI.Document
             {
                 b.listKind = kind;
                 b.isChecked = head == "[x] ";
+                if (b.isChecked && document.list.isList) b.done = NoteList.Stamp();
                 if (kind == ListKind.Bullet) b.listMarker = marker;
             });
             return true;
@@ -485,7 +487,7 @@ namespace ArctisAurora.Core.UI.Document
                 b.listLevel = 0;
                 b.listMarker = null;
                 b.listStart = null;
-                b.isChecked = false;
+                b.ClearTask();
             });
             return true;
         }
@@ -540,7 +542,7 @@ namespace ArctisAurora.Core.UI.Document
 
         // Ticks or unticks a sorted checklist item and moves it, with its sub-items, to where the
         // ticked and unticked items meet.
-        internal void SetCheckedSorted(int index, bool value)
+        internal void SetCheckedSorted(int index, bool value, DateTime? done)
         {
             List<BlockControl> blocks = Blocks();
             if (index < 0 || index >= blocks.Count) return;
@@ -562,7 +564,11 @@ namespace ArctisAurora.Core.UI.Document
             order.Insert(at < 0 ? order.Count : at, moved);
 
             int first = groups[0].start;
-            ReorderGroups(groups, order, fresh => fresh[index - first].isChecked = value);
+            ReorderGroups(groups, order, fresh =>
+            {
+                fresh[index - first].isChecked = value;
+                fresh[index - first].done = done;
+            });
         }
 
         // Re-sorts the sorted checklist a block sits in, nested ones included; true when anything moved.
@@ -653,17 +659,187 @@ namespace ArctisAurora.Core.UI.Document
             for (int k = 0; k < source.Count; k++)
             {
                 if (source[k] == first + k) continue;
-                BlockControl block = blocks[first + k];
-                block.slideFrom = drawnAt[k];
-                block.reveal = 1f;
-                if (block.parent == this && !sliding.Contains(block)) sliding.Add(block);
-                Animations.Tween(block, nameof(BlockControl.reveal), Vector4.Zero, slideSeconds, Curve.Ease(EaseKind.CubicOut),
-                    () => sliding.Remove(block));
+                Slide(blocks[first + k], drawnAt[k]);
             }
 
             int caretTo = source.IndexOf(caretAt);
             if (caretTo >= 0 && first + caretTo != caretAt) SetCaret(blocks[first + caretTo], caretOffset);
             return true;
+        }
+
+        // Slides a block to its place from where it was drawn.
+        private void Slide(BlockControl block, float from)
+        {
+            block.strikes = block.leaves = false;
+            block.slideFrom = from;
+            block.reveal = 1f;
+            if (block.parent == this && !sliding.Contains(block)) sliding.Add(block);
+            Animations.Tween(block, nameof(BlockControl.reveal), Vector4.Zero, slideSeconds, Curve.Ease(EaseKind.CubicOut),
+                () => sliding.Remove(block));
+        }
+        #endregion
+
+        #region ---- tasks ----
+        // the days over the archive's tasks, each above the block it was made for, and the zoom they were made at
+        private readonly List<(BlockControl block, TaskChipControl chip)> captions = new List<(BlockControl block, TaskChipControl chip)>();
+        private float captionZoom;
+
+        // the tasks' look is stale; whether any line has one
+        private bool tasksDirty = true;
+        private bool hasTasks;
+
+        // when a chip next changes by itself: a deadline's minute, or midnight
+        internal DateTime nextChange { get; private set; } = DateTime.MaxValue;
+
+        private const float strikeSeconds = 0.35f;
+        private const float leaveSeconds = 0.2f;
+
+        internal void TasksChanged()
+        {
+            tasksDirty = true;
+            InvalidateLayout();
+        }
+
+        // Gives each task of a list note its tick, colour and chip, and the archive its count and days.
+        private void ShowTasks()
+        {
+            tasksDirty = false;
+            NoteListSettings list = document.list;
+            if (!list.isList && !hasTasks) return;
+
+            hasTasks = list.isList;
+            for (int i = 0; i < captions.Count; i++)
+            {
+                captions[i].block.captionHeight = 0f;
+                captions[i].chip.Destroy();
+            }
+            captions.Clear();
+            captionZoom = zoom;
+
+            DateTime now = NoteList.clock();
+            nextChange = now.Date.AddDays(1);
+            string? color = list.colorHex;
+            NoteNode[] nodes = document.blocks;
+            int archive = list.isList ? NoteList.ArchiveAt(nodes) : -1;
+            int archiveEnd = archive < 0 ? -1 : NoteList.ArchiveEnd(nodes, archive);
+            bool isFolded = archive >= 0 && ((NoteBlock)nodes[archive]).folded;
+            int archived = 0;
+            for (int i = archive + 1; i < archiveEnd; i++)
+                if (NoteList.IsTask(nodes[i]) && !NoteList.IsSubTask(nodes, i)) archived++;
+
+            DateTime? captioned = null;
+            int at = 0;
+            int childCount = children.Count;
+            for (int c = 0; c < childCount && at < nodes.Length; c++)
+            {
+                if (NodeOf(children[c]) is not NoteNode node) continue;
+                while (at < nodes.Length && !ReferenceEquals(nodes[at], node)) at++;
+                if (at == nodes.Length) break;
+                int index = at++;
+                if (children[c] is not BlockControl block) continue;
+
+                TaskLook look = default;
+                if (index == archive) look = new TaskLook(false, false, null, new TaskChip(TaskChipKind.Count, archived.ToString(CultureInfo.InvariantCulture)));
+                else if (list.isList && NoteList.IsTask(node))
+                {
+                    NoteBlock task = block.note;
+                    bool isTop = index > archive && index < archiveEnd && !NoteList.IsSubTask(nodes, index);
+                    TaskChip chip = default;
+                    if (isTop && task.done is DateTime done && done.TimeOfDay > TimeSpan.Zero) chip = new TaskChip(TaskChipKind.DoneTime, DateFormats.Time(done));
+                    else if (!task.isChecked)
+                    {
+                        chip = TaskChip.Of(task.time, now);
+                        if (chip.kind != TaskChipKind.None && task.time.end > now && task.time.end < nextChange) nextChange = task.time.end;
+                    }
+                    look = new TaskLook(true, task.isChecked, color, chip);
+
+                    DateTime day = task.done?.Date ?? DateTime.MinValue;
+                    if (isTop && !isFolded && captioned != day)
+                    {
+                        captioned = day;
+                        Caption(block, DayName(day, now));
+                    }
+                }
+                block.ShowTask(look);
+            }
+        }
+
+        private void Caption(BlockControl block, string day)
+        {
+            TaskChipControl chip = new TaskChipControl(new TaskChip(TaskChipKind.Caption, day), zoom);
+            captions.Add((block, chip));
+            AddChild(chip);
+            chip.Measure(new Vector2(float.MaxValue, float.MaxValue));
+            block.captionHeight = chip.DesiredSize.Y + blockSpacing * zoom;
+            block.InvalidateLayout();
+        }
+
+        private static string DayName(DateTime day, DateTime now)
+        {
+            if (day == DateTime.MinValue) return "No date";
+            if (day == now.Date) return "Today";
+            return day == now.Date.AddDays(-1) ? "Yesterday" : DateFormats.DayMonth(day, day.Year != now.Year);
+        }
+
+        private void ArrangeCaptions(float textX)
+        {
+            for (int i = 0; i < captions.Count; i++)
+            {
+                (BlockControl block, TaskChipControl chip) = captions[i];
+                Vector2 size = chip.DesiredSize;
+                chip.Arrange(block.hidden ? LayoutRect.Empty : new LayoutRect(textX, block.arrangedRect.y - block.captionHeight, size.X, size.Y));
+            }
+        }
+
+        // Draws the line through a task just ticked; with left, then slides it out with what is nested under it and runs that.
+        internal void Strike(BlockControl block, Action? left)
+        {
+            block.strikes = true;
+            block.reveal = 1f;
+            Animations.Tween(block, nameof(BlockControl.reveal), Vector4.Zero, strikeSeconds, Curve.Ease(EaseKind.CubicOut), () =>
+            {
+                block.strikes = false;
+                if (left != null && !block.destroyed && block.isChecked) SlideOut(block, left);
+            });
+        }
+
+        private void SlideOut(BlockControl block, Action left)
+        {
+            NoteNode[] nodes = document.blocks;
+            int from = Array.IndexOf(nodes, block.note);
+            if (from < 0) return;
+
+            int end = NoteList.EndOf(nodes, from);
+            BlockControl[] going = new BlockControl[end - from];
+            for (int i = 0; i < going.Length; i++) going[i] = (BlockControl)ViewOf(nodes[from + i]);
+            for (int i = 0; i < going.Length; i++)
+            {
+                going[i].leaves = true;
+                going[i].reveal = 0f;
+                Animations.Tween(going[i], nameof(BlockControl.reveal), Vector4.One, leaveSeconds, Curve.Ease(EaseKind.CubicIn), i > 0 ? null : () =>
+                {
+                    left();
+                    for (int b = 0; b < going.Length; b++)
+                    {
+                        if (going[b].destroyed) continue;
+                        going[b].leaves = false;
+                        going[b].reveal = 0f;
+                    }
+                });
+            }
+        }
+
+        // Runs a change and slides the blocks in view from where they were to where it leaves them.
+        internal void SlideThrough(Action change)
+        {
+            LayoutRect view = arrange.clip;
+            List<(BlockControl block, float y)> seen = new List<(BlockControl block, float y)>(32);
+            for (int i = 0; i < blockControls.Count; i++)
+                if (blockControls[i] is BlockControl { hidden: false, leaves: false } block && block.arrangedRect.Overlaps(view)) seen.Add((block, block.arrangedRect.y));
+
+            change();
+            for (int i = 0; i < seen.Count; i++)
+                if (!seen[i].block.destroyed) Slide(seen[i].block, seen[i].y);
         }
         #endregion
     }

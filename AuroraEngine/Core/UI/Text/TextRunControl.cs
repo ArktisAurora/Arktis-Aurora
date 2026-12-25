@@ -242,6 +242,9 @@ namespace ArctisAurora.Core.UI.Text
 
         protected virtual bool Wraps => true;
 
+        // how much of the whole text a line runs through, 0 to 1
+        protected virtual float Struck => 0f;
+
         public TextRunControl() : this(new TextRunData()) { }
 
         // A run laid out over string and spans that live elsewhere.
@@ -837,6 +840,7 @@ namespace ArctisAurora.Core.UI.Text
             string s = shortened ?? text ?? string.Empty;
             float started = visual.effectStart;
             float alpha = this.alpha;
+            float struckChars = Struck * s.Length;
 
             foreach (TextLine line in _layout.lines)
             {
@@ -858,7 +862,9 @@ namespace ArctisAurora.Core.UI.Text
                     FontAsset font = runStyle.font;
                     uint effect = runStyle.effect;
                     float stagger = Effects.Stagger(effect);
-                    bool underline = runStyle.underline, strike = runStyle.strike;
+                    bool underline = runStyle.underline;
+                    float strike = runStyle.strike ? 1f
+                        : struckChars > segment.charStart && segment.charCount > 0 ? MathF.Min(1f, (struckChars - segment.charStart) / segment.charCount) : 0f;
                     uint highlight = runStyle.highlight != 0 ? runStyle.highlight
                         : runStyle.code ? Palettes.Surface(palette ?? Palettes.Default, PaletteRole.SubField) : 0u;
                     float segmentX = pen;
@@ -960,8 +966,8 @@ namespace ArctisAurora.Core.UI.Text
                     float weight = MathF.Max(1f, run.fontSize * decorationWeight);
                     if (underline)
                         WriteRect(quads, segmentX, baselineY + run.fontSize * underlineDrop, pen - segmentX, weight, paint, alpha, z, clip, gradientRect);
-                    if (strike)
-                        WriteRect(quads, segmentX, baselineY - run.fontSize * strikeRise - weight * 0.5f, pen - segmentX, weight, paint, alpha, z, clip, gradientRect);
+                    if (strike > 0f)
+                        WriteRect(quads, segmentX, baselineY - run.fontSize * strikeRise - weight * 0.5f, (pen - segmentX) * strike, weight, paint, alpha, z, clip, gradientRect);
 
                     if (effect != 0)
                         WorkScheduler.RequestFrameAt(started + (segment.charStart + segment.charCount - run.charStart) * stagger + Effects.Duration(effect));

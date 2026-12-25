@@ -28,7 +28,7 @@ namespace ArctisAurora.Core.UI
         Doc, Sheet, Planner, Tex, Graph, Folder,
         DocShade, SheetShade, PlannerShade, TexShade, GraphShade, FolderShade,
         DocInk, SheetInk, PlannerInk, TexInk, GraphInk, FolderInk,
-        Drained, DrainedLine
+        Drained, DrainedLine, Lost
     }
 
     // Which palette radius a control takes. TabEnd rounds only the top right.
@@ -139,6 +139,9 @@ namespace ArctisAurora.Core.UI
         [A_XSDElementProperty("DrainedLine", "UI", "Outline of a control that cannot be used, as a hex code. The default set for the ground when left out.")]
         public string drainedLine = "";
 
+        [A_XSDElementProperty("Lost", "UI", "A tool whose result the open file's format cannot keep, as a hex code. The default set for the ground when left out.")]
+        public string lost = "";
+
         [A_XSDElementProperty("FolderSwatch", "UI")]
         public List<FolderSwatch> swatches = new List<FolderSwatch>();
 
@@ -146,6 +149,7 @@ namespace ArctisAurora.Core.UI
         {
             drained = element.Attribute("Drained")?.Value ?? "";
             drainedLine = element.Attribute("DrainedLine")?.Value ?? "";
+            lost = element.Attribute("Lost")?.Value ?? "";
             for (int i = 0; i < attributes.Length; i++)
                 hex[i] = element.Attribute(attributes[i])?.Value ?? "";
 
@@ -279,7 +283,7 @@ namespace ArctisAurora.Core.UI
 
         // block layout: surfaces × states, ink and muted ink per surface, the two raw inks,
         // the edge accent, the ground's ink stepped once, the four code colours, the idle accent,
-        // the file kinds' fills, shades and inks, each folder swatch's four parts, then the drained ink and line
+        // the file kinds' fills, shades and inks, each folder swatch's four parts, then the drained ink and line and the lost ink
         public const int swatchCount = 8;
         private const uint swatchParts = 4;
         private const uint surfaceCount = 8;
@@ -293,7 +297,7 @@ namespace ArctisAurora.Core.UI
         private const uint fileKindBase = idleAccentSlot + 1;
         private const uint swatchBase = fileKindBase + KindColours.kindCount * 3;
         private const uint drainedBase = swatchBase + swatchCount * swatchParts;
-        internal const uint blockSize = drainedBase + 2;
+        internal const uint blockSize = drainedBase + 3;
 
         // how far a fill darkens into its shade, and a swatch's into its pocket, when the palette names none
         private const float shadeDepth = 0.35f;
@@ -459,7 +463,7 @@ namespace ArctisAurora.Core.UI
         // A file kind role's slot: a fill, a shade or an ink.
         public static uint FileKind(PaletteDefinition palette, PaletteRole role) => palette.firstSlot + fileKindBase + (uint)(role - PaletteRole.Doc);
 
-        // The slot of the ink or the outline of a control that cannot be used.
+        // The slot of the ink or the outline of a control that cannot be used, or the ink of one whose result is lost.
         public static uint Drained(PaletteDefinition palette, PaletteRole role) => palette.firstSlot + drainedBase + (uint)(role - PaletteRole.Drained);
 
         // A folder swatch's slot: its fill, shade, ink or pocket tone.
@@ -734,6 +738,7 @@ namespace ArctisAurora.Core.UI
 
             Put(new Vector4(Control.HexToRGB(string.IsNullOrEmpty(palette.drained) ? defaults.drained : palette.drained), 1f));
             Put(new Vector4(Control.HexToRGB(string.IsNullOrEmpty(palette.drainedLine) ? defaults.drainedLine : palette.drainedLine), 1f));
+            Put(new Vector4(Control.HexToRGB(string.IsNullOrEmpty(palette.lost) ? defaults.lost : palette.lost), 1f));
         }
 
         // The palette's own swatch of a name that names a fill; null when it leaves the swatch out.

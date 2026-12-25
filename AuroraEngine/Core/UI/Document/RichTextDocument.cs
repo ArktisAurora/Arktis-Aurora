@@ -43,6 +43,27 @@ namespace ArctisAurora.Core.UI.Document
         [A_XSDElementProperty("Frontmatter", "UI", "A Markdown note's metadata block as written, delimiter lines included.")]
         public string? frontmatter;
 
+        // the list mark and its settings
+        public NoteListSettings list;
+
+        [A_XSDElementProperty("List", "UI", "Whether the note is a list: its checklist items are tasks.")]
+        public bool isList { get => list.isList; set => list = list with { isList = value }; }
+
+        [A_XSDElementProperty("Show", "UI", "How the list shows in the app calendar: Always or Dated.")]
+        public string? listShow { get => list.show; set => list = list with { show = value }; }
+
+        [A_XSDElementProperty("Depth", "UI", "How far down the list's tasks reach the app calendar: List, a level number or All.")]
+        public string? listDepth { get => list.depth; set => list = list with { depth = value }; }
+
+        [A_XSDElementProperty("OnTop", "UI", "The weekdays the list goes first on, such as Mon Tue.")]
+        public string? listOnTop { get => list.onTop; set => list = list with { onTop = value }; }
+
+        [A_XSDElementProperty("Archive", "UI", "When a done task moves to the archive: Ticked or EndOfDay.")]
+        public string? listArchive { get => list.archive; set => list = list with { archive = value }; }
+
+        [A_XSDElementProperty("Color", "UI", "The colour the list's tasks are drawn in, #RRGGBB.")]
+        public string? listColor { get => list.color; set => list = list with { color = value }; }
+
         // source text: its code language, line ending and byte-order mark, kept for the save
         public string? sourceLanguage;
         public string sourceNewline = "\n";
@@ -391,7 +412,7 @@ namespace ArctisAurora.Core.UI.Document
             InsertAfter(block, [tail]);
 
             DocumentAddress start = new DocumentAddress(at.block, offset);
-            Raise(NoteChangeKind.Spans, at.block);
+            Raise(offset == 0 ? NoteChangeKind.Kind : NoteChangeKind.Spans, at.block);
             Raise(NoteChangeKind.Inserted, at.block + 1, at: start, caret: new DocumentAddress(at.block + 1, 0));
         }
 
@@ -404,6 +425,7 @@ namespace ArctisAurora.Core.UI.Document
             NoteBlock head = flat[at.block];
             NoteBlock tail = flat[at.block + 1];
 
+            if (head.run.Length == 0 && tail.run.Length > 0) head.TakeTask(tail);
             head.run.AppendSpans(tail.run.spans, tail.run.text ?? string.Empty);
             head.seal ??= tail.seal;
             Detach(tail);
@@ -654,6 +676,12 @@ namespace ArctisAurora.Core.UI.Document
             Raise(NoteChangeKind.Properties, 0);
         }
 
+        public void SetList(in NoteListSettings value)
+        {
+            list = value;
+            Raise(NoteChangeKind.List, 0);
+        }
+
         public void SetReadOnly(bool value)
         {
             readOnly = value;
@@ -671,6 +699,7 @@ namespace ArctisAurora.Core.UI.Document
             modified = from.modified;
             readOnly = from.readOnly;
             frontmatter = from.frontmatter;
+            list = from.list;
             Raise(NoteChangeKind.Replaced, 0);
         }
         #endregion
@@ -695,6 +724,9 @@ namespace ArctisAurora.Core.UI.Document
 
         // autosave, for a session NoteSessions holds
         internal NoteFileSync? sync;
+
+        // whether the user was told that the file's format drops an edit
+        internal bool warnedLost;
 
         public DocumentEditSession(RichTextDocument document, string path)
         {
@@ -744,6 +776,8 @@ namespace ArctisAurora.Core.UI.Document
                 session = new DocumentEditSession(RichTextDocument.Load(path, key), path);
                 session.sync = new NoteFileSync(session);
                 open[path] = session;
+                LinkedStep.Adopt(path, session.undo, session.document);
+                if (NoteList.Sweep(session.document, null)) session.MarkDirty();
             }
 
             session.views++;
@@ -1080,6 +1114,16 @@ namespace ArctisAurora.Core.UI.Document
 
             if (landscape) mm = new Vector2(mm.Y, mm.X);
             return mm * PxPerMm;
+        }
+
+        // the least width and height of a page's text, mm
+        private const float leastText = 10f;
+
+        // Whether the margins leave room for text.
+        internal bool HasTextRoom()
+        {
+            Vector2 mm = SizePx() / PxPerMm;
+            return mm.X - marginLeft - marginRight >= leastText && mm.Y - marginTop - marginBottom >= leastText;
         }
 
         public PageLayout Clone() => (PageLayout)MemberwiseClone();

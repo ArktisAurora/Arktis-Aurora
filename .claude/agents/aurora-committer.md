@@ -32,6 +32,10 @@ You have no Edit or Write. You never change a tracked file — you only stage an
 
 - `git status` shows a merge, rebase, cherry-pick or revert in progress
 - nothing to commit
+- `git var GIT_AUTHOR_IDENT` or `git var GIT_COMMITTER_IDENT` fails, or names Claude or `noreply@anthropic.com`,
+  in any dirty repository — commits belong to the person working; never set or guess an identity
+- a dirty repository that has a `main-features-dev` branch is on another branch (a worktree under
+  `.claude/worktrees/` is exempt)
 - an untracked path looks like it should never be tracked: `bin/`, `obj/`, `*.dll`, `*.pdb`, `*.log`,
   crash dumps, screen captures, `uitree.axml` or anything else a running app dumps
 - a hook fails — report its output verbatim, do not retry around it
@@ -110,7 +114,7 @@ Any `FAIL-` line: fix the message and run the check again. Then, in each dirty r
 
 ```bash
 git add -A
-git -c user.name=NexerG -c user.email=68482683+NexerG@users.noreply.github.com commit -F "$msg"
+git commit -F "$msg"
 git log -1 --format=%B | grep -iE 'co-authored-by|generated with' && echo FAIL-TRAILER-COMMITTED
 git status --porcelain
 ```

@@ -5,7 +5,7 @@
   <xs:import schemaLocation="InputTypeSchema.xsd" namespace="http://arctisaurora/AuroraInputTypes" />
   <xs:import schemaLocation="UITypeSchema.xsd" namespace="http://arctisaurora/AuroraUITypes" />
   <xs:simpleType name="Settings">
-    <xs:union memberTypes="types:WeekDay types:ClockFormat types:DateOrder types:SettingScope types:LogLevel types:CaptureMode types:WindowMode types:CloseAction types:CheckedEnd" />
+    <xs:union memberTypes="types:WeekDay types:ClockFormat types:DateOrder types:CalendarSpan types:SettingScope types:LogLevel types:CaptureMode types:WindowMode types:CloseAction types:CheckedEnd" />
   </xs:simpleType>
   <xs:attributeGroup name="CaptureRoot.Attributes">
     <xs:attributeGroup ref="types:Setting.Attributes" />
@@ -318,6 +318,59 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:Setting.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:attributeGroup name="CalendarList.Attributes">
+    <xs:attribute name="Path" type="xs:string" />
+  </xs:attributeGroup>
+  <xs:element name="CalendarList" type="types:CalendarList" />
+  <xs:complexType name="CalendarList">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:CalendarList.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="CalendarLists.Attributes">
+    <xs:attribute name="NewTasks" type="xs:string" />
+    <xs:attribute name="Span" type="types:CalendarSpan" />
+    <xs:attribute name="ListsWidth" type="xs:float" />
+    <xs:attribute name="DayWidth" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="CalendarLists" type="types:CalendarLists" />
+  <xs:group name="CalendarEntry.Children">
+    <xs:choice>
+      <xs:element name="CalendarList" type="types:CalendarList" />
+    </xs:choice>
+  </xs:group>
+  <xs:complexType name="CalendarLists">
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:CalendarEntry.Children" />
+    </xs:sequence>
+    <xs:attributeGroup ref="types:CalendarLists.Attributes" />
+  </xs:complexType>
+  <xs:simpleType name="CalendarSpan">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Day" />
+      <xs:enumeration value="Week" />
+      <xs:enumeration value="Month" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:attributeGroup name="OutsideTick.Attributes">
+    <xs:attribute name="Id" type="xs:string" />
+    <xs:attribute name="IsTicked" type="xs:boolean" />
+  </xs:attributeGroup>
+  <xs:element name="OutsideTick" type="types:OutsideTick" />
+  <xs:complexType name="OutsideTick">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:OutsideTick.Attributes" />
+  </xs:complexType>
+  <xs:element name="OutsideTicks" type="types:OutsideTicks" />
+  <xs:group name="OutsideTick.Children">
+    <xs:choice>
+      <xs:element name="OutsideTick" type="types:OutsideTick" />
+    </xs:choice>
+  </xs:group>
+  <xs:complexType name="OutsideTicks">
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:OutsideTick.Children" />
+    </xs:sequence>
+  </xs:complexType>
   <xs:attributeGroup name="DocumentSettings.Attributes">
     <xs:attribute name="StampModified" type="xs:boolean" />
   </xs:attributeGroup>
@@ -345,6 +398,12 @@
     <xs:attribute name="PropertiesOpen" type="xs:boolean" />
     <xs:attribute name="AsXml" type="xs:boolean" />
     <xs:attribute name="Folded" type="xs:string" />
+    <xs:attribute name="ListView" type="xs:string" />
+    <xs:attribute name="ListZoom" type="xs:int" />
+    <xs:attribute name="ListSpan" type="xs:int" />
+    <xs:attribute name="ListDay" type="xs:int" />
+    <xs:attribute name="ListScrollX" type="xs:float" />
+    <xs:attribute name="ListScrollY" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="SessionTab" type="types:SessionTab" />
   <xs:complexType name="SessionTab">
@@ -402,7 +461,6 @@
     <xs:attribute name="Maximized" type="xs:boolean" />
     <xs:attribute name="Pinned" type="xs:boolean" />
     <xs:attribute name="Ribbon" type="xs:string" />
-    <xs:attribute name="Inspector" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="SessionWindow" type="types:SessionWindow" />
   <xs:group name="ISessionWindowChild.Children">
@@ -498,6 +556,8 @@
       <xs:element name="UI" type="types:UI" />
       <xs:element name="Fonts" type="types:Fonts" />
       <xs:element name="Sheets" type="types:Sheets" />
+      <xs:element name="CalendarLists" type="types:CalendarLists" />
+      <xs:element name="OutsideTicks" type="types:OutsideTicks" />
       <xs:element name="DocumentSettings" type="types:DocumentSettings" />
       <xs:element name="Session" type="types:Session" />
       <xs:element name="Threading" type="types:Threading" />

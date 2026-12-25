@@ -9,6 +9,7 @@ using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Search;
 using ArctisAurora.Core.UI.Text;
 using Image = Arctis.Imaging.Image;
 using System.Numerics;
@@ -66,6 +67,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
         // what the editing bar's tools do here, made the first time a bar asks
         public BarFunctions? bar => field ??= new SheetBar(this);
+
+        CaretPlace IFileEditor.place => sheet != null && !bare ? CaretPlace.Cell(activeRow, activeColumn, sheet.page.name) : default;
 
         [A_XSDElementProperty("Bare", "UI", "Shows the cells alone: no formula bar, headers, page tabs or selection.")]
         public bool bare
@@ -249,7 +252,7 @@ namespace ArctisAurora.Core.UI.Sheets
             if (editing) sheet!.field.Commit();
 
             SheetPage page = document.pages[index];
-            string name = Path.GetFileName(path)[..^SheetDocument.extension.Length];
+            string name = SheetBook.BaseName(path);
             string target = Path.Combine(Path.GetDirectoryName(path)!, $"{name} - {page.name}{SheetCsv.extension}");
             SheetCsv.Export(page, target);
             return target;
@@ -497,6 +500,13 @@ namespace ArctisAurora.Core.UI.Sheets
             action();
         }
 
+        // Runs onText on the formula box while it is typed in, else onCells on the grid.
+        internal void OnText(Action onText, Action onCells)
+        {
+            if (formula.isEditing) onText();
+            else On(onCells);
+        }
+
         public void FocusFormula()
         {
             if (sheet != null && !editing) UIEngine.SetActiveControl(formula);
@@ -573,6 +583,42 @@ namespace ArctisAurora.Core.UI.Sheets
                 edit.Redo();
                 undo.Push(edit);
             }
+        }
+
+        // The width every selected column has, or the height every selected row has; null when they differ.
+        internal float? BandSize(bool column)
+        {
+            if (sheet == null) return null;
+
+            (int top, int left, int bottom, int right) = Range();
+            int first = column ? left : top;
+            int last = column ? right : bottom;
+            float size = column ? sheet.page.ColumnWidth(first) : sheet.page.RowHeight(first);
+            for (int i = first + 1; i <= last; i++)
+                if ((column ? sheet.page.ColumnWidth(i) : sheet.page.RowHeight(i)) != size) return null;
+
+            return size;
+        }
+
+        // One undo step giving every selected column a width, or every selected row a height, in pixels at 100% zoom.
+        internal void SetBandSize(bool column, float size)
+        {
+            if (editing || sheet == null) return;
+
+            (int top, int left, int bottom, int right) = Range();
+            int last = column ? right : bottom;
+            float kept = MathF.Max(sheet.minBandSize, size);
+            Dictionary<int, float> bands = column ? sheet.page.columnWidths : sheet.page.rowHeights;
+            using (undo.Begin(column ? "Column width" : "Row height"))
+                for (int i = column ? left : top; i <= last; i++)
+                {
+                    float? before = bands.TryGetValue(i, out float own) ? own : null;
+                    if (before == kept) continue;
+
+                    SheetBandEdit edit = new SheetBandEdit(document, sheet.page, column, i, before, kept);
+                    edit.Redo();
+                    undo.Push(edit);
+                }
         }
 
         // Adds rows and columns past the far edges of a fixed page.
@@ -726,42 +772,12 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly HashSet<long> foundCells = new HashSet<long>();
         private long pickedCell = -1;
 
-        // Each page's name, then its cells as typed; a formula only by its result, and only once it is marked for that.
         FindPiece[] IFindable.Pieces()
         {
             if (piecesVersion == version) return pieces;
 
             piecesVersion = version;
-            List<FindPiece> read = new List<FindPiece>(pieces.Length + 16);
-            HashSet<long> covered = new HashSet<long>();
-            for (int p = 0; p < document.pages.Count; p++)
-            {
-                SheetPage page = document.pages[p];
-                read.Add(new FindPiece(page.name, page, p, -1, FindPart.Name));
-                covered.Clear();
-                for (int l = page.layers.Count - 1; l >= 0; l--)
-                {
-                    SheetLayer layer = page.layers[l];
-                    if (!layer.visible) continue;
-
-                    foreach ((long key, SheetCell cell) in layer.cells)
-                    {
-                        if (page.layers.Count > 1 && !covered.Add(key)) continue;
-                        if (!SheetFormula.IsFormula(cell.raw))
-                        {
-                            read.Add(new FindPiece(cell.raw, page, p, key));
-                            continue;
-                        }
-
-                        SheetFormat format = page.Format(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key));
-                        if (!format.isFindable) continue;
-
-                        string? shown = SheetBook.calc.Value(page, SheetDocument.RowOf(key), SheetDocument.ColumnOf(key)).Display(format.number);
-                        if (shown != null) read.Add(new FindPiece(shown, page, p, key, FindPart.Result));
-                    }
-                }
-            }
-            return pieces = read.ToArray();
+            return pieces = DocumentPieces.Of(document, true);
         }
 
         string IFindable.WhereOf(in FindPiece piece) =>
@@ -808,45 +824,10 @@ namespace ArctisAurora.Core.UI.Sheets
             if (piece.part != FindPart.Name) Select(SheetDocument.RowOf(piece.place), SheetDocument.ColumnOf(piece.place), false);
         }
 
-        // Each layer's cells are one edit, and all of them one step.
         void IFindable.Replace(FindResult result, ReadOnlySpan<int> hits, string replacement)
         {
             if (editing) sheet!.field.Commit();
-
-            List<(SheetPage page, SheetLayer layer, List<(int, int, string?, string?)> cells)> edits = new List<(SheetPage, SheetLayer, List<(int, int, string?, string?)>)>(2);
-            for (int i = 0; i < hits.Length;)
-            {
-                int first = i;
-                int index = result.hits[hits[i]].piece;
-                while (i < hits.Length && result.hits[hits[i]].piece == index) i++;
-
-                FindPiece piece = result.pieces[index];
-                if (piece.IsFixed) continue;
-
-                SheetPage page = (SheetPage)piece.holder;
-                int row = SheetDocument.RowOf(piece.place);
-                int column = SheetDocument.ColumnOf(piece.place);
-                SheetLayer? layer = page.layers.FindLast(l => l.visible && l.cells.ContainsKey(piece.place));
-                if (layer == null) continue;
-
-                string after = result.Replaced(hits[first..i], replacement);
-                int at = edits.FindIndex(edit => edit.layer == layer);
-                if (at < 0)
-                {
-                    at = edits.Count;
-                    edits.Add((page, layer, new List<(int, int, string?, string?)>()));
-                }
-                edits[at].cells.Add((row, column, layer.Get(row, column), after.Length == 0 ? null : after));
-            }
-            if (edits.Count == 0) return;
-
-            using (undo.Begin("Replace"))
-                foreach ((SheetPage page, SheetLayer layer, List<(int, int, string?, string?)> cells) in edits)
-                {
-                    SheetCellEdit edit = new SheetCellEdit(document, page, layer, cells);
-                    edit.Redo();
-                    undo.Push(edit);
-                }
+            using (undo.Begin("Replace")) DocumentPieces.Replace(document, undo, result, hits, replacement);
         }
 
         void IFindable.TakeFocus()

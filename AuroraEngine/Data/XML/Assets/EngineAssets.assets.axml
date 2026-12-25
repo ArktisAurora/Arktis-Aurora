@@ -29,6 +29,7 @@
 	<Asset Type="UIDocumentAsset" Name="controls" Source="XML/Documents/UI/Controls.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="console"  Source="XML/Documents/UI/Console.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="confirm"      Source="XML/Documents/UI/Confirm.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="close-prompt" Source="XML/Documents/UI/ClosePrompt.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="note-name"    Source="XML/Documents/UI/NoteName.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="password"     Source="XML/Documents/UI/Password.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="recovery-key" Source="XML/Documents/UI/RecoveryKey.ui.axml"/>
@@ -39,12 +40,12 @@
 	<Asset Type="UIDocumentAsset" Name="planner-category" Source="XML/Documents/UI/PlannerCategory.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="link-suggest"     Source="XML/Documents/UI/LinkSuggest.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="command-list"     Source="XML/Documents/UI/CommandList.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="task-time"        Source="XML/Documents/UI/TaskTime.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="note-properties"  Source="XML/Documents/UI/NoteProperties.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="locked-file"      Source="XML/Documents/UI/LockedFile.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="tex-editor"       Source="XML/Documents/UI/TexEditor.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="sheet-editor"     Source="XML/Documents/UI/SheetEditor.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-editor"   Source="XML/Documents/UI/PlannerEditor.ui.axml"/>
-	<Asset Type="UIDocumentAsset" Name="planner-tools"    Source="XML/Documents/UI/PlannerTools.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="text-size"        Source="XML/Documents/UI/TextSize.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="gantt"            Source="XML/Documents/UI/Gantt.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="calendar"         Source="XML/Documents/UI/Calendar.ui.axml"/>

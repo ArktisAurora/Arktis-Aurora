@@ -48,7 +48,7 @@ namespace ArctisAurora.Core.UI
             if (root == null) return;
 
             root.scale = For(window);
-            if (root.minWidth > 0f) window.os.SetLeastWidth((int)MathF.Ceiling(root.minWidth * root.scale));
+            window.os.SetLeastWidth((int)MathF.Ceiling(root.minWidth * root.scale));
             root.FitTo(window.os.windowSize);
         }
 

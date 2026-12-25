@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<TestSuite xmlns="http://arctisaurora/AuroraTestTypes"
+		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
+	<Test Action="VaultIndex.Reopens" Timeout="60000"/>
+	<Test Action="VaultIndex.Mends" Timeout="60000"/>
+	<Test Action="VaultIndex.SkipsLocked" Timeout="60000"/>
+	<Test Action="VaultIndex.Tidies" Timeout="60000"/>
+	<Test Action="VaultIndex.Narrows" Timeout="60000"/>
+	<Test Action="VaultIndex.Ranks" Timeout="60000"/>
+</TestSuite>

@@ -71,8 +71,9 @@ namespace ArctisAurora.Core.UI.Controls
     [A_XSDType("CommandBox", "UI")]
     public sealed class CommandBoxControl : TextBoxControl
     {
-        // How the host finds files and folders by name; it hands them back on the main thread, again when more were read.
-        public static Action<string, Action<CommandItem[]>>? findFiles;
+        // How the host finds files and folders by name; it hands them back on the main thread, again when more were
+        // read, and says whether these are the last.
+        public static Action<string, Action<CommandItem[], bool>>? findFiles;
 
         // the box whose list is open
         private static CommandBoxControl? open;
@@ -98,8 +99,9 @@ namespace ArctisAurora.Core.UI.Controls
         private (ContextMenuButton button, string place, int score)[] entries = Array.Empty<(ContextMenuButton, string, int)>();
         private int entryCount;
 
-        // whether the query's files are still to come, and whether Enter was pressed before them
+        // whether the query's files are still to come, or more of them, and whether Enter was pressed before them
         private bool isWaiting;
+        private bool isPartial;
         private bool takesWhenFound;
 
         private readonly List<(ContextMenuButton button, string place)> buttons = new List<(ContextMenuButton, string)>(32);
@@ -171,6 +173,7 @@ namespace ArctisAurora.Core.UI.Controls
             files = Array.Empty<CommandItem>();
             entryCount = 0;
             isWaiting = false;
+            isPartial = false;
             takesWhenFound = false;
             edgeRole = restEdge;
             if (open == this) ContextMenus.Close();
@@ -187,23 +190,30 @@ namespace ArctisAurora.Core.UI.Controls
             if (query.Length == 0) files = Array.Empty<CommandItem>();
 
             isWaiting = query.Length > 0 && findFiles != null;
+            isPartial = false;
             Show();
-            if (isWaiting) findFiles!(query, found => Found(query, found));
+            if (isWaiting) findFiles!(query, (found, isFinal) => Found(query, found, isFinal));
         }
 
-        private void Found(string query, CommandItem[] found)
+        private void Found(string query, CommandItem[] found, bool isFinal)
         {
             if (destroyed || !isEditing || text.Trim() != query) return;
 
+            // a highlight moved onto a menu entry stays on it
+            if (highlight > 0 && highlight >= files.Length) highlight += found.Length - files.Length;
             files = found;
             isWaiting = false;
+            isPartial = !isFinal;
             highlight = Math.Clamp(highlight, 0, Math.Max(0, Count - 1));
             Show();
 
-            bool takes = takesWhenFound && Count > 0;
-            takesWhenFound = false;
+            bool takes = takesWhenFound && CanTake;
+            if (takes || isFinal) takesWhenFound = false;
             if (takes) Commit();
         }
+
+        // Whether Enter takes the highlighted row now: a file is listed, the highlight was moved, or no more files come.
+        private bool CanTake => !isWaiting && Count > 0 && (!isPartial || files.Length > 0 || highlight > 0);
 
         // The menu entries closest to the query, equal ones in their menus' order.
         private void MatchEntries(string query)
@@ -292,13 +302,13 @@ namespace ArctisAurora.Core.UI.Controls
         #region ---- taking ----
         private void Entered()
         {
-            if (!isWaiting && Count > 0)
+            if (CanTake)
             {
                 Take(highlight);
                 return;
             }
 
-            takesWhenFound = isWaiting;
+            takesWhenFound = isWaiting || isPartial;
             Focus();
         }
 
@@ -307,25 +317,35 @@ namespace ArctisAurora.Core.UI.Controls
         {
             if (open is not CommandBoxControl box || !ItemList.TryItem(UIEngine.pressTarget, out CommandRow row)) return;
 
-            Engine.Post(() => { if (open == box && row.index < box.Count) box.Take(row.index); });
+            if (row.index < 0 || row.index >= box.Count) return;
+
+            Action take = box.TakeOf(row.index);
+            Engine.Post(() => { if (open == box) take(); });
         }
 
-        // Opens a file or folder in the box's window, or runs a menu entry on what had the focus.
-        private void Take(int index)
+        private void Take(int index) => TakeOf(index)();
+
+        // What taking a row does: opens its file or folder in the box's window, or runs its menu entry on what had the focus.
+        private Action TakeOf(int index)
         {
-            RenderWindow window = UIEngine.WindowOf(this);
             if (index < files.Length)
             {
                 CommandItem item = files[index];
-                Empty();
-                UIEngine.SetActiveControl(this);
-                item.run(window);
-                return;
+                return () =>
+                {
+                    RenderWindow window = UIEngine.WindowOf(this);
+                    Empty();
+                    UIEngine.SetActiveControl(this);
+                    item.run(window);
+                };
             }
 
             ContextMenuButton button = entries[index - files.Length].button;
-            GiveBack();
-            button.action?.Invoke();
+            return () =>
+            {
+                GiveBack();
+                button.action?.Invoke();
+            };
         }
         #endregion
     }

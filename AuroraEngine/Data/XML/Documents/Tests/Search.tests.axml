@@ -4,6 +4,8 @@
 		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
 	<Test Action="Search.NameOrder"/>
 	<Test Action="Search.NamesFollowDisk"/>
+	<Test Action="Search.NamesDotRename"/>
+	<Test Action="Search.NamesReadAgain"/>
 	<Test Action="Search.Folding"/>
 	<Test Action="Search.Switches"/>
 	<Test Action="Search.Patterns"/>

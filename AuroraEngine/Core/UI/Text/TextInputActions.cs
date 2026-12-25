@@ -4,6 +4,7 @@ using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Tex;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
@@ -79,7 +80,11 @@ namespace ArctisAurora.Core.UI.Text
             }
 
             ITextField nextBox = Box();
-            if (nextBox == null) return;
+            if (nextBox == null)
+            {
+                if (PlannerActions.Editor() != null) input.Clear();
+                return;
+            }
 
             while (input.Count > 0)
                 nextBox.WriteChar(input.Dequeue());
@@ -141,7 +146,10 @@ namespace ArctisAurora.Core.UI.Text
             for (ArctisAurora.Core.UI.Control control = UIEngine.activeControl;
                  control != null;
                  control = control.parent as ArctisAurora.Core.UI.Control)
+            {
+                if (control is PlannerEditorControl) return;
                 if (control is IClipboardTarget target && request(target)) return;
+            }
         }
 
         [A_XSDActionDependency("Text.NewBlock", "Input", "Splits the caret's block in two, or commits a standalone field")]
@@ -366,6 +374,13 @@ namespace ArctisAurora.Core.UI.Text
         public static void EditFormula() => Editor()?.EditFormula();
         #endregion
 
+        [A_XSDActionDependency("List.Deadline", "Input", "Opens the times of the caret's task in a list note")]
+        public static void TaskDeadline()
+        {
+            DocumentEditorControl? editor = Editor();
+            Engine.Post(() => { if (editor?.destroyed == false) editor.OpenTaskTime(); });
+        }
+
         #region ---- tables ----
         [A_XSDActionDependency("Table.Insert", "Input", "Inserts a 3x3 table after the caret's paragraph")]
         public static void InsertTable() => Editor()?.InsertTable();
@@ -407,7 +422,7 @@ namespace ArctisAurora.Core.UI.Text
         public static void DeleteColumn() => Editor()?.ChangeTable("Delete column", d => d.DeleteTableColumn());
 
         [A_XSDActionDependency("Table.MergeRight", "Input", "Merges the caret's cell with the next one in its row")]
-        public static void MergeCellRight() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellRight());
+        public static void MergeCellRight() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellRight(), "merged cells");
 
         [A_XSDActionDependency("Table.Split", "Input", "Splits the caret's merged cell back into single cells")]
         public static void SplitCell() => Editor()?.ChangeTable("Split cell", d => d.SplitTableCell());
@@ -596,7 +611,7 @@ namespace ArctisAurora.Core.UI.Text
                  control != null;
                  control = control.parent as ArctisAurora.Core.UI.Control)
             {
-                if (control is ITextField { isEditing: true }) return null;
+                if (control is ITextField { isEditing: true } or PlannerEditorControl) return null;
                 if (control is DocumentEditorControl editor) return editor;
             }
 

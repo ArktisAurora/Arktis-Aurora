@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.Search;
 using ArctisAurora.EngineWork;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -71,6 +72,7 @@ namespace ArctisAurora.Core.Security
                 PasswordSlot(password, key), RecoverySlot(recovery, key));
             WriteLock(vault, file);
             Use(vault, key);
+            VaultIndex.Lock(vault);
         }
 
         // The master key when the secret is the password or the recovery key; null when it is neither. Safe off the main thread.

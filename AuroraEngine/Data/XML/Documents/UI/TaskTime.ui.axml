@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TaskTimePopup: a note task's start and end. An end alone is a deadline. -->
+<StackPanel Width="252" Spacing="4" HorizontalAlignment="Stretch">
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Start" FontSize="14" Role="MutedInk" HitTestable="false" Width="72" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="Start" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+		<Label Text="Deadline" FontSize="14" Role="MutedInk" HitTestable="false" Width="72" Height="26" VerticalPos="0.5"/>
+		<TextBox Name="End" Height="26" FontSize="14" Role="Field" WidthStar="1"/>
+	</StackPanel>
+	<Label Text="2026-12-31 or 2026-12-31 14:00" FontSize="12" Role="MutedInk" HitTestable="false" Margin="0,0,0,72"/>
+	<Button Name="Apply" Height="26" Padding="12,0" HorizontalAlignment="Right" Role="Accent">
+		<Label Text="Apply" FontSize="14" Role="Ink" HitTestable="false" VerticalPos="0.5"/>
+	</Button>
+</StackPanel>

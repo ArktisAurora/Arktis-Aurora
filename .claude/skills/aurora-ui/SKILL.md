@@ -27,8 +27,16 @@ reasons are in `Internal/DOCUMENTATION/ClaudeMemory/Decisions/ui-control-rules.m
 
 `examples.md` beside this file has a right/wrong pair for rules 1–10. Read it before writing the first element.
 
+## Planning budget
+Reading for a UI plan stays under about 60k tokens, roughly 150 KB of output. At the limit, stop reading and write the plan, naming what is still unknown.
+- The design is one file in `Internal/DOCUMENTATION/Spec/Design/screens/`. Never open the canvas artifact. In a file over 12 KB, grep for the part and `sed` that.
+- Design pages, specs, plans and decision notes: `grep -n '^#'`, then `sed` only the sections the change touches.
+- The `ui-orientation.md` entry comes before any source file. Source is read by region, never with `cat`.
+- One command prints one file or one answer. Output over 12,000 characters is cut off; narrow the command, do not page through the rest.
+- No test files and no `aurora-test/writing.md` until the plan is approved.
+
 ## Order of work
-1. Read what the screen has to look like: its page under `Internal/DOCUMENTATION/Spec/Design/`, and `visual-design-language.md` there. With no page for it, the plan says what it looks like. What the design language asks for and the engine cannot do yet goes in the plan too.
+1. Read what the screen has to look like: its file in `screens/`, and the sections that apply of its page under `Internal/DOCUMENTATION/Spec/Design/` and of `visual-design-language.md` there. With no page for it, the plan says what it looks like. What the design language asks for and the engine cannot do yet goes in the plan too.
 2. Pick the elements: `grep -n` the need in `Internal/DOCUMENTATION/ClaudeMemory/Context/ui-orientation.md`. Each entry gives the element's XML name.
 3. Write the XML, down to the last size and colour.
 4. Write the C#: actions, the item structs, the `Fill` calls, the text that changes.

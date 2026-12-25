@@ -1,7 +1,30 @@
 using ArctisAurora.Core.Editing;
+using ArctisAurora.Core.UI.Notes;
 
 namespace ArctisAurora.Core.UI.Planner
 {
+    // An edit to an outside calendar, sent again or taken back only while the event is as this left it.
+    internal sealed class OutsideEventEdit : IEditRecord
+    {
+        private readonly OutsideCalendar calendar;
+        private readonly OutsideEdit edit;
+
+        internal OutsideEventEdit(OutsideCalendar calendar, OutsideEdit edit)
+        {
+            this.calendar = calendar;
+            this.edit = edit;
+        }
+
+        public void Undo() => Send(edit.Inverse());
+
+        public void Redo() => Send(edit);
+
+        private void Send(OutsideEdit edit)
+        {
+            if (calendar.isWritable && calendar.Fits(edit)) AppCalendar.outside?.Send(calendar, edit);
+        }
+    }
+
     // Tickets' fields before and after an edit.
     public sealed class PlannerTicketEdit : IEditRecord
     {
@@ -28,6 +51,56 @@ namespace ArctisAurora.Core.UI.Planner
         {
             foreach ((PlannerTicket ticket, _, PlannerTicket after) in tickets)
                 ticket.CopyFrom(after);
+            document.Changed();
+        }
+    }
+
+    // When done tickets are archived, before and after an edit.
+    public sealed class PlannerArchiveTimeEdit : IEditRecord
+    {
+        private readonly PlannerDocument document;
+        private readonly ArchiveTime before;
+        private readonly ArchiveTime after;
+
+        public PlannerArchiveTimeEdit(PlannerDocument document, ArchiveTime before, ArchiveTime after)
+        {
+            this.document = document;
+            this.before = before;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(ArchiveTime time)
+        {
+            document.archiveTime = time;
+            document.Changed();
+        }
+    }
+
+    // How a planner shows in the app calendar, before and after an edit.
+    public sealed class PlannerListEdit : IEditRecord
+    {
+        private readonly PlannerDocument document;
+        private readonly NoteListSettings before;
+        private readonly NoteListSettings after;
+
+        public PlannerListEdit(PlannerDocument document, in NoteListSettings before, in NoteListSettings after)
+        {
+            this.document = document;
+            this.before = before;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(in NoteListSettings list)
+        {
+            document.list = list;
             document.Changed();
         }
     }

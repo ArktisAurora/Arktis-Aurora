@@ -13,6 +13,88 @@ namespace ArctisAurora.Core.UI.Planner
 {
     public enum PlannerZoom { Hour, Day, Week, Month }
 
+    // A ticket's bar, block, deadline mark or checkbox on the chart and the calendar.
+    public readonly struct TicketPart
+    {
+        public readonly string color;
+        public readonly string heldName;
+        public readonly bool isDone;
+        public readonly bool isDue;
+        public readonly bool isLate;
+
+        public bool isDueDone => isDue && isDone;
+
+        public bool holdsName => heldName.Length > 0;
+
+        public TicketPart(string color, PlannerTicket ticket, bool isLate = false, string heldName = "")
+        {
+            this.color = color;
+            this.heldName = heldName;
+            this.isLate = isLate;
+            isDone = ticket.isDone;
+            isDue = ticket.time.shape == TimeShape.Deadline;
+        }
+    }
+
+    // A date's name on the chart's and the calendar's header.
+    public readonly struct HeaderName
+    {
+        public readonly string text;
+        public readonly PaletteRole ink;
+        public readonly bool isBold;
+        public readonly bool isToday;
+
+        public HeaderName(string text, PaletteRole ink, bool isBold = false, bool isToday = false)
+        {
+            this.text = text;
+            this.ink = ink;
+            this.isBold = isBold;
+            this.isToday = isToday;
+        }
+    }
+
+    // A ticket's name on the chart and the calendar, beside its mark when it is a deadline.
+    public readonly struct TicketName
+    {
+        public readonly string text;
+        public readonly PaletteRole ink;
+        public readonly float struck;
+        public readonly bool isBeside;
+
+        public TicketName(string text, PlannerTicket ticket)
+        {
+            this.text = text;
+            ink = ticket.isDone ? PaletteRole.MutedInk : PaletteRole.Ink;
+            struck = ticket.isDone ? 1f : 0f;
+            isBeside = ticket.time.shape == TimeShape.Deadline;
+        }
+    }
+
+    // One line under an opened ticket on the chart and the calendar: of its description, or a sub-task.
+    public readonly struct TicketLine
+    {
+        public readonly string text;
+        public readonly PaletteRole ink;
+        public readonly float struck;
+
+        private TicketLine(string text, bool isDone)
+        {
+            this.text = text;
+            ink = isDone ? PaletteRole.MutedInk : PaletteRole.Ink;
+            struck = isDone ? 1f : 0f;
+        }
+
+        // The lines of a ticket, in a list used again.
+        internal static void Read(PlannerTicket ticket, List<TicketLine> into)
+        {
+            into.Clear();
+            if (ticket.description.Length > 0)
+                foreach (string line in ticket.description.Split('\n')) into.Add(new TicketLine(line, false));
+            for (int i = 0; i < (ticket.subTasks?.Count ?? 0); i++)
+                into.Add(new TicketLine(ticket.subTasks![i].name, ticket.subTasks[i].done != null));
+        }
+    }
+
     // A planner's tickets as bars on a time axis, a row each under their category; only rows and units in the viewport have controls.
     [A_XSDType("GanttChart", "UI")]
     public class GanttChartControl : ContainerControl
@@ -31,6 +113,8 @@ namespace ArctisAurora.Core.UI.Planner
         public float barInset;
         [A_XSDElementProperty("ElbowWidth", "UI", "How far a link runs right of its first ticket before it turns, in pixels.")]
         public float elbowWidth;
+        [A_XSDElementProperty("LevelIndent", "UI", "How far a sub-task's name and checkbox stand in from its parent's, in pixels.")]
+        public float levelIndent;
 
         // line widths, the same at every content zoom
         [A_XSDElementProperty("LineWidth", "UI", "Width of the grid's lines and the links in pixels.")]
@@ -78,7 +162,7 @@ namespace ArctisAurora.Core.UI.Planner
 
         // the expanded ticket's row, its description's lines and the height they add, and the width they were wrapped to
         private int expandedRow = -1;
-        private string[] expandedText = Array.Empty<string>();
+        private readonly List<TicketLine> expandedText = new List<TicketLine>(8);
         private float expandedExtra;
         private float expandedSides;
         private float wrappedWidth;
@@ -95,6 +179,7 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly PartsControl linkLines;
         private readonly PartsControl bars;
         private readonly PartsControl attachments;
+        private readonly PartsControl barNames;
         private readonly PartsControl description;
         private readonly PartsControl found;
         private readonly PartsControl foundNames;
@@ -105,6 +190,7 @@ namespace ArctisAurora.Core.UI.Planner
         private readonly Control nameGlow;
         private readonly PartsControl categoryNames;
         private readonly PartsControl ticketNames;
+        private readonly PartsControl ticks;
         private readonly Control headerGround;
         private readonly PartsControl headerLines;
         private readonly PartsControl unitNames;
@@ -119,6 +205,10 @@ namespace ArctisAurora.Core.UI.Planner
         private Grip grip;
         private DateTime pressTime;
         private CursorShape shownCursor = CursorShape.Arrow;
+
+        // where a checkbox sits in its row, from the row's top left, and the ticket whose one was pressed
+        private LayoutRect tickRect;
+        private PlannerTicket? pressedTick;
 
         // the name column edge being dragged
         private bool resizingNames;
@@ -152,6 +242,7 @@ namespace ArctisAurora.Core.UI.Planner
             linkLines = Parts("Gantt.Links");
             bars = Parts("Gantt.Bars");
             attachments = Parts("Gantt.Attachments");
+            barNames = Parts("Gantt.BarNames");
             description = Parts("Gantt.Description");
             found = Parts("Gantt.Found");
             foundNames = Parts("Gantt.FoundNames");
@@ -162,6 +253,7 @@ namespace ArctisAurora.Core.UI.Planner
             nameGlow = FindByName("Gantt.NameGlow");
             categoryNames = Parts("Gantt.CategoryNames");
             ticketNames = Parts("Gantt.TicketNames");
+            ticks = Parts("Gantt.Ticks");
             headerGround = FindByName("Gantt.HeaderGround");
             headerLines = Parts("Gantt.HeaderLines");
             unitNames = Parts("Gantt.UnitNames");
@@ -210,6 +302,7 @@ namespace ArctisAurora.Core.UI.Planner
         private float RowSize => rowHeight * Zoom;
         private float BarInset => barInset * Zoom;
         private float Elbow => elbowWidth * Zoom;
+        private float LevelIndent => levelIndent * Zoom;
 
         public float nameWidth => editor.document.nameWidth * Zoom;
 
@@ -254,11 +347,30 @@ namespace ArctisAurora.Core.UI.Planner
 
         public int RowOf(PlannerTicket ticket) => rowOf.TryGetValue(ticket, out int row) ? row : -1;
 
+        // A deadline's middle: its time, or the middle of its day.
+        private float DueX(TimeRange time) => X(time.allDay ? time.start.AddHours(12) : time.end);
+
+        // A ticket's bar, or the square round a deadline's mark.
         public LayoutRect BarRect(PlannerTicket ticket)
         {
             float left = X(ticket.time.start);
             float top = RowTop(RowOf(ticket));
+            if (ticket.time.shape == TimeShape.Deadline)
+            {
+                float side = RowSize - BarInset * 2f;
+                return new LayoutRect(DueX(ticket.time) - side * 0.5f, top + BarInset, side, side);
+            }
             return new LayoutRect(left, top + BarInset, MathF.Max(2f, X(ticket.time.end) - left), RowSize - BarInset * 2f);
+        }
+
+        // The bars in view, cut to what the names and the header leave of the viewport.
+        internal void ShownTasks(List<ShownTask> into)
+        {
+            LayoutRect view = Viewport();
+            LayoutRect body = new LayoutRect(view.x + nameWidth, view.y + HeaderSize, MathF.Max(0f, view.width - nameWidth), MathF.Max(0f, view.height - HeaderSize));
+            for (int r = 0; r < rows.Count; r++)
+                if (rows[r].ticket is PlannerTicket ticket && BarRect(ticket) is LayoutRect bar && bar.Overlaps(body))
+                    into.Add(new ShownTask(ticket, LayoutRect.Intersect(bar, body)));
         }
 
         private LayoutRect Hidden => new LayoutRect(arrangedRect.x, arrangedRect.y, 0f, 0f);
@@ -322,6 +434,7 @@ namespace ArctisAurora.Core.UI.Planner
                 for (int i = 0; i < document.tickets.Count; i++)
                 {
                     PlannerTicket ticket = document.tickets[i];
+                    if (!ticket.hasTime) continue;
                     filed[categoryIndex.TryGetValue(ticket.categoryId, out int c) ? c : 0].Add((ticket, i));
                     ticketById.TryAdd(ticket.id, ticket);
                 }
@@ -344,10 +457,15 @@ namespace ArctisAurora.Core.UI.Planner
                     links.Add((leader, follower, from, to));
 
             DateTime now = editor.Now;
-            DateTime first = document.tickets.Count == 0 ? now : document.tickets.Min(ticket => ticket.OuterStart);
-            DateTime last = document.tickets.Count == 0 ? now : document.tickets.Max(ticket => ticket.OuterEnd);
-            if (now < first) first = now;
-            if (now > last) last = now;
+            DateTime first = now;
+            DateTime last = now;
+            for (int i = 0; i < document.tickets.Count; i++)
+            {
+                PlannerTicket ticket = document.tickets[i];
+                if (!ticket.hasTime) continue;
+                first = Min(first, ticket.OuterStart);
+                last = Max(last, ticket.OuterEnd);
+            }
 
             Unit lower = Lower;
             int pad = lower == Unit.Hour ? 6 : 4;
@@ -392,10 +510,10 @@ namespace ArctisAurora.Core.UI.Planner
             expandedExtra = 0f;
             if (expandedRow < 0) return;
 
-            expandedText = editor.expanded!.description.Split('\n');
-            for (int i = 0; i < expandedText.Length; i++)
+            TicketLine.Read(editor.expanded!, expandedText);
+            for (int i = 0; i < expandedText.Count; i++)
             {
-                Control line = description.Next(new TextPart(expandedText[i]));
+                Control line = description.Next(expandedText[i]);
                 if (i == 0)
                 {
                     expandedSides = line.margin.totalHorizontal;
@@ -464,16 +582,34 @@ namespace ArctisAurora.Core.UI.Planner
             }
         }
 
-        // Bars, with their attachments faint on either side.
+        // Bars with their names in or beside them, and their attachments faint on either side.
         private void ArrangeBars(int firstRow, int lastRow)
         {
             PlannerDocument document = editor.document;
+            DateTime now = editor.Now;
             for (int r = firstRow; r <= lastRow; r++)
             {
                 if (rows[r].ticket is not PlannerTicket ticket) continue;
                 string color = document.ColorOf(ticket);
                 LayoutRect rect = BarRect(ticket);
-                bars.Next(new ColorPart(color)).Arrange(rect);
+                bool isDue = ticket.time.shape == TimeShape.Deadline;
+                Control name = barNames.Next(new TicketName(DeadlineChip.NameOf(ticket, ticket.name, now), ticket));
+                bool isInside = !isDue && name.Measure(unbounded).X + name.margin.totalHorizontal <= rect.width;
+                bool isHeld = isInside && !ticket.isDone && rect.height >= UIEngine.detailCullSize;
+
+                Control bar = bars.Next(new TicketPart(color, ticket, ticket.IsLate(now), isHeld ? ticket.name : ""));
+                if (isDue) PartsControl.PlaceCentred(bar, rect);
+                else
+                {
+                    bar.Measure(unbounded);
+                    bar.Arrange(rect);
+                }
+
+                float beside = isDue ? rect.Right : rect.Right + Elbow;
+                if (ticket.Attached(false) > TimeSpan.Zero) beside = MathF.Max(beside, X(ticket.OuterEnd));
+                if (isHeld) name.Arrange(Hidden);
+                else if (isInside && ticket.isDone) PartsControl.PlaceStart(name, rect);
+                else PartsControl.PlaceStart(name, rect with { x = beside, width = MathF.Max(0f, arrangedRect.Right - beside) });
 
                 DateTime before = ticket.OuterStart;
                 DateTime after = ticket.time.end;
@@ -495,9 +631,9 @@ namespace ArctisAurora.Core.UI.Planner
             if (expandedRow >= firstRow && expandedRow <= lastRow)
             {
                 float y = RowTop(expandedRow) + RowSize;
-                for (int i = 0; i < expandedText.Length; i++)
+                for (int i = 0; i < expandedText.Count; i++)
                 {
-                    Control line = description.Next(new TextPart(expandedText[i]));
+                    Control line = description.Next(expandedText[i]);
                     line.Arrange(new LayoutRect(view.x + nameWidth + line.margin.left, y, wrappedWidth, line.DesiredSize.Y));
                     y += line.DesiredSize.Y;
                 }
@@ -520,9 +656,9 @@ namespace ArctisAurora.Core.UI.Planner
             {
                 if (Math.Max(from, to) < firstRow || Math.Min(from, to) > lastRow) continue;
 
-                float startX = UIScaling.Snap(this, X(leader.time.end));
+                float startX = UIScaling.Snap(this, leader.time.shape == TimeShape.Deadline ? DueX(leader.time) : X(leader.time.end));
                 float bendX = UIScaling.Snap(this, startX + Elbow);
-                float endX = UIScaling.Snap(this, X(follower.time.start));
+                float endX = UIScaling.Snap(this, follower.time.shape == TimeShape.Deadline ? DueX(follower.time) : X(follower.time.start));
                 float fromY = UIScaling.Snap(this, RowTop(from) + RowSize * 0.5f);
                 float toY = UIScaling.Snap(this, RowTop(to) + RowSize * 0.5f);
                 linkLines.Next().Arrange(new LayoutRect(startX, fromY, bendX - startX, hairline));
@@ -603,10 +739,18 @@ namespace ArctisAurora.Core.UI.Planner
 
             for (int r = firstRow; r <= lastRow; r++)
             {
-                Control name = rows[r].ticket is PlannerTicket shown
-                    ? ticketNames.Next(new TextPart(shown.name))
-                    : categoryNames.Next(new TextPart(rows[r].category.name));
-                PartsControl.PlaceStart(name, new LayoutRect(view.x, RowTop(r), nameWidth, RowSize));
+                LayoutRect cell = new LayoutRect(view.x, RowTop(r), nameWidth, RowSize);
+                if (rows[r].ticket is not PlannerTicket shown)
+                {
+                    PartsControl.PlaceStart(categoryNames.Next(new TextPart(rows[r].category.name)), cell);
+                    continue;
+                }
+
+                cell = cell with { x = cell.x + shown.level * LevelIndent, width = MathF.Max(0f, cell.width - shown.level * LevelIndent) };
+                PartsControl.PlaceStart(ticketNames.Next(new TicketName(shown.name, shown)), cell);
+                Control tick = ticks.Next(new TicketPart(editor.document.ColorOf(shown), shown));
+                PartsControl.PlaceStart(tick, cell);
+                tickRect = tick.arrangedRect with { x = tick.arrangedRect.x - cell.x, y = tick.arrangedRect.y - cell.y };
             }
         }
 
@@ -620,22 +764,31 @@ namespace ArctisAurora.Core.UI.Planner
             headerLines.Next().Arrange(new LayoutRect(UIScaling.Snap(this, view.x + nameWidth) - hairline, view.y, hairline, HeaderSize));
 
             float left = view.x + nameWidth;
+            DateTime now = editor.Now;
             Unit lower = Lower;
+            DateTime today = lower == Unit.Hour ? DateTime.MinValue : Floor(now, lower);
             for (DateTime t = Floor(from, lower); t <= to; t = Next(t, lower))
             {
                 float x = X(t);
                 float width = X(Next(t, lower)) - x;
                 if (x < left) continue;
-                PartsControl.PlaceCentred(unitNames.Next(new TextPart(Name(t, lower))), new LayoutRect(x, view.y + BandSize, width, BandSize));
+                Control name = unitNames.Next(new HeaderName(Name(t, lower), PaletteRole.MutedInk, false, t == today));
+                LayoutRect cell = new LayoutRect(x, view.y + BandSize, width, BandSize);
+                if (t == today) PartsControl.PlaceBox(name, cell, 0.5f);
+                else PartsControl.PlaceCentred(name, cell);
             }
 
             Unit upper = Upper;
+            today = upper == Unit.Day ? now.Date : DateTime.MinValue;
             for (DateTime t = Floor(from, upper); t <= to; t = Next(t, upper))
             {
                 float start = MathF.Max(left, X(t));
                 float stop = MathF.Min(view.Right, X(Next(t, upper)));
                 if (stop <= start) continue;
-                PartsControl.PlaceStart(upperNames.Next(new TextPart(UpperName(t, upper))), new LayoutRect(start, view.y, stop - start, BandSize));
+                Control name = upperNames.Next(new HeaderName(UpperName(t, upper), PaletteRole.Ink, false, t == today));
+                LayoutRect cell = new LayoutRect(start, view.y, stop - start, BandSize);
+                if (t == today) PartsControl.PlaceBox(name, cell, 0f);
+                else PartsControl.PlaceStart(name, cell);
             }
         }
         #endregion
@@ -654,6 +807,14 @@ namespace ArctisAurora.Core.UI.Planner
             return row >= 0 && row < rows.Count ? row : null;
         }
 
+        // Where a row's checkbox sits.
+        public LayoutRect TickRect(int row) =>
+            tickRect with { x = Viewport().x + (rows[row].ticket?.level ?? 0) * LevelIndent + tickRect.x, y = RowTop(row) + tickRect.y };
+
+        // The ticket whose checkbox is under a point.
+        private PlannerTicket? TickAt(Vector2 point) =>
+            RowAt(point) is int row && rows[row].ticket is PlannerTicket ticket && TickRect(row).Contains(point) ? ticket : null;
+
         private bool OnNameEdge(Vector2 point) => MathF.Abs(point.X - (Viewport().x + nameWidth)) <= nameGripSize;
 
         // The bar under a point and which part of it: an edge resizes, the middle moves.
@@ -668,6 +829,7 @@ namespace ArctisAurora.Core.UI.Planner
 
             float inside = MathF.Min(gripSize, bar.width / 3f);
             ticket = hit;
+            if (hit.time.shape == TimeShape.Deadline) return true;
             at = point.X <= bar.x + inside ? Grip.Start : point.X >= bar.Right - inside ? Grip.End : Grip.Move;
             return true;
         }
@@ -683,6 +845,7 @@ namespace ArctisAurora.Core.UI.Planner
             }
             if (e.button != PointerEvent.leftButton) return false;
 
+            pressedTick = TickAt(e.point);
             if (OnNameEdge(e.point))
             {
                 resizingNames = true;
@@ -766,13 +929,18 @@ namespace ArctisAurora.Core.UI.Planner
         // A click on a ticket's row opens its description; anywhere else folds it away.
         public override bool OnPointerRelease(PointerEvent e)
         {
-            if (e.button == PointerEvent.leftButton && e.tapCount == 1 && !OnNameEdge(e.point)) editor.Expand(TicketAt(e.point));
+            if (e.button == PointerEvent.leftButton && pressedTick is PlannerTicket ticked)
+            {
+                pressedTick = null;
+                if (ReferenceEquals(TickAt(e.point), ticked)) Engine.Post(() => { if (!destroyed) editor.SetDone(ticked, !ticked.isDone); });
+            }
+            else if (e.button == PointerEvent.leftButton && e.tapCount == 1 && !OnNameEdge(e.point)) editor.Expand(TicketAt(e.point));
             return base.OnPointerRelease(e);
         }
 
         public override bool OnPointerTap(PointerEvent e)
         {
-            if (e.tapCount != 2 || RowAt(e.point) == null) return base.OnPointerTap(e);
+            if (e.tapCount != 2 || RowAt(e.point) == null || TickAt(e.point) != null) return base.OnPointerTap(e);
 
             if (TicketAt(e.point) is PlannerTicket ticket)
             {

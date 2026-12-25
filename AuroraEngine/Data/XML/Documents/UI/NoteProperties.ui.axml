@@ -18,6 +18,25 @@
 		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
 			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
 			<CheckBox Name="NoteProperties.Value" Role="Field" EdgeRole="Line" EdgeThickness="1" Bind="Checked=isChecked"/>
+			<Label WidthStar="1" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=text"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isChoices">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="24" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<PropertyChoices Name="NoteProperties.Choices"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isColour">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<Button Width="22" Height="14" CornerRadius="3" VerticalAlignment="Center" ColorHex="#000000" onPress="NoteProperties.PickColour" Bind="ColorHex=text"/>
+		</PropertyRow>
+	</Template>
+	<Template When="isNoColour">
+		<PropertyRow Orientation="Horizontal" Spacing="8" Height="22" HorizontalAlignment="Stretch" Alpha="0">
+			<Label Width="110" FontSize="13" HorizontalPos="0" Role="MutedInk" HitTestable="false" Bind="Text=caption"/>
+			<Button Width="22" Height="14" CornerRadius="3" VerticalAlignment="Center" Role="Accent" onPress="NoteProperties.PickColour"/>
 		</PropertyRow>
 	</Template>
 	<Template When="isUserText">

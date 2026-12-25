@@ -70,6 +70,95 @@ namespace ArctisAurora.Core.Search
 
         public FoldedText Fold(string shown) => TextFolder.Fold(shown, KeepsCase, matchesAccents);
 
+        #region ---- narrowing ----
+        // Every three folded characters any text holding the query must hold; none when nothing can be said.
+        internal ulong[] Sequences()
+        {
+            HashSet<ulong> found = new HashSet<ulong>();
+            if (!isPattern) AddSequences(TextFolder.Fold(text), found);
+            else if (!AddLiterals(found)) return Array.Empty<ulong>();
+
+            ulong[] sequences = new ulong[found.Count];
+            found.CopyTo(sequences);
+            return sequences;
+        }
+
+        private static void AddSequences(string folded, HashSet<ulong> found)
+        {
+            for (int i = 2; i < folded.Length; i++) found.Add(IndexSegment.Pack(folded[i - 2], folded[i - 1], folded[i]));
+        }
+
+        // The runs of plain characters outside every group, choice and repeat. False when the pattern has a part this
+        // does not read.
+        private bool AddLiterals(HashSet<ulong> found)
+        {
+            StringBuilder run = new StringBuilder(needle.Length);
+            for (int i = 0; i < needle.Length; i++)
+            {
+                char c = needle[i];
+                switch (c)
+                {
+                    case '|': return false;
+                    case '(':
+                        if (i + 2 < needle.Length && needle[i + 1] == '?' && needle[i + 2] is not (':' or '=' or '!' or '<')) return false;
+                        i = GroupEnd(i);
+                        End(run, found);
+                        break;
+                    case '[':
+                        i = ClassEnd(i);
+                        End(run, found);
+                        break;
+                    case '*' or '?' or '{':
+                        if (run.Length > 0) run.Length--;
+                        End(run, found);
+                        if (c == '{' && needle.IndexOf('}', i) is int close && close > 0) i = close;
+                        break;
+                    case '+' or '.' or '^' or '$':
+                        End(run, found);
+                        break;
+                    case '\\':
+                        if (++i >= needle.Length) return false;
+                        if (!char.IsAsciiLetterOrDigit(needle[i])) run.Append(needle[i]);
+                        else if ("dDwWsSbBAzZntrfv".Contains(needle[i])) End(run, found);
+                        else return false;
+                        break;
+                    default:
+                        run.Append(c);
+                        break;
+                }
+            }
+            End(run, found);
+            return true;
+        }
+
+        private static void End(StringBuilder run, HashSet<ulong> found)
+        {
+            if (run.Length > 2) AddSequences(TextFolder.Fold(run.ToString()), found);
+            run.Clear();
+        }
+
+        private int GroupEnd(int at)
+        {
+            int depth = 0;
+            for (; at < needle.Length; at++)
+                if (needle[at] == '\\') at++;
+                else if (needle[at] == '[') at = ClassEnd(at);
+                else if (needle[at] == '(') depth++;
+                else if (needle[at] == ')' && --depth == 0) break;
+            return at;
+        }
+
+        private int ClassEnd(int at)
+        {
+            at++;
+            if (at < needle.Length && needle[at] == '^') at++;
+            if (at < needle.Length && needle[at] == ']') at++;
+            for (; at < needle.Length && needle[at] != ']'; at++)
+                if (needle[at] == '\\') at++;
+            return at;
+        }
+        #endregion
+
         #region ---- finding ----
         // Adds every place a piece of text holds the query, first to last. A pattern that takes too long throws.
         public void Find(in FoldedText folded, int piece, List<FindHit> hits)

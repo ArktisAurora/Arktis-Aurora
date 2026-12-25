@@ -125,7 +125,7 @@ namespace ArctisAurora.EngineWork.Rendering
 
         private static bool Tray() => SettingsRegistry.Get<GraphicsSettings>().tray.enabled;
 
-        private static string HostName() => Assembly.GetEntryAssembly()?.GetName().Name ?? "Aurora";
+        internal static string HostName() => Assembly.GetEntryAssembly()?.GetName().Name ?? "Aurora";
 
         private static bool IsFirst(string name)
         {
@@ -256,11 +256,11 @@ namespace ArctisAurora.EngineWork.Rendering
             }
         }
 
-        private static void Ask(RenderWindow window) =>
-            ConfirmWindow.Ask(window, $"Close {HostName()} or minimize it to the tray?", "Don't ask again",
-                ("Cancel", _ => { }),
-                ("Minimize", canTray ? remember => Answer(window, WindowSetting.CloseAction.Tray, remember) : null),
-                ("Close", remember => Answer(window, WindowSetting.CloseAction.Quit, remember)));
+        private static void Ask(RenderWindow window)
+        {
+            window.Focus();
+            ClosePrompt.Open(window, canTray, (action, remember) => Answer(window, action, remember));
+        }
 
         private static void Answer(RenderWindow window, WindowSetting.CloseAction action, bool remember)
         {

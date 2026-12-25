@@ -21,9 +21,8 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Pane", "UI", "UI document holding one empty pane, which a restored session splits to rebuild its arrangement.")]
         public string paneDocument = "";
 
-        // the editing bar's picked category and whether the inspector shows
+        // the editing bar's picked category
         public string ribbonCategory = firstCategory;
-        public bool inspectorShown;
 
         // the pane last worked in
         internal TabViewControl? lastFocused;
@@ -59,7 +58,6 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         private void Fill(Control panes)
         {
             ribbonCategory = firstCategory;
-            inspectorShown = false;
             AddChild(panes);
         }
         #endregion
@@ -76,6 +74,14 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                     return found;
 
             return null;
+        }
+
+        // The workspace of the window a control is in, or null in a window without one.
+        internal static WorkspaceControl? Beside(Control control)
+        {
+            Control root = control;
+            while (root.parent is Control up) root = up;
+            return In(root);
         }
 
         // The workspace a control sits in, or null outside every one.

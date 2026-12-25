@@ -709,7 +709,7 @@ namespace ArctisAurora.Core.UI
 
         #region ---- draw lists ----
         // below this width or height a control draws but its children do not
-        private const float detailCullSize = 12f;
+        internal const float detailCullSize = 12f;
 
         // Refills every window's UIQuads range from its tree, in DFS pre-order — painter order, the same
         // order the draw pool used to be sorted into. Runs at the frame edge, after Arrange has

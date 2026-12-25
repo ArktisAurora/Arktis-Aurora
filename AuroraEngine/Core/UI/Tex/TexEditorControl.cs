@@ -77,6 +77,8 @@ namespace ArctisAurora.Core.UI.Tex
 
         IFindable? IFileEditor.findable => ((IFileEditor)source).findable;
 
+        CaretPlace IFileEditor.place => source.place;
+
         public string? path => source.path;
 
         bool IFileEditor.isDirty => source.session?.isDirty == true;

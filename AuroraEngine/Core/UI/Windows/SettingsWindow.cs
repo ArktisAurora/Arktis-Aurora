@@ -28,10 +28,10 @@ namespace ArctisAurora.Core.UI.Windows
     // Which editor a settings row shows.
     public enum SettingEditor : byte
     {
-        Text, Check, Switch, Pick, Keys, Locked, Claim, Claimed
+        Text, Check, Switch, Pick, Keys, Locked, Claim, Claimed, SignIn, SigningIn, SignedIn
     }
 
-    // One row of the settings screen: a setting's value, a keybind or a file type.
+    // One row of the settings screen: a setting's value, a keybind, a file type or an account.
     public readonly struct SettingRow : IListItem
     {
         private readonly string category;
@@ -59,6 +59,9 @@ namespace ArctisAurora.Core.UI.Windows
         public bool isLocked => editor == SettingEditor.Locked;
         public bool isClaim => editor == SettingEditor.Claim;
         public bool isClaimed => editor == SettingEditor.Claimed;
+        public bool isSignIn => editor == SettingEditor.SignIn;
+        public bool isSigningIn => editor == SettingEditor.SigningIn;
+        public bool isSignedIn => editor == SettingEditor.SignedIn;
 
         public SettingRow(string category, int index, SettingEditor editor, string caption, string text = "", string options = "", int selected = 0,
             bool isChecked = false, Setting? setting = null, MemberInfo? member = null, KeybindDefinition? bind = null, Action? claim = null)
@@ -90,8 +93,13 @@ namespace ArctisAurora.Core.UI.Windows
         private const string document = "settings";
         internal const string keybindsCategory = "Keybinds";
         internal const string fileTypesCategory = "File types";
+        public const string accountsCategory = "Accounts";
 
-        private static StackPanelControl _rows = null!;
+        // Adds the app's account rows; the category shows only when it is set.
+        public static Action<List<SettingRow>>? collectAccounts;
+
+        private static StackPanelControl? _rows;
+        private static string _category = "";
         private static ButtonControl? _apply;
         private static bool _keybindsMoved;
 
@@ -195,6 +203,7 @@ namespace ArctisAurora.Core.UI.Windows
 
             yield return keybindsCategory;
             if (FileAssociations.enabled) yield return fileTypesCategory;
+            if (collectAccounts != null) yield return accountsCategory;
         }
 
         private static string FirstCategory() => Categories().First();
@@ -204,17 +213,23 @@ namespace ArctisAurora.Core.UI.Windows
 
         // Shows a category after the click that asked for it, unless the screen has closed.
         private static void ShowSoon(string category) =>
-            Engine.Post(() => { if (!_rows.destroyed) ShowCategory(category); });
+            Engine.Post(() => { if (_rows?.destroyed == false) ShowCategory(category); });
+
+        // Shows a category's rows again after what they show changed, when it is the one on screen.
+        public static void Reshow(string category) =>
+            Engine.Post(() => { if (_rows?.destroyed == false && _category == category) ShowCategory(category); });
 
         internal static void ShowCategory(string category)
         {
+            _category = category;
             shown.Clear();
             if (category == keybindsCategory) CollectKeybinds();
             else if (category == fileTypesCategory) CollectFileTypes();
+            else if (category == accountsCategory) collectAccounts?.Invoke(shown);
             else CollectSettings(category);
 
             ReadOnlySpan<SettingRow> items = CollectionsMarshal.AsSpan(shown);
-            _rows.Fill<SettingRow>(items);
+            _rows!.Fill<SettingRow>(items);
 
             List<Entity> rows = _rows.children;
             for (int i = 0; i < items.Length; i++)
@@ -428,6 +443,17 @@ namespace ArctisAurora.Core.UI.Windows
                     {
                         claim();
                         ShowSoon(fileTypesCategory);
+                        return true;
+                    });
+                    break;
+
+                case SettingEditor.SignIn:
+                case SettingEditor.SigningIn:
+                case SettingEditor.SignedIn:
+                    Action press = row.claim!;
+                    editor.RegisterOnRelease(_ =>
+                    {
+                        press();
                         return true;
                     });
                     break;

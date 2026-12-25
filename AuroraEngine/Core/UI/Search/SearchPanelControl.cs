@@ -39,15 +39,17 @@ namespace ArctisAurora.Core.UI.Search
         }
     }
 
-    // Finds and replaces text in the document its window's focused pane shows.
+    // Finds and replaces text in the document its window's focused pane shows, or in whole vaults.
     [A_XSDType("SearchPanel", "UI")]
-    public sealed class SearchPanelControl : StackPanelControl, ISidePanel
+    public sealed partial class SearchPanelControl : StackPanelControl, ISidePanel
     {
         private const int switchCount = 4;
 
         // its parts, in SearchPanel.ui.axml
         private readonly TextBoxControl queryBox;
         private readonly TextBoxControl replaceBox;
+        private readonly ContainerControl scopes;
+        private readonly ContainerControl notices;
         private readonly ContainerControl switches;
         private readonly RevealControl replaceRow;
         private readonly Control replaceShut;
@@ -67,7 +69,10 @@ namespace ArctisAurora.Core.UI.Search
         // the document it is looked for in
         private WorkspaceControl? workspace;
         private IFindable? target;
+        private string? targetPath;
+        private PaletteRole colour;
         private string title = "";
+        private bool isShown;
 
         // the version last asked about, what was found and the hit picked in it
         private readonly DocumentScan scan = new DocumentScan();
@@ -94,6 +99,8 @@ namespace ArctisAurora.Core.UI.Search
             ParseXML("search-panel", this);
             queryBox = (TextBoxControl)FindByName("SearchPanel.Query");
             replaceBox = (TextBoxControl)FindByName("SearchPanel.With");
+            scopes = (ContainerControl)FindByName("SearchPanel.Scopes");
+            notices = (ContainerControl)FindByName("SearchPanel.Notices");
             switches = (ContainerControl)FindByName("SearchPanel.Switches");
             replaceRow = (RevealControl)FindByName("SearchPanel.Replace");
             replaceShut = FindByName("SearchPanel.ReplaceShut");
@@ -105,6 +112,11 @@ namespace ArctisAurora.Core.UI.Search
             hits.Attach();
             hits.pressed = hit =>
             {
+                if (isInVaults)
+                {
+                    OpenHit(hit, true);
+                    return;
+                }
                 GoTo(hit);
                 target?.TakeFocus();
             };
@@ -112,7 +124,8 @@ namespace ArctisAurora.Core.UI.Search
             queryBox.onEdited = _ => Changed();
             queryBox.onCommit = _ =>
             {
-                Step(1);
+                if (isInVaults) OpenHit(vaultPicked, false);
+                else Step(1);
                 Return(queryBox);
             };
             queryBox.onCancel = Leave;
@@ -123,6 +136,7 @@ namespace ArctisAurora.Core.UI.Search
                 Return(replaceBox);
             };
             replaceBox.onCancel = Leave;
+            FillScopes();
             FillSwitches();
             Report();
         }
@@ -142,12 +156,16 @@ namespace ArctisAurora.Core.UI.Search
         #region ---- opening ----
         public void Opened()
         {
+            isShown = true;
             SetTicking(true);
             Focus();
+            AskVaults();
         }
 
         public void Closed()
         {
+            isShown = false;
+            vaultScan.Ask();
             SetTicking(false);
             if (HoldsFocus()) target?.TakeFocus();
             Follow(null);
@@ -201,10 +219,16 @@ namespace ArctisAurora.Core.UI.Search
         #endregion
 
         #region ---- finding ----
-        // Follows the focused pane's document and its edits.
         public override void OnTick()
         {
             base.OnTick();
+            FollowDocument();
+            FollowVaults();
+        }
+
+        // Follows the focused pane's document and its edits.
+        private void FollowDocument()
+        {
             if (workspace == null || workspace.destroyed)
             {
                 Control root = this;
@@ -220,7 +244,8 @@ namespace ArctisAurora.Core.UI.Search
             }
             if (target == null || target.version == askedVersion) return;
 
-            if (result != null && result.version == askedVersion && result.hits.Length > 0)
+            isStale = true;
+            if (result != null && result.version == askedVersion && result.hits.Length > 0 && picked >= 0)
             {
                 fromPiece = result.hits[picked].piece;
                 fromStart = result.hits[picked].start;
@@ -233,10 +258,12 @@ namespace ArctisAurora.Core.UI.Search
         {
             if (target is Control { destroyed: false }) target.Mark(null, 0);
             target = editor?.findable;
-            title = editor?.path is string path ? LinksPanelControl.NameOf(path) : "this document";
-            hits.Describe(target, GraphEditorControl.RoleOf(editor?.path ?? ""), title);
+            targetPath = editor?.path;
+            title = targetPath != null ? LinksPanelControl.NameOf(targetPath) : "this document";
+            colour = GraphViewControl.RoleOf(targetPath ?? "");
             result = null;
-            said = null;
+            if (!isInVaults) said = null;
+            isStale |= scope == SearchScope.Vault && isShown;
             fromPiece = 0;
             fromStart = 0;
             goesToPicked = false;
@@ -263,10 +290,14 @@ namespace ArctisAurora.Core.UI.Search
             query = new TextQuery(queryBox.text, isOn[(int)SearchSwitch.MatchCase], isOn[(int)SearchSwitch.MatchAccents],
                 isOn[(int)SearchSwitch.WholeWord], isOn[(int)SearchSwitch.Pattern]);
             said = null;
+            leftAlone = null;
+            wanted = null;
+            isPickedByHand = false;
             fromPiece = 0;
             fromStart = 0;
-            goesToPicked = true;
+            goesToPicked = !isInVaults;
             Ask();
+            AskVaults();
         }
 
         // Looks through the document as it is now, off the main thread.
@@ -297,10 +328,16 @@ namespace ArctisAurora.Core.UI.Search
         {
             result = found;
             shown = found;
-            picked = found?.HitFrom(fromPiece, fromStart) ?? 0;
-            hits.Show(found);
-            hits.Pick(picked);
+            picked = isInVaults ? -1 : found?.HitFrom(fromPiece, fromStart) ?? 0;
             if (target is Control { destroyed: false }) target.Mark(found, picked);
+            if (isInVaults)
+            {
+                GoToWanted();
+                return;
+            }
+
+            hits.Show(found == null ? null : new DocumentRows(found, target!, colour, title));
+            hits.Pick(picked);
             if (goesToPicked && hasHits)
             {
                 goesToPicked = false;
@@ -315,7 +352,8 @@ namespace ArctisAurora.Core.UI.Search
         // Goes on by a number of hits, round the ends.
         internal void Step(int by)
         {
-            if (hasHits) GoTo((picked + by + result!.hits.Length) % result.hits.Length);
+            if (isInVaults) StepInVaults(by);
+            else if (hasHits) GoTo((picked + by + result!.hits.Length) % result.hits.Length);
         }
 
         private void GoTo(int hit)
@@ -334,7 +372,7 @@ namespace ArctisAurora.Core.UI.Search
         // The count line, or what is wrong with the pattern.
         private void Report()
         {
-            string? wrong = query.problem ?? result?.problem;
+            string? wrong = query.problem ?? (isInVaults ? vaultResult?.problem : result?.problem);
             if (wrong != null)
             {
                 problem.text = (query.problem != null ? "Not a valid pattern: " : "The pattern was stopped: ") + wrong;
@@ -344,8 +382,8 @@ namespace ArctisAurora.Core.UI.Search
                 return;
             }
 
-            if (said != null && target?.version != saidVersion) said = null;
-            count.text = said ?? (target == null ? "Open a document to search it"
+            if (said != null && !isInVaults && target?.version != saidVersion) said = null;
+            count.text = said ?? (isInVaults ? ReportVaults() : target == null ? "Open a document to search it"
                 : query.IsEmpty ? "Type to find"
                 : query.IsTooShort ? $"Type {TextQuery.shortest} letters or more"
                 : result == null || result.hits.Length == 0 ? "No results"
@@ -360,6 +398,11 @@ namespace ArctisAurora.Core.UI.Search
         // Replaces the picked hit and goes to the one after what was put in its place.
         internal void ReplacePicked()
         {
+            if (isInVaults)
+            {
+                ReplaceInVaults(false);
+                return;
+            }
             if (!CanReplace()) return;
 
             FindHit hit = result!.hits[picked];
@@ -382,6 +425,11 @@ namespace ArctisAurora.Core.UI.Search
         // Replaces every hit that can be, as one undo step.
         internal void ReplaceAll()
         {
+            if (isInVaults)
+            {
+                ReplaceInVaults(true);
+                return;
+            }
             if (!CanReplace()) return;
 
             int[] every = new int[result!.hits.Length];
@@ -418,6 +466,7 @@ namespace ArctisAurora.Core.UI.Search
         public override void OnDestroy()
         {
             scan.Ask();
+            vaultScan.Ask();
             base.OnDestroy();
         }
     }

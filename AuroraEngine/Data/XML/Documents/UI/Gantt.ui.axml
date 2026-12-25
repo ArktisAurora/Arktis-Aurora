@@ -2,7 +2,7 @@
 <!-- A planner's Gantt chart. Each Parts is one kind of thing it draws, a later one over an earlier; the chart places
 	 them, and only what is in view has one. A bar is painted with its ticket's colour, over the black written here. -->
 <GanttChart ContextMenu="planner" StopsContextMenu="true"
-			BandHeight="22" RowHeight="28" BarInset="5" LineWidth="1" TodayWidth="2" OutlineWidth="2" ElbowWidth="8"
+			BandHeight="22" RowHeight="28" BarInset="5" LineWidth="1" TodayWidth="2" OutlineWidth="2" ElbowWidth="8" LevelIndent="16"
 			HourZoomDay="768" DayZoomDay="32" WeekZoomDay="10" MonthZoomDay="3"
 			MinNameWidth="80" MaxNameWidth="600" NameGripSize="3" GripSize="6">
 
@@ -18,14 +18,27 @@
 	</Parts>
 
 	<Parts Name="Gantt.Bars">
+		<Template When="isDueDone"><Panel Width="11" Height="11" Rotation="45" CornerRadius="1" Alpha="0.28" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isLate"><Panel Width="11" Height="11" Rotation="45" CornerRadius="1" Role="Danger"/></Template>
+		<Template When="isDue"><Panel Width="11" Height="11" Rotation="45" CornerRadius="1" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="isDone"><Panel CornerRole="Control" Alpha="0.28" ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		<Template When="holdsName">
+			<Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color">
+				<Label FontSize="12" Margin="6,0" HorizontalPos="0" Role="Ink" HitTestable="false" Bind="Text=heldName"/>
+			</Panel>
+		</Template>
 		<Template><Panel CornerRole="Control" ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
 	<Parts Name="Gantt.Attachments">
 		<Template><Panel Alpha="0.4" ColorHex="#000000" Bind="ColorHex=color"/></Template>
 	</Parts>
+	<!-- beside a bar or a deadline's mark, or on the bar of a done ticket -->
+	<Parts Name="Gantt.BarNames">
+		<Template><Label FontSize="12" Margin="6,0" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
+	</Parts>
 	<!-- the bottom margin is the room under the last line -->
 	<Parts Name="Gantt.Description">
-		<Template><WrappingLabel FontSize="13" Margin="0,8,8,8" Role="Ink" Bind="Text=text"/></Template>
+		<Template><WrappingLabel FontSize="13" Margin="0,8,8,8" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
 	</Parts>
 	<!-- round the bars of the tickets search found something in -->
 	<Parts Name="Gantt.Found">
@@ -43,8 +56,17 @@
 	<Parts Name="Gantt.CategoryNames">
 		<Template><Label FontSize="13" FontStyle="Bold" Margin="8,0" Role="Ink" Bind="Text=text"/></Template>
 	</Parts>
+	<!-- the names' left margin is the room beside the checkbox -->
 	<Parts Name="Gantt.TicketNames">
-		<Template><Label FontSize="13" Margin="0,8,0,24" Role="Ink" Bind="Text=text"/></Template>
+		<Template><Label FontSize="13" Margin="0,8,0,45" Bind="Text=text, Role=ink, Strikethrough=struck"/></Template>
+	</Parts>
+	<Parts Name="Gantt.Ticks">
+		<Template When="isDone">
+			<Panel Width="13" Height="13" Margin="0,0,0,24" CornerRadius="2" ColorHex="#000000" Bind="ColorHex=color">
+				<Icon Width="9" Height="9" Icon="check" Role="Surface"/>
+			</Panel>
+		</Template>
+		<Template><Panel Width="13" Height="13" Margin="0,0,0,24" CornerRadius="2" Role="MutedInk"><Panel Width="10" Height="10" CornerRadius="1" Role="Surface"/></Panel></Template>
 	</Parts>
 	<!-- round the names of the categories search found something in -->
 	<Parts Name="Gantt.FoundNames">
@@ -57,9 +79,11 @@
 		<Template><Panel Role="Line"/></Template>
 	</Parts>
 	<Parts Name="Gantt.UnitNames">
-		<Template><Label FontSize="13" Role="MutedInk" Bind="Text=text"/></Template>
+		<Template When="isToday"><Panel Padding="6,0" CornerRole="Control" Role="Accent"><Label FontSize="13" FontStyle="Bold" Role="Ink" Bind="Text=text"/></Panel></Template>
+		<Template><Label FontSize="13" Bind="Text=text, Role=ink"/></Template>
 	</Parts>
 	<Parts Name="Gantt.UpperNames">
-		<Template><Label FontSize="13" Margin="8,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template When="isToday"><Panel Margin="2,0" Padding="6,0" CornerRole="Control" Role="Accent"><Label FontSize="13" FontStyle="Bold" Role="Ink" Bind="Text=text"/></Panel></Template>
+		<Template><Label FontSize="13" Margin="8,0" Bind="Text=text, Role=ink"/></Template>
 	</Parts>
 </GanttChart>

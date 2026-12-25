@@ -42,7 +42,8 @@ namespace ArctisAurora.Core.UI.EditingBar
         Build, BuildOnSave, Engine, Problems, Packages, CommentOut, SyncPreview, PreviewZoom,
 
         // Planner
-        PlannerView, PlannerShow, PlannerDepth, PlannerOnTop, PlannerArchive, PlannerColour, PlannerZoom
+        PlannerView, PlannerNew, PlannerShow, PlannerDepth, PlannerOnTop, PlannerArchive, PlannerColour, PlannerZoom, PlannerSpan,
+        PlannerStep
     }
 
     // How many functions the focused editor gives a slot.
@@ -63,19 +64,25 @@ namespace ArctisAurora.Core.UI.EditingBar
         // the colour a press gives; null for a slot that gives none
         public readonly string? colourHex;
 
-        public SlotState(SlotUse use, bool isOn = false, string? text = null, string? colourHex = null)
+        // whether the file's format drops what the slot makes
+        public readonly bool isLost;
+
+        public SlotState(SlotUse use, bool isOn = false, string? text = null, string? colourHex = null, bool isLost = false)
         {
             this.use = use;
             this.isOn = isOn;
             this.text = text;
             this.colourHex = colourHex;
+            this.isLost = isLost;
         }
 
+        internal SlotState AsLost() => new SlotState(use, isOn, text, colourHex, true);
+
         public bool Equals(SlotState other) =>
-            use == other.use && isOn == other.isOn && text == other.text && colourHex == other.colourHex;
+            use == other.use && isOn == other.isOn && text == other.text && colourHex == other.colourHex && isLost == other.isLost;
 
         public override bool Equals(object? other) => other is SlotState state && Equals(state);
 
-        public override int GetHashCode() => HashCode.Combine(use, isOn, text, colourHex);
+        public override int GetHashCode() => HashCode.Combine(use, isOn, text, colourHex, isLost);
     }
 }

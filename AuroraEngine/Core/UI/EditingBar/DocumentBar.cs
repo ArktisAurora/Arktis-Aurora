@@ -99,6 +99,17 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         internal override SlotState StateOf(BarSlot slot)
         {
+            SlotState state = UseOf(slot);
+            return editor.IsMarkdown && IsLost(slot) && state.use != SlotUse.None ? state.AsLost() : state;
+        }
+
+        // Whether a Markdown file drops what the slot makes.
+        private static bool IsLost(BarSlot slot) => slot is BarSlot.Font or BarSlot.TextSize
+            or BarSlot.AlignLeft or BarSlot.AlignCentre or BarSlot.AlignRight or BarSlot.Justify
+            or BarSlot.LineSpacing or BarSlot.Paragraph or BarSlot.MergeCells or BarSlot.TableSize or BarSlot.PageNumbers;
+
+        private SlotState UseOf(BarSlot slot)
+        {
             switch (slot)
             {
                 case BarSlot.Undo or BarSlot.Redo or BarSlot.Cut: return One(canWrite);
@@ -123,15 +134,16 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Numbers: return Many(canStyle, IsNumbered);
                 case BarSlot.Checklist: return Many(canStyle, block?.listKind is ListKind.Task or ListKind.SortedTask);
                 case BarSlot.LessIndent or BarSlot.MoreIndent: return One(canStyle);
+                case BarSlot.LineSpacing or BarSlot.Paragraph: return Many(canLayOut && block != null);
 
-                case BarSlot.Table or BarSlot.Contents: return One(canLayOut && editor.IsOutsideTable);
+                case BarSlot.Table or BarSlot.Contents: return One(canLayOut && !editor.IsMarkdown && editor.IsOutsideTable);
                 case BarSlot.Picture: return One(canStyle && editor.path != null);
                 case BarSlot.Formula or BarSlot.Block: return Many(canStyle);
 
                 case BarSlot.RowAbove or BarSlot.RowBelow or BarSlot.ColumnLeft or BarSlot.ColumnRight: return One(canWrite && editor.IsInTable);
-                case BarSlot.DeleteCells or BarSlot.MergeCells: return Many(canWrite && editor.IsInTable);
+                case BarSlot.DeleteCells or BarSlot.MergeCells or BarSlot.TableSize: return Many(canWrite && editor.IsInTable);
 
-                case BarSlot.ObjectWrap: return Many(canWrite && editor.HasPictureSelected);
+                case BarSlot.ObjectSize or BarSlot.Rotate or BarSlot.ObjectWrap: return Many(canWrite && editor.HasPictureSelected);
 
                 case BarSlot.Paged: return One(CanPage, page?.mode == PageMode.Paged);
                 case BarSlot.Pageless: return One(CanPage, page?.mode == PageMode.Pageless);
@@ -141,6 +153,10 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Landscape: return One(CanPage, page?.landscape == true);
                 case BarSlot.Margins: return Many(CanPage);
                 case BarSlot.PageNumbers: return One(CanPage, page?.pageNumbers == true);
+
+                case BarSlot.PlannerView: return Many(editor.IsList, false, PlannerBar.noteName);
+                case BarSlot.PlannerShow or BarSlot.PlannerDepth or BarSlot.PlannerOnTop or BarSlot.PlannerArchive or BarSlot.PlannerColour:
+                    return Many(canWrite && editor.IsList);
 
                 default: return default;
             }
@@ -198,7 +214,13 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         private void ChangePage(Action<PageLayout> change)
         {
-            if (editor.Page is PageLayout current) BarMenus.ChangePage(editor, current, change);
+            BarMenus.EditPage(editor, change);
+            editor.FocusCaret();
+        }
+
+        internal override void TakeFocus()
+        {
+            if (!editor.destroyed) editor.FocusCaret();
         }
 
         internal override List<ContextMenuEntry> Menu(BarSlot slot)
@@ -220,12 +242,9 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Highlight: return BarMenus.HighlightEntries(editor);
                 case BarSlot.Bullets: return BarMenus.BulletEntries(editor);
                 case BarSlot.Numbers: return BarMenus.NumberingEntries(editor);
-                case BarSlot.Checklist:
-                    return new List<ContextMenuEntry>
-                    {
-                        new ContextMenuButton("Checklist", editor.ToggleTasks),
-                        new ContextMenuButton("Ticked items to the bottom", editor.ToggleSortedTasks)
-                    };
+                case BarSlot.Checklist: return BarMenus.ChecklistEntries(editor);
+                case BarSlot.LineSpacing: return BarMenus.LineSpacingEntries(editor);
+                case BarSlot.Paragraph: return BarMenus.ParagraphEntries(editor);
                 case BarSlot.Formula:
                     return new List<ContextMenuEntry>
                     {
@@ -252,13 +271,20 @@ namespace ArctisAurora.Core.UI.EditingBar
                         new ContextMenuButton("Merge with the cell to the right", TextInputActions.MergeCellRight),
                         new ContextMenuButton("Split", TextInputActions.SplitCell)
                     };
+                case BarSlot.TableSize: return BarMenus.TableSizeEntries(editor);
+                case BarSlot.ObjectSize: return BarMenus.PictureSizeEntries(editor);
+                case BarSlot.Rotate: return BarMenus.RotateEntries(editor);
                 case BarSlot.ObjectWrap: return BarMenus.WrapEntries(editor);
                 case BarSlot.View:
-                    return editor.ViewedPage is PageLayout viewed ? BarMenus.ViewEntries(editor, viewed) : base.Menu(slot);
-                case BarSlot.Paper:
-                    return editor.Page is PageLayout paged ? BarMenus.PaperEntries(editor, paged) : base.Menu(slot);
-                case BarSlot.Margins:
-                    return editor.Page is PageLayout framed ? BarMenus.MarginEntries(editor, framed) : base.Menu(slot);
+                    return editor.ViewedPage is PageLayout viewed ? BarMenus.ViewPanel(editor, viewed) : base.Menu(slot);
+                case BarSlot.Paper: return BarMenus.PaperEntries(editor);
+                case BarSlot.Margins: return BarMenus.MarginEntries(editor);
+                case BarSlot.PlannerView: return PlannerBar.NoteViews(editor);
+                case BarSlot.PlannerShow: return BarMenus.ListShowEntries(editor);
+                case BarSlot.PlannerDepth: return BarMenus.ListDepthEntries(editor);
+                case BarSlot.PlannerOnTop: return BarMenus.ListOnTopEntries(editor);
+                case BarSlot.PlannerArchive: return BarMenus.ListArchiveEntries(editor);
+                case BarSlot.PlannerColour: return BarMenus.ListColourEntries(editor);
                 default: return base.Menu(slot);
             }
         }
