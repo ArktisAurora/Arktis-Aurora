@@ -3,6 +3,28 @@ using ArctisAurora.Core.UI.Notes;
 
 namespace ArctisAurora.Core.UI.Planner
 {
+    // An edit to an outside calendar, sent again or taken back only while the event is as this left it.
+    internal sealed class OutsideEventEdit : IEditRecord
+    {
+        private readonly OutsideCalendar calendar;
+        private readonly OutsideEdit edit;
+
+        internal OutsideEventEdit(OutsideCalendar calendar, OutsideEdit edit)
+        {
+            this.calendar = calendar;
+            this.edit = edit;
+        }
+
+        public void Undo() => Send(edit.Inverse());
+
+        public void Redo() => Send(edit);
+
+        private void Send(OutsideEdit edit)
+        {
+            if (calendar.isWritable && calendar.Fits(edit)) AppCalendar.outside?.Send(calendar, edit);
+        }
+    }
+
     // Tickets' fields before and after an edit.
     public sealed class PlannerTicketEdit : IEditRecord
     {

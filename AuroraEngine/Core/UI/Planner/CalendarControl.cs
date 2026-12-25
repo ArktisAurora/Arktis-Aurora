@@ -120,6 +120,7 @@ namespace ArctisAurora.Core.UI.Planner
 
         // what it draws, in Calendar.ui.axml
         private readonly PartsControl lines;
+        private readonly PartsControl blockGrounds;
         private readonly PartsControl weekStarts;
         private readonly PartsControl todayWash;
         private readonly PartsControl pickedCell;
@@ -181,6 +182,7 @@ namespace ArctisAurora.Core.UI.Planner
             shownMinute = MinuteOf(editor.Now);
             ParseXML("calendar", this);
             lines = Parts("Calendar.Lines");
+            blockGrounds = Parts("Calendar.BlockGrounds");
             weekStarts = Parts("Calendar.WeekStarts");
             todayWash = Parts("Calendar.Today");
             pickedCell = Parts("Calendar.PickedCell");
@@ -204,7 +206,7 @@ namespace ArctisAurora.Core.UI.Planner
             cardTexts = Parts("Calendar.CardTexts");
             found = Parts("Calendar.Found");
             outline = Parts("Calendar.Outline");
-            sliding = new Control[] { lines, weekStarts, todayWash, pickedCell, blocks, edges, attachments, blockTimes, blockNames, numbers, nowMarks, card, cardTime, cardName, cardTexts, found };
+            sliding = new Control[] { lines, blockGrounds, weekStarts, todayWash, pickedCell, blocks, edges, attachments, blockTimes, blockNames, numbers, nowMarks, card, cardTime, cardName, cardTexts, found };
             slidingHeader = new Control[] { headerGround, pickedName, dayNames, stripBlocks, stripEdges, stripNames };
 
             Rezoom();
@@ -584,14 +586,15 @@ namespace ArctisAurora.Core.UI.Planner
 
             int fromHour = Math.Clamp((int)MathF.Floor((pinned - BodyTop) / HourSize), 0, 24);
             int toHour = Math.Clamp((int)MathF.Ceiling((view.Bottom - BodyTop) / HourSize), 0, 24);
+            float hairline = UIScaling.Hairline(this, lineWidth);
             for (int h = fromHour; h <= toHour; h++)
             {
                 float y = BodyTop + h * HourSize;
-                lines.Next().Arrange(new LayoutRect(left, y, arrangedRect.width - Gutter, lineWidth));
+                lines.Next().Arrange(new LayoutRect(left, UIScaling.Snap(this, y), arrangedRect.width - Gutter, hairline));
                 if (h < 24) PartsControl.PlaceStart(hours.Next(new TextPart(DateFormats.Hour(start.AddHours(h)))), new LayoutRect(arrangedRect.x, y, Gutter, LabelSize));
             }
             for (int d = 0; d <= Shown; d++)
-                lines.Next().Arrange(new LayoutRect(ColumnX(d) - lineWidth, view.y, lineWidth, view.height));
+                lines.Next().Arrange(new LayoutRect(UIScaling.Snap(this, ColumnX(d)) - hairline, view.y, hairline, view.height));
             int weekStart = ((int)DateFormats.FirstDay - (int)start.DayOfWeek + 7) % 7;
             for (int d = weekStart; d < Shown; d += 7)
                 weekStarts.Next().Arrange(new LayoutRect(ColumnX(d), view.y, columnWidth, view.height));
@@ -620,6 +623,7 @@ namespace ArctisAurora.Core.UI.Planner
                     if (ticket.time.end >= dayStart && ticket.time.end < dayEnd)
                     {
                         piece.rect = new LayoutRect(x, Y(dayStart, ticket.time.end) - LabelSize * 0.5f, width, LabelSize);
+                        blockGrounds.Next().Arrange(piece.rect);
                         PlaceBlock(blocks, edges, blockNames, ticket, ticket.name, piece.rect, now);
                     }
                 }
@@ -628,6 +632,7 @@ namespace ArctisAurora.Core.UI.Planner
                     float top = Y(dayStart, from);
                     piece.rect = new LayoutRect(x, top, width, MathF.Max(IsMoment(ticket) ? LabelSize : MinBlock, Y(dayStart, to) - top));
                     string color = editor.ColorOf(ticket);
+                    blockGrounds.Next().Arrange(piece.rect);
                     blocks.Next(new TicketPart(color, ticket)).Arrange(piece.rect);
                     PlaceEdge(edges, color, piece.rect);
                     LayoutRect line = new LayoutRect(x, top, width, LabelSize);
@@ -650,7 +655,9 @@ namespace ArctisAurora.Core.UI.Planner
                     cursor += attachment.duration;
                     if (b <= a) continue;
                     float top = Y(dayStart, a);
-                    attachments.Next(new ColorPart(KindColor(attachment, ticket))).Arrange(new LayoutRect(x, top, width, Y(dayStart, b) - top));
+                    LayoutRect rect = new LayoutRect(x, top, width, Y(dayStart, b) - top);
+                    blockGrounds.Next().Arrange(rect);
+                    attachments.Next(new ColorPart(KindColor(attachment, ticket))).Arrange(rect);
                 }
             }
 
@@ -662,8 +669,8 @@ namespace ArctisAurora.Core.UI.Planner
             }
 
             headerGround.Arrange(new LayoutRect(view.x, view.y, view.width, TopHeight));
-            lines.Next().Arrange(new LayoutRect(view.x, view.y + HeaderSize - lineWidth, view.width, lineWidth));
-            lines.Next().Arrange(new LayoutRect(view.x, pinned - lineWidth, view.width, lineWidth));
+            lines.Next().Arrange(new LayoutRect(view.x, UIScaling.Snap(this, view.y + HeaderSize) - hairline, view.width, hairline));
+            lines.Next().Arrange(new LayoutRect(view.x, UIScaling.Snap(this, pinned) - hairline, view.width, hairline));
             string nameFormat = columnWidth >= dayNameWidth * Zoom ? "ddd d" : "%d";
             for (int d = 0; d < Shown; d++)
             {
@@ -732,10 +739,11 @@ namespace ArctisAurora.Core.UI.Planner
             for (int c = 0; c < 7; c++)
                 PartsControl.PlaceCentred(dayNames.Next(new HeaderName(start.AddDays(c).ToString("ddd", CultureInfo.InvariantCulture), PaletteRole.MutedInk)),
                     new LayoutRect(arrangedRect.x + c * cellWidth, arrangedRect.y, cellWidth, HeaderSize));
+            float hairline = UIScaling.Hairline(this, lineWidth);
             for (int r = 0; r <= Shown / 7; r++)
-                lines.Next().Arrange(new LayoutRect(arrangedRect.x, arrangedRect.y + HeaderSize + (r - Slide) * cellHeight - (r == 6 && Slide == 0f ? lineWidth : 0f), arrangedRect.width, lineWidth));
+                lines.Next().Arrange(new LayoutRect(arrangedRect.x, UIScaling.Snap(this, arrangedRect.y + HeaderSize + (r - Slide) * cellHeight) - (r == 6 && Slide == 0f ? hairline : 0f), arrangedRect.width, hairline));
             for (int c = 1; c < 7; c++)
-                lines.Next().Arrange(new LayoutRect(arrangedRect.x + c * cellWidth, arrangedRect.y + HeaderSize, lineWidth, arrangedRect.height - HeaderSize));
+                lines.Next().Arrange(new LayoutRect(UIScaling.Snap(this, arrangedRect.x + c * cellWidth), arrangedRect.y + HeaderSize, hairline, arrangedRect.height - HeaderSize));
             weekStarts.Next().Arrange(new LayoutRect(arrangedRect.x, arrangedRect.y + HeaderSize, cellWidth, arrangedRect.height - HeaderSize));
 
             for (int d = 0; d < Shown; d++)

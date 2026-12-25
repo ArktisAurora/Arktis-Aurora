@@ -49,13 +49,14 @@ namespace ArctisAurora.Core.UI.Planner
             assignees = (TextBoxControl)content.FindByName("Assignees");
             before = (TextBoxControl)content.FindByName("Before");
             after = (TextBoxControl)content.FindByName("After");
-            if (!editor.isNote) return;
+            if (!editor.isNote && !editor.isOutside) return;
 
             for (int i = 0; i < plannerRows.Length; i++) content.FindByName(plannerRows[i]).Hide();
-            ((LabelControl)content.FindByName("CategoryLabel")).text = "Group";
+            if (editor.isOutside) content.FindByName("CategoryRow").Hide();
+            else ((LabelControl)content.FindByName("CategoryLabel")).text = "Group";
         }
 
-        // the rows a list note's task has no use for
+        // the rows a list note's task and an outside event have no use for
         private static readonly string[] plannerRows = { "DescriptionRow", "AssigneesRow", "BeforeRow", "AfterRow", "FollowsRow", "ColourRow", "CreatorRow" };
 
         // Opens on a ticket, or on a new one over time when ticket is null.
@@ -74,7 +75,7 @@ namespace ArctisAurora.Core.UI.Planner
             DateOnly today = DateOnly.FromDateTime(now);
             return new PlannerTicket
             {
-                name = editor.isNote ? "New task" : "New ticket",
+                name = editor.isNote ? "New task" : editor.isOutside ? TaskList.newEvent : "New ticket",
                 categoryId = category.id,
                 time = time ?? (editor.isNote ? default : TimeRange.Days(today, today)),
                 creator = User.current,

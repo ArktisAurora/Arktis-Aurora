@@ -9,7 +9,7 @@
 		<Label Text="Description" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
 		<RegexText Name="Description" FontSize="14" Role="Field" WidthStar="1" MinHeight="78"/>
 	</StackPanel>
-	<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
+	<StackPanel Name="CategoryRow" Orientation="Horizontal" HorizontalAlignment="Stretch">
 		<Label Name="CategoryLabel" Text="Category" FontSize="14" Role="MutedInk" HitTestable="false" Width="90" Height="26" VerticalPos="0.5"/>
 		<Dropdown Name="Category" Height="26" WidthStar="1" Role="SubField" CornerRole="Control"/>
 	</StackPanel>

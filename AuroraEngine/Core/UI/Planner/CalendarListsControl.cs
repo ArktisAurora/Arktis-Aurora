@@ -149,7 +149,7 @@ namespace ArctisAurora.Core.UI.Planner
             for (int i = 0; i < calendars.Length; i++)
                 Add(new ListColumnItem(ListColumnRow.Outside, null, calendars[i].key, calendars[i].name)
                 {
-                    caption = "Read-only",
+                    caption = calendars[i].isWritable ? "Can be edited" : "Read-only",
                     color = calendars[i].colorHex,
                     hasColor = true,
                     isTicked = calendars[i].isTicked,

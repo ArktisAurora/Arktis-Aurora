@@ -6,6 +6,7 @@ using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Text;
+using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.EngineWork;
 using System.Globalization;
 using System.Numerics;
@@ -68,6 +69,9 @@ namespace ArctisAurora.Core.UI.Planner
         // the list last edited here, and the one the ticket popup writes to
         private string? editedPath;
         private CalendarList? popupList;
+
+        // the ticket as it was when its popup opened
+        private PlannerTicket? popupWas;
 
         // Runs the planner menu's conditions before the menu opens here.
         static AppCalendarControl() => RuntimeHelpers.RunClassConstructor(typeof(PlannerEditorControl).TypeHandle);
@@ -352,13 +356,26 @@ namespace ArctisAurora.Core.UI.Planner
         #region ---- editing ----
         // The open list a ticket is in; null once it is let go.
         private CalendarList? HeldListOf(PlannerTicket? ticket) =>
-            ticket != null && listOf.TryGetValue(ticket, out CalendarList? list) && AppCalendar.IsHeld(list) ? list : null;
+            ticket != null && listOf.TryGetValue(ticket, out CalendarList? list) ? Held(list) : null;
+
+        // A list that is still open; an outside calendar's is opened again whenever its source changes.
+        private static CalendarList? Held(CalendarList list)
+        {
+            if (AppCalendar.IsHeld(list)) return list;
+            if (list.outside == null) return null;
+
+            ReadOnlySpan<CalendarList> shown = AppCalendar.shown;
+            for (int i = 0; i < shown.Length; i++)
+                if (shown[i].outside == list.outside) return shown[i];
+            return null;
+        }
 
         public void EditSelected()
         {
-            if (HeldListOf(selected) is not CalendarList list || calendar.BlockRect(selected!) is not LayoutRect block) return;
+            if (HeldListOf(selected) is not CalendarList list || !list.tasks.CanEdit(selected!) || calendar.BlockRect(selected!) is not LayoutRect block) return;
 
             popupList = list;
+            popupWas = selected!.Clone();
             PlannerTicketPopup.Open(this, calendar, new Vector2(block.x, block.Bottom), selected);
         }
 
@@ -373,21 +390,51 @@ namespace ArctisAurora.Core.UI.Planner
         public void CommitTime(PlannerTicket ticket, PlannerTicket before, string label)
         {
             if (ticket.time == before.time || HeldListOf(ticket) is not CalendarList list) return;
-            if (!list.tasks.isWritable)
+            TimeRange time = ticket.time;
+            if (!list.tasks.CanEdit(ticket))
             {
-                ticket.time = before.time;
-                calendar.Changed();
+                PutBack(ticket, time, before.time);
                 return;
             }
-            TimeRange time = ticket.time;
             Engine.Post(() =>
             {
-                if (!AppCalendar.IsHeld(list)) return;
-
-                editedPath = list.path;
-                ticket.time = time;
-                list.tasks.CommitTime(ticket, before, label);
+                if (list.outside?.IsRepeating(ticket) == true)
+                    AskDays(ticket, list.outside.FitsEveryDay(ticket, in time), isEveryDay => Commit(list, ticket, before, time, label, isEveryDay), () => PutBack(ticket, time, before.time));
+                else Commit(list, ticket, before, time, label, false);
             });
+        }
+
+        private void Commit(CalendarList list, PlannerTicket ticket, PlannerTicket before, TimeRange time, string label, bool isEveryDay)
+        {
+            if (destroyed || Held(list) is not CalendarList held) return;
+
+            editedPath = held.path;
+            ticket.time = time;
+            held.tasks.CommitTime(ticket, before, label, isEveryDay);
+            calendar.Changed();
+        }
+
+        // Undoes a drag nothing came of.
+        private void PutBack(PlannerTicket ticket, TimeRange dragged, TimeRange was)
+        {
+            if (ticket.time == dragged) ticket.time = was;
+            if (!destroyed) calendar.Changed();
+        }
+
+        // Asks whether a repeating event changes on its day alone or on every day.
+        private void AskDays(PlannerTicket ticket, bool canEveryDay, Action<bool> change, Action? cancel)
+        {
+            if (ConfirmWindow.isOpen)
+            {
+                cancel?.Invoke();
+                return;
+            }
+
+            (string, Action<bool>?) no = ("Cancel", _ => cancel?.Invoke());
+            (string, Action<bool>?) one = ("This day", _ => change(false));
+            string message = $"\"{ticket.name}\" repeats. ";
+            if (canEveryDay) ConfirmWindow.Ask(UIEngine.WindowOf(this), message + "Change it on this day or on every day?", null, no, one, ("Every day", _ => change(true)));
+            else ConfirmWindow.Ask(UIEngine.WindowOf(this), message + "Change it on this day only?", null, no, one);
         }
 
         public void ToggleSelectedDone()
@@ -398,9 +445,26 @@ namespace ArctisAurora.Core.UI.Planner
         public void DeleteSelected()
         {
             if (HeldListOf(selected) is not CalendarList list) return;
+            if (list.outside != null)
+            {
+                AskDelete(list, list.outside, selected!);
+                return;
+            }
 
             editedPath = list.path;
             list.tasks.Delete(selected!);
+        }
+
+        // An outside event can't be brought back, so it asks first.
+        private void AskDelete(CalendarList list, OutsideCalendar outside, PlannerTicket ticket)
+        {
+            if (!outside.CanEdit(ticket) || ConfirmWindow.isOpen) return;
+
+            Action<bool> delete = isEveryDay => Held(list)?.tasks.Delete(ticket, isEveryDay);
+            (string, Action<bool>?) no = ("Cancel", static _ => { });
+            string message = $"Delete \"{ticket.name}\" from {outside.name}? This can't be undone.";
+            if (outside.IsRepeating(ticket)) ConfirmWindow.Ask(UIEngine.WindowOf(this), message, null, no, ("This day", _ => delete(false)), ("Every day", _ => delete(true)));
+            else ConfirmWindow.Ask(UIEngine.WindowOf(this), message, null, no, ("Delete", _ => delete(false)));
         }
 
         private void SetDone(CalendarList list, PlannerTicket ticket, bool isDone)
@@ -431,9 +495,17 @@ namespace ArctisAurora.Core.UI.Planner
             }
         }
 
-        public void Undo() => Edited?.Undo();
+        public void Undo()
+        {
+            Edited?.Undo();
+            calendar.Changed();
+        }
 
-        public void Redo() => Edited?.Redo();
+        public void Redo()
+        {
+            Edited?.Redo();
+            calendar.Changed();
+        }
         #endregion
 
         #region ---- ticket popup ----
@@ -441,14 +513,42 @@ namespace ArctisAurora.Core.UI.Planner
         PlannerTicket? ITicketHost.selected => null;
         bool ITicketHost.isNote => popupList!.tasks.isNote;
         bool ITicketHost.isWritable => popupList!.tasks.isWritable;
+        bool ITicketHost.isOutside => popupList!.outside != null;
 
         void ITicketHost.Apply(PlannerTicket? ticket, PlannerTicket draft)
         {
-            if (popupList is not CalendarList list || !AppCalendar.IsHeld(list)) return;
+            if (popupList == null || Held(popupList) is not CalendarList list) return;
             if (list.tasks.isNote && ticket != null && IsSameTask(ticket, draft)) return;
 
-            editedPath = list.path;
-            list.tasks.Apply(ticket, draft);
+            if (list.outside != null && ticket != null)
+            {
+                TakeUntouched(ticket, draft);
+                if (draft.name == ticket.name && draft.time == ticket.time) return;
+                if (list.outside.IsRepeating(ticket))
+                {
+                    TimeRange time = TaskList.EventTime(draft.time, ticket.time);
+                    Engine.Post(() => AskDays(ticket, list.outside.FitsEveryDay(ticket, in time), isEveryDay => ApplyTo(list, ticket, draft, isEveryDay), null));
+                    return;
+                }
+            }
+            ApplyTo(list, ticket, draft, false);
+        }
+
+        private void ApplyTo(CalendarList list, PlannerTicket? ticket, PlannerTicket draft, bool isEveryDay)
+        {
+            if (destroyed || Held(list) is not CalendarList held) return;
+
+            editedPath = held.path;
+            held.tasks.Apply(ticket, draft, isEveryDay);
+            calendar.Changed();
+        }
+
+        // Boxes left as the popup opened with them take the event as it is now.
+        private void TakeUntouched(PlannerTicket ticket, PlannerTicket draft)
+        {
+            TimeRange was = popupWas!.time;
+            if (draft.name == popupWas.name || draft.name.Length == 0) draft.name = ticket.name;
+            if (draft.time == PlannerTicketPopup.Parse(PlannerTicketPopup.Format(was, false), PlannerTicketPopup.Format(was, true), was)) draft.time = ticket.time;
         }
 
         // Whether a draft changes nothing a note keeps of a task; one with no name keeps the old one.

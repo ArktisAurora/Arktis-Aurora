@@ -15,6 +15,10 @@ namespace ArctisAurora.Core.UI.Planner
         PlannerTicket? selected { get; }
         bool isNote { get; }
         bool isWritable { get; }
+
+        // whether it shows an outside calendar's events
+        bool isOutside => false;
+
         DateTime Now { get; }
         void Apply(PlannerTicket? ticket, PlannerTicket draft);
     }
@@ -24,13 +28,16 @@ namespace ArctisAurora.Core.UI.Planner
     {
         private static readonly LogChannel Log = LogChannel.For("Planner");
 
+        // the name of an event given none
+        internal const string newEvent = "New event";
+
         public PlannerDocument document { get; }
 
         // the shared copy it holds: a planner file's, or a note's session; neither for a planner an editor holds
         private readonly bool isFile;
         private readonly DocumentEditSession? session;
         private readonly NoteTasks? tasks;
-        private readonly bool isReadOnly;
+        private readonly OutsideCalendar? outside;
         private bool isClosed;
 
         // the time tasks are ticked, made and swept at
@@ -38,10 +45,15 @@ namespace ArctisAurora.Core.UI.Planner
         public DateTime Now => clock();
 
         public bool isNote => session != null;
-        public bool isWritable => session == null ? !isReadOnly : !session.document.readOnly && session.document.list.isList;
+        public bool isWritable => session == null ? outside == null || outside.isWritable : !session.document.readOnly && session.document.list.isList;
         public UndoStack undo => session?.undo ?? document.undo;
 
         PlannerTicket? ITicketHost.selected => null;
+        bool ITicketHost.isOutside => outside != null;
+        void ITicketHost.Apply(PlannerTicket? ticket, PlannerTicket draft) => Apply(ticket, draft);
+
+        // Whether this one may be changed; an outside calendar holds some that may not.
+        public bool CanEdit(PlannerTicket ticket) => isWritable && (outside == null || outside.CanEdit(ticket));
 
         #region ---- opening ----
         // The edits of a planner an editor holds.
@@ -51,8 +63,8 @@ namespace ArctisAurora.Core.UI.Planner
             clock = static () => DateTime.Now;
         }
 
-        // An outside calendar's planner, which no edit changes.
-        internal TaskList(OutsideCalendar calendar) : this(calendar.document) => isReadOnly = true;
+        // An outside calendar's planner, whose edits go to its source.
+        internal TaskList(OutsideCalendar calendar) : this(calendar.document) => outside = calendar;
 
         private TaskList(string file) : this(PlannerBook.Open(file))
         {
@@ -108,7 +120,7 @@ namespace ArctisAurora.Core.UI.Planner
                 EditNote(isDone ? "Tick task" : "Untick task", ticket, task => NoteList.SetDone(session.document, session.undo, task, isDone));
                 return;
             }
-            if (isReadOnly || ticket.isDone == isDone) return;
+            if (outside != null || ticket.isDone == isDone) return;
 
             PlannerTicket after = ticket.Clone();
             if (!isDone && ticket.archived) after.order = document.NextOrder(document.CategoryOf(ticket));
@@ -131,10 +143,16 @@ namespace ArctisAurora.Core.UI.Planner
             Apply(null, ticket);
         }
 
-        // A draft written over its ticket, or added when the ticket is null.
-        public void Apply(PlannerTicket? ticket, PlannerTicket draft)
+        // A draft written over its ticket, or added when the ticket is null. A repeating event changes on the ticket's
+        // day alone unless told every day.
+        public void Apply(PlannerTicket? ticket, PlannerTicket draft, bool isEveryDay = false)
         {
-            if (isReadOnly) return;
+            if (outside != null)
+            {
+                if (ticket == null) AddOutside(draft);
+                else ChangeOutside("Edit event", ticket, draft.name, ticket.time, EventTime(draft.time, ticket.time), isEveryDay);
+                return;
+            }
 
             PlannerCategory category = document.CategoryOf(draft);
             if (session != null)
@@ -155,9 +173,14 @@ namespace ArctisAurora.Core.UI.Planner
         }
 
         // A drag that already moved the ticket, recorded as one step.
-        public void CommitTime(PlannerTicket ticket, PlannerTicket before, string label)
+        public void CommitTime(PlannerTicket ticket, PlannerTicket before, string label, bool isEveryDay = false)
         {
-            if (isReadOnly || ticket.time == before.time) return;
+            if (ticket.time == before.time) return;
+            if (outside != null)
+            {
+                ChangeOutside(label, ticket, ticket.name, before.time, ticket.time, isEveryDay);
+                return;
+            }
             if (session != null)
             {
                 TimeRange time = ticket.time;
@@ -167,9 +190,14 @@ namespace ArctisAurora.Core.UI.Planner
             Record(label, new PlannerTicketEdit(document, WithFollowers(ticket, before, ticket.Clone())));
         }
 
-        public void Delete(PlannerTicket ticket)
+        // An outside event is gone for good, with no step to undo.
+        public void Delete(PlannerTicket ticket, bool isEveryDay = false)
         {
-            if (isReadOnly) return;
+            if (outside != null)
+            {
+                if (CanEdit(ticket) && outside.Delete(ticket, isEveryDay) is OutsideEdit edit) AppCalendar.outside?.Send(outside, edit);
+                return;
+            }
 
             if (session != null)
             {
@@ -257,6 +285,32 @@ namespace ArctisAurora.Core.UI.Planner
             PlannerBook.Reread(document);
             Sweep();
         }
+        #endregion
+
+        #region ---- outside calendar ----
+        private void AddOutside(PlannerTicket draft)
+        {
+            if (!isWritable) return;
+
+            DateOnly today = DateOnly.FromDateTime(Now);
+            OutsideEdit edit = OutsideCalendar.Add(draft.name.Length > 0 ? draft.name : newEvent, EventTime(draft.time, TimeRange.Days(today, today)));
+            Record("Add event", new OutsideEventEdit(outside!, edit));
+        }
+
+        // An empty name keeps the old one.
+        private void ChangeOutside(string label, PlannerTicket ticket, string name, in TimeRange was, in TimeRange time, bool isEveryDay)
+        {
+            if (CanEdit(ticket) && outside!.Change(ticket, name.Length > 0 ? name : ticket.name, in was, in time, isEveryDay) is OutsideEdit edit)
+                Record(label, new OutsideEventEdit(outside, edit));
+        }
+
+        // An event always has a start and an end: one with an end alone lasts the hour or the day before it.
+        internal static TimeRange EventTime(in TimeRange time, in TimeRange otherwise) => time.shape switch
+        {
+            TimeShape.None => otherwise,
+            TimeShape.Deadline => time with { start = time.allDay ? time.end.AddDays(-1) : time.end.AddHours(-1), shape = TimeShape.Range },
+            _ => time
+        };
         #endregion
 
         #region ---- note ----

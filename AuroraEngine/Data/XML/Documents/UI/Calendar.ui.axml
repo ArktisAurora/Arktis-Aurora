@@ -15,6 +15,10 @@
 	<Parts Name="Calendar.Lines">
 		<Template><Panel Role="Line"/></Template>
 	</Parts>
+	<!-- under each timed block, so no line shows through its tint -->
+	<Parts Name="Calendar.BlockGrounds">
+		<Template><Panel CornerRadius="3" Role="Surface"/></Template>
+	</Parts>
 	<Parts Name="Calendar.WeekStarts">
 		<Template><Panel Alpha="0.35" Role="Line"/></Template>
 	</Parts>
