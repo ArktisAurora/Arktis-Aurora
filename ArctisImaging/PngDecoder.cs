@@ -15,6 +15,7 @@ namespace Arctis.Imaging
         private static ReadOnlySpan<byte> Adam7 => new byte[] { 0, 0, 8, 8, 4, 0, 8, 8, 0, 4, 4, 8, 2, 0, 4, 4, 0, 2, 2, 4, 1, 0, 2, 2, 0, 1, 1, 2 };
         private static ReadOnlySpan<byte> Progressive => new byte[] { 0, 0, 1, 1 };
         internal const int DefaultFill = 1 << 18;
+        private const int LineSlack = 64;
 
         // what the chunk walk collects
         private struct Chunks
@@ -31,6 +32,16 @@ namespace Arctis.Imaging
         {
             public int index, x0, y0, dx, dy, pw, ph, stride, j;
             public bool direct;
+        }
+
+        // where rows go, and the scratch their conversion works in
+        private struct Output
+        {
+            public byte* target, samples, pixels, packed;
+            public uint* table;
+            public int pitch, size;
+            public PixelLayout layout;
+            public uint key;
         }
 
         internal static bool TryReadHeader(ReadOnlySpan<byte> data, out ImageHeader header)
@@ -65,22 +76,39 @@ namespace Arctis.Imaging
                 total += PassBytes(in c, passes[pass], passes[pass + 1], passes[pass + 2], passes[pass + 3]);
             if (total > Array.MaxLength) throw new ImageFormatException("PNG image is too large to decode");
 
+            bool colour = c.bitDepth == 8 && (c.colorType == 2 || c.colorType == 6);
+            bool straight = PngRows.IsSupported && colour, serial = PngRows.IsSupported && bpp <= 2;
+            Prepare(ref c, palette, layout, out uint key);
+
             int window = (int)Math.Min(total, (long)Math.Max(Inflater.History, rowBytes + 1) + fill + Inflater.MaxMatch);
-            byte[] raw = ArrayPool<byte>.Shared.Rent(window);
-            byte[] cur = ArrayPool<byte>.Shared.Rent(rowBytes + 1);
-            byte[] prev = ArrayPool<byte>.Shared.Rent(rowBytes + 1);
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(c.width * 4);
-            byte[] packed = ArrayPool<byte>.Shared.Rent(c.width * 4);
+
+            // the row above, then up to four rows of a straight pass, or a row to unfilter into and a group's others
+            int size = ImageCodec.BytesPerPixel(layout), before = straight ? 1 : 2;
+            int lineCount = before + (straight ? (c.interlaced || c.hasKey || size != 4 ? 4 : 0) : serial ? PngRows.SerialCount(bpp) - 1 : 0);
+            long lineBytes = straight ? c.width * 4L : rowBytes + (long)LineSlack;
+            long sampleBytes = c.bitDepth == 16 ? (long)c.width * c.channels : c.bitDepth < 8 ? c.width + 256L : 0;
+            long scratchBytes = lineBytes * lineCount + sampleBytes + c.width * (c.interlaced ? 8L : 4L);
+            if (scratchBytes > Array.MaxLength) throw new ImageFormatException("PNG image is too large to decode");
+            if (pitch < c.width * (long)size || destination.Length < pitch * (c.height - 1L) + c.width * (long)size) throw new ArgumentException("destination is smaller than the image");
+            byte[] raw = ArrayPool<byte>.Shared.Rent(window + 16);
+            byte[] scratch = ArrayPool<byte>.Shared.Rent((int)scratchBytes);
             try
             {
                 fixed (byte* png = data)
                 fixed (byte* start = raw)
+                fixed (byte* lines = scratch)
+                fixed (byte* target = destination)
+                fixed (uint* table = palette)
                 {
+                    byte* prev = lines, cur = lines + lineBytes, spare = lines + lineBytes * before, samples = lines + lineBytes * lineCount, pixels = samples + sampleBytes;
+                    Output to = new Output { target = target, samples = samples, pixels = pixels, packed = pixels + c.width * 4L, table = table, pitch = pitch, size = size, layout = layout, key = key };
+                    uint edge = straight ? PngRows.Edge(c.channels) : 0u;
+
                     Inflater.State st = default;
                     Inflater.Begin(ref st, png, data.Length, c.firstIdat);
                     Pass p = new Pass { index = -4 };
                     bool more = NextPass(ref p, passes, in c);
-                    prev.AsSpan(0, rowBytes + 1).Clear();
+                    new Span<uint>(prev, (int)(lineBytes / 4)).Fill(edge);
                     bool grouped = layout == PixelLayout.RGBA8 && Vector128.IsHardwareAccelerated;
                     byte* o = start, row = start;
                     long left = total;
@@ -95,22 +123,35 @@ namespace Arctis.Imaging
                         // every row now whole in the window
                         while (more && o - row >= p.stride)
                         {
-                            if (grouped && p.direct && p.ph - p.j >= 4 && o - row >= 4L * p.stride && row[0] == 4 && row[p.stride] == 4 && row[2 * p.stride] == 4 && row[3 * p.stride] == 4)
+                            int rows = 1;
+                            bool swap = false;
+                            if (straight) rows = StraightRows(row, (o - row) / p.stride, prev, spare, in c, in p, in to);
+                            else if (serial && (row[0] == 3 || row[0] == 4))
                             {
-                                Paeth4Rows(new ReadOnlySpan<byte>(row, 4 * p.stride), p.stride, prev.AsSpan(0, p.stride - 1), destination.Slice((p.y0 + p.j * p.dy) * pitch), p.dy * pitch);
-                                row += 4 * p.stride;
-                                p.j += 4;
+                                rows = SerialRows(row, (o - row) / p.stride, prev, cur, spare, (int)lineBytes, bpp, in c, in p, in to);
+                                swap = true;
+                            }
+                            else if (grouped && p.direct && p.ph - p.j >= 4 && o - row >= 4L * p.stride && row[0] == 4 && row[p.stride] == 4 && row[2 * p.stride] == 4 && row[3 * p.stride] == 4)
+                            {
+                                rows = 4;
+                                Paeth4Rows(new ReadOnlySpan<byte>(row, 4 * p.stride), p.stride, new Span<byte>(prev, p.stride - 1), destination.Slice((p.y0 + p.j * p.dy) * pitch), p.dy * pitch);
                             }
                             else
                             {
-                                DecodeRow(new ReadOnlySpan<byte>(row, p.stride), cur, prev, in c, palette, in p, bpp, rgba, packed, destination, pitch, layout);
-                                (cur, prev) = (prev, cur);
-                                row += p.stride;
-                                p.j++;
+                                DecodeRow(row, cur, prev, in c, in p, bpp, in to);
+                                swap = true;
                             }
+                            if (swap)
+                            {
+                                byte* done = cur;
+                                cur = prev;
+                                prev = done;
+                            }
+                            row += (long)rows * p.stride;
+                            p.j += rows;
                             if (p.j < p.ph) continue;
                             more = NextPass(ref p, passes, in c);
-                            if (more) prev.AsSpan(0, p.stride).Clear();
+                            if (more) new Span<uint>(prev, (int)(lineBytes / 4)).Fill(edge);
                         }
 
                         if (last)
@@ -132,10 +173,27 @@ namespace Arctis.Imaging
             finally
             {
                 ArrayPool<byte>.Shared.Return(raw);
-                ArrayPool<byte>.Shared.Return(cur);
-                ArrayPool<byte>.Shared.Return(prev);
-                ArrayPool<byte>.Shared.Return(rgba);
-                ArrayPool<byte>.Shared.Return(packed);
+                ArrayPool<byte>.Shared.Return(scratch);
+            }
+        }
+
+        // Turns the palette, or the greys of a depth below 8, into output pixels, and drops a colour key no sample can
+        // have; key is the pixel an 8-bit key stands for.
+        private static void Prepare(ref Chunks c, uint[] palette, PixelLayout layout, out uint key)
+        {
+            bool bgra = layout == PixelLayout.BGRA8;
+            if (c.bitDepth < 16 && (c.keyR | c.keyG | c.keyB) >> c.bitDepth != 0) c.hasKey = false;
+            key = 0xFF000000u | (c.colorType == 0 ? c.keyR * 0x010101u : (uint)(c.keyR << (bgra ? 16 : 0) | c.keyG << 8 | c.keyB << (bgra ? 0 : 16)));
+            if (c.bitDepth == 16 || (c.colorType != 3 && c.bitDepth == 8)) return;
+
+            if (c.colorType == 0)
+                for (int i = 0; i < 1 << c.bitDepth; i++)
+                    palette[i] = (uint)(i * (255 / ((1 << c.bitDepth) - 1))) * 0x010101u | (c.hasKey && i == c.keyR ? 0u : 0xFF000000u);
+            if (layout == PixelLayout.RGBA8) return;
+            for (int i = 0; i < palette.Length; i++)
+            {
+                uint v = palette[i];
+                palette[i] = bgra ? (v & 0xFF00FF00u) | (v >> 16 & 0xFFu) | (v & 0xFFu) << 16 : PixelRows.Luma((int)(v & 0xFF), (int)(v >> 8 & 0xFF), (int)(v >> 16 & 0xFF)) | v >> 24 << 8;
             }
         }
 
@@ -262,171 +320,258 @@ namespace Arctis.Imaging
             return false;
         }
 
-        // Unfilters row j of pass p, or of the whole image as the pass (0, 0, 1, 1), from its filter byte and bytes in
-        // src into cur against the unfiltered row above it, and writes it out.
+        // Unfilters the next row of pass p, or up to four Paeth rows, of 8-bit RGB or RGBA and returns how many it did:
+        // straight to 32-bit output, or through scratch where rows are interlaced, keyed or grey.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void DecodeRow(ReadOnlySpan<byte> src, Span<byte> cur, ReadOnlySpan<byte> prev, in Chunks c, uint[] palette, in Pass p, int bpp, byte[] rgba, byte[] packed, Span<byte> destination, int pitch, PixelLayout layout)
+        private static int StraightRows(byte* row, long whole, byte* above, byte* scratch, in Chunks c, in Pass p, in Output to)
         {
-            int outBpp = ImageCodec.BytesPerPixel(layout);
-            bool wide = layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8;
-            bool fused = p.direct && layout == PixelLayout.RGBA8;
-            Span<byte> line = cur.Slice(0, src.Length - 1);
-            Span<byte> row = destination.Slice((p.y0 + p.j * p.dy) * pitch);
-            Unfilter(src[0], src.Slice(1), line, prev.Slice(0, line.Length), fused ? row.Slice(p.x0 * 4, line.Length) : line, bpp);
-            if (fused) return;
-            if (p.direct) PixelRows.FromRgba(line, row.Slice(p.x0 * outBpp), p.pw, layout);
-            else if (wide) Expand(line, row.Slice(p.x0 * 4), p.pw, p.dx, in c, palette, layout == PixelLayout.BGRA8);
+            bool direct = p.dx == 1 && to.size == 4 && !c.hasKey, bgra = to.layout == PixelLayout.BGRA8;
+            byte* dst = direct ? to.target + (long)(p.y0 + p.j * p.dy) * to.pitch : scratch;
+            long dstPitch = direct ? (long)p.dy * to.pitch : p.pw * 4;
+
+            int most = (int)Math.Min(Math.Min(whole, p.ph - p.j), 4), rows = 0;
+            while (rows < most && row[(long)rows * p.stride] == 4) rows++;
+            if (rows >= 2)
+            {
+                PngRows.Run run = new PngRows.Run { src = row + 1, above = above, dst = dst, spare = to.pixels, pitch = dstPitch, stride = p.stride, step = c.channels, width = p.pw, count = rows, bgra = bgra };
+                PngRows.PaethRows(in run);
+            }
             else
             {
-                Expand(line, rgba, p.pw, 1, in c, palette, false);
-                if (p.dx == 1) PixelRows.FromRgba(rgba, row.Slice(p.x0 * outBpp), p.pw, layout);
-                else
+                rows = 1;
+                PngRows.Unfilter(row[0], row + 1, c.channels, above, dst, p.pw, bgra);
+            }
+            if (!direct)
+                for (int k = 0; k < rows; k++) Finish(dst + k * dstPitch, in c, in p, in to, p.j + k);
+            return rows;
+        }
+
+        // Unfilters the next Average and Paeth rows of pass p, one or two bytes a pixel, writes them out and returns how
+        // many there were; the last is left in cur.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static int SerialRows(byte* row, long whole, byte* prev, byte* cur, byte* spare, int lineBytes, int bpp, in Chunks c, in Pass p, in Output to)
+        {
+            int most = (int)Math.Min(Math.Min(whole, p.ph - p.j), PngRows.SerialCount(bpp)), rows = 1;
+            while (rows < most && (row[(long)rows * p.stride] == 3 || row[(long)rows * p.stride] == 4)) rows++;
+            if (rows == 1 && bpp == 1 && row[0] == 3)
+            {
+                DecodeRow(row, cur, prev, in c, in p, bpp, in to);
+                return 1;
+            }
+            byte** dst = stackalloc byte*[8];
+            for (int k = 0; k < 8; k++) dst[k] = k == rows - 1 ? cur : spare + (long)lineBytes * Math.Min(k, rows - 1);
+            PngRows.SerialRows(row, p.stride, prev, dst, rows, bpp);
+            for (int k = 0; k < rows; k++) Write(dst[k], in c, in p, in to, p.j + k);
+            return rows;
+        }
+
+        // Unfilters row j of pass p, or of the whole image as the pass (0, 0, 1, 1), from its filter byte and bytes at
+        // row into cur against the unfiltered row above it, and writes it out.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void DecodeRow(byte* row, byte* cur, byte* prev, in Chunks c, in Pass p, int bpp, in Output to)
+        {
+            int bytes = p.stride - 1;
+            byte type = row[0];
+            if (PngRows.IsSupported && bpp >= 3 && (type == 1 || type == 3 || type == 4)) PngRows.UnfilterWide(type, row + 1, prev, cur, bpp, bytes);
+            else if (PngRows.IsSupported && bpp <= 2 && type == 1) PngRows.SubNarrow(row + 1, cur, bpp, bytes);
+            else
+            {
+                bool fused = p.direct && to.layout == PixelLayout.RGBA8;
+                Span<byte> line = new Span<byte>(cur, bytes);
+                Span<byte> dst = fused ? new Span<byte>(to.target + (long)(p.y0 + p.j * p.dy) * to.pitch + p.x0 * 4, bytes) : line;
+                Unfilter(type, new ReadOnlySpan<byte>(row + 1, bytes), line, new ReadOnlySpan<byte>(prev, bytes), dst, bpp);
+                if (fused) return;
+            }
+            Write(cur, in c, in p, in to, p.j);
+        }
+
+        // Converts one unfiltered row of any colour type and depth to the output layout in its place.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Write(byte* line, in Chunks c, in Pass p, in Output to, int j)
+        {
+            int width = p.pw, size = to.size, depth = c.bitDepth;
+            byte* place = to.target + (long)(p.y0 + j * p.dy) * to.pitch + p.x0 * size;
+            byte* dst = p.dx == 1 ? place : to.packed;
+            bool bgra = to.layout == PixelLayout.BGRA8;
+            if (c.colorType == 3 || depth < 8)
+            {
+                Lookup(line, depth, width, dst, in to);
+                if (dst != place) Scatter(dst, place, width, p.dx, size);
+                return;
+            }
+
+            byte* samples = line;
+            if (depth == 16 && !(c.colorType == 6 && size == 4))
+            {
+                samples = to.samples;
+                PixelRows.Narrow16(new ReadOnlySpan<byte>(line, width * c.channels * 2), new Span<byte>(samples, width * c.channels));
+            }
+
+            // straight to the output where there is a direct way, else as RGBA8 or BGRA8 pixels for Finish
+            bool via = c.hasKey || (size != 4 && (c.colorType == 2 || c.colorType == 6));
+            Span<byte> wide = new Span<byte>(via ? to.pixels : dst, width * (via ? 4 : size));
+            ReadOnlySpan<byte> from = new ReadOnlySpan<byte>(samples, width * c.channels);
+            if (c.colorType == 0)
+            {
+                if (via || size == 4) PixelRows.FromGrey(from, wide, width);
+                else if (size == 1) from.CopyTo(wide);
+                else PixelRows.OpaqueGrey(from, wide, width);
+            }
+            else if (c.colorType == 2) PixelRows.FromRgb(from, wide, width, bgra);
+            else if (c.colorType == 4)
+            {
+                if (size == 2) from.CopyTo(wide);
+                else PixelRows.FromGreyAlpha(from, wide, width, size == 1);
+            }
+            else if (depth == 16 && size == 4) FromRgba16(line, wide, width, bgra);
+            else if (bgra) ImageOps.CopySwizzled(from, wide);
+            else from.CopyTo(wide);
+
+            if (c.hasKey && depth == 16) ClearKeyed16(line, in c, (uint*)to.pixels, width);
+            if (via) Finish(to.pixels, in c, in p, in to, j);
+            else if (dst != place) Scatter(dst, place, width, p.dx, size);
+        }
+
+        // Writes a row of 32-bit pixels held in scratch to its place in the image, its colour key clear.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Finish(byte* pixels, in Chunks c, in Pass p, in Output to, int j)
+        {
+            int width = p.pw, size = to.size;
+            byte* place = to.target + (long)(p.y0 + j * p.dy) * to.pitch + p.x0 * size;
+            byte* dst = p.dx == 1 ? place : size == 4 ? pixels : to.packed;
+            if (c.hasKey && c.bitDepth == 8) ClearKeyed((uint*)pixels, to.key, width, size == 4 ? (uint*)dst : (uint*)pixels);
+            else if (size == 4 && dst != pixels) Buffer.MemoryCopy(pixels, dst, width * 4L, width * 4L);
+            if (size != 4) PixelRows.FromRgba(new ReadOnlySpan<byte>(pixels, width * 4), new Span<byte>(dst, width * size), width, to.layout);
+            if (dst != place) Scatter(dst, place, width, p.dx, size);
+        }
+
+        // Spreads an interlaced pass's pixels over the image, every step-th one.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Scatter(byte* from, byte* to, int width, int step, int size)
+        {
+            if (size == 4)
+                for (int x = 0; x < width; x++) ((uint*)to)[(long)x * step] = ((uint*)from)[x];
+            else if (size == 2)
+                for (int x = 0; x < width; x++) ((ushort*)to)[(long)x * step] = ((ushort*)from)[x];
+            else
+                for (int x = 0; x < width; x++) to[(long)x * step] = from[x];
+        }
+
+        // Writes a row of palette indices, or of greys below 8 bits, through the prepared table.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Lookup(byte* line, int depth, int width, byte* dst, in Output to)
+        {
+            uint* table = to.table;
+            int size = to.size;
+            if (depth < 8 && PngRows.IsSupported)
+            {
+                ReadOnlySpan<byte> bits = new ReadOnlySpan<byte>(line, (int)(((long)width * depth + 7) / 8) + LineSlack);
+                Span<byte> indices = new Span<byte>(to.samples, width + 256);
+                if (depth == 1) PixelRows.BitIndices(bits, bits.Length - LineSlack, 1, indices, width);
+                else PixelRows.PackedIndices(bits, depth, indices, width);
+                PngRows.Lookup16(to.samples, table, width, dst, size);
+            }
+            else if (depth == 8 && size == 4) PixelRows.LookupRow(new ReadOnlySpan<byte>(line, width), new ReadOnlySpan<uint>(table, 256), width, new Span<byte>(dst, width * 4));
+            else if (depth == 8 && size == 1)
+                for (int x = 0; x < width; x++) dst[x] = (byte)table[line[x]];
+            else if (depth == 8)
+                for (int x = 0; x < width; x++) StorePair(dst + (long)x * 2, table[line[x]]);
+            else
+                for (int x = 0; x < width; x++)
                 {
-                    PixelRows.FromRgba(rgba, packed, p.pw, layout);
-                    for (int i = 0; i < p.pw; i++)
-                        packed.AsSpan(i * outBpp, outBpp).CopyTo(row.Slice((p.x0 + i * p.dx) * outBpp));
+                    long bit = (long)x * depth;
+                    uint entry = table[line[bit >> 3] >> (8 - depth - (int)(bit & 7)) & (1 << depth) - 1];
+                    if (size == 4) Store(dst + (long)x * 4, entry);
+                    else if (size == 2) StorePair(dst + (long)x * 2, entry);
+                    else dst[x] = (byte)entry;
                 }
+        }
+
+        // Copies 32-bit pixels, clearing the alpha of those equal to key.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void ClearKeyed(uint* pixels, uint key, int width, uint* dst)
+        {
+            int x = 0;
+            if (Vector256.IsHardwareAccelerated)
+                for (; x + 8 <= width; x += 8)
+                {
+                    Vector256<uint> v = Vector256.Load(pixels + x);
+                    (v ^ (Vector256.Equals(v, Vector256.Create(key)) & Vector256.Create(0xFF000000u))).Store(dst + x);
+                }
+            if (Vector128.IsHardwareAccelerated)
+                for (; x + 4 <= width; x += 4)
+                {
+                    Vector128<uint> v = Vector128.Load(pixels + x);
+                    (v ^ (Vector128.Equals(v, Vector128.Create(key)) & Vector128.Create(0xFF000000u))).Store(dst + x);
+                }
+            for (; x < width; x++) dst[x] = pixels[x] == key ? key ^ 0xFF000000u : pixels[x];
+        }
+
+        // Clears the alpha of the pixels whose 16-bit samples are the colour key.
+        private static void ClearKeyed16(byte* line, in Chunks c, uint* pixels, int width)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                byte* s = line + (long)x * c.channels * 2;
+                if (Big16(s) == c.keyR && (c.channels == 1 || (Big16(s + 2) == c.keyG && Big16(s + 4) == c.keyB))) pixels[x] &= 0x00FFFFFFu;
             }
         }
 
-        // Converts one unfiltered row of any colour type and depth to RGBA8 or BGRA8, pixel x landing at x * step * 4.
+        // Converts 16-bit RGBA to RGBA8 or BGRA8.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void Expand(ReadOnlySpan<byte> raw, Span<byte> output, int width, int step, in Chunks c, uint[] palette, bool bgra)
+        private static void FromRgba16(byte* src, Span<byte> output, int width, bool bgra)
         {
-            int depth = c.bitDepth, stride = step * 4, rs = bgra ? 16 : 0, bs = bgra ? 0 : 16;
-            bool key = c.hasKey;
-            fixed (byte* src = raw)
+            int x = 0, rs = bgra ? 16 : 0, bs = bgra ? 0 : 16;
             fixed (byte* dst = output)
             {
-                byte* o = dst;
-                switch (c.colorType)
+                Vector128<byte> order = bgra
+                    ? Vector128.Create((byte)5, 4, 3, 2, 1, 0, 7, 6, 13, 12, 11, 10, 9, 8, 15, 14)
+                    : Vector128.Create((byte)1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
+                if (Vector512.IsHardwareAccelerated && Avx512BW.IsSupported)
                 {
-                    case 0:
-                        if (depth == 8 && !key)
-                        {
-                            if (step == 1) PixelRows.FromGrey(raw, output, width);
-                            else
-                                for (int x = 0; x < width; x++)
-                                    Store(dst + x * stride, src[x] * 0x010101u | 0xFF000000u);
-                        }
-                        else
-                            for (int x = 0; x < width; x++, o += stride)
-                            {
-                                int sample = depth == 16 ? Big16(src + x * 2) : depth == 8 ? src[x] : SubByte(raw, x, depth);
-                                uint g = depth == 16 ? To8(sample) : (uint)(sample * (255 / ((1 << depth) - 1)));
-                                Store(o, g * 0x010101u | (key && sample == c.keyR ? 0u : 0xFF000000u));
-                            }
-                        break;
-                    case 2:
-                        if (depth == 8 && !key)
-                        {
-                            if (step == 1) PixelRows.FromRgb(raw, output, width, bgra);
-                            else
-                                for (int x = 0; x < width; x++)
-                                    Store(dst + x * stride, (uint)(src[x * 3] << rs | src[x * 3 + 1] << 8 | src[x * 3 + 2] << bs) | 0xFF000000u);
-                        }
-                        else
-                            for (int x = 0; x < width; x++, o += stride)
-                            {
-                                int r = depth == 8 ? src[x * 3] : Big16(src + x * 6);
-                                int g = depth == 8 ? src[x * 3 + 1] : Big16(src + x * 6 + 2);
-                                int b = depth == 8 ? src[x * 3 + 2] : Big16(src + x * 6 + 4);
-                                uint a = key && r == c.keyR && g == c.keyG && b == c.keyB ? 0u : 0xFF000000u;
-                                if (depth == 16)
-                                {
-                                    r = To8(r);
-                                    g = To8(g);
-                                    b = To8(b);
-                                }
-                                Store(o, (uint)(r << rs | g << 8 | b << bs) | a);
-                            }
-                        break;
-                    case 3:
-                        for (int x = 0; x < width; x++, o += stride)
-                        {
-                            uint entry = palette[depth == 8 ? src[x] : SubByte(raw, x, depth)];
-                            Store(o, bgra ? (entry & 0xFF00FF00u) | (entry >> 16 & 0xFFu) | (entry & 0xFFu) << 16 : entry);
-                        }
-                        break;
-                    case 4:
-                        for (int x = 0; x < width; x++, o += stride)
-                        {
-                            uint g = depth == 8 ? src[x * 2] : To8(Big16(src + x * 4));
-                            uint a = depth == 8 ? src[x * 2 + 1] : To8(Big16(src + x * 4 + 2));
-                            Store(o, g * 0x010101u | a << 24);
-                        }
-                        break;
-                    case 6:
-                        if (depth == 8)
-                        {
-                            if (step == 1) PixelRows.FromRgba(raw, output, width, bgra ? PixelLayout.BGRA8 : PixelLayout.RGBA8);
-                            else
-                                for (int x = 0; x < width; x++, o += stride)
-                                {
-                                    byte* s = src + x * 4;
-                                    Store(o, (uint)(s[0] << rs | s[1] << 8 | s[2] << bs | s[3] << 24));
-                                }
-                        }
-                        else
-                        {
-                            int x = 0;
-                            Vector128<byte> order = bgra
-                                ? Vector128.Create((byte)5, 4, 3, 2, 1, 0, 7, 6, 13, 12, 11, 10, 9, 8, 15, 14)
-                                : Vector128.Create((byte)1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-                            if (step == 1 && Vector512.IsHardwareAccelerated && Avx512BW.IsSupported)
-                            {
-                                Vector512<byte> lanes = Vector512.Create(Vector256.Create(order, order), Vector256.Create(order, order));
-                                Vector512<uint> scale = Vector512.Create(255u), round = Vector512.Create(32895u);
-                                for (; x + 8 <= width; x += 8)
-                                {
-                                    (Vector512<uint> lo, Vector512<uint> hi) = Vector512.Widen(Avx512BW.Shuffle(Vector512.Load(src + x * 8), lanes).AsUInt16());
-                                    Vector512<ushort> narrow = Vector512.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
-                                    Vector512.Narrow(narrow, narrow).AsByte().GetLower().Store(dst + x * 4);
-                                }
-                            }
-                            if (step == 1 && Vector256.IsHardwareAccelerated && Avx2.IsSupported)
-                            {
-                                Vector256<byte> lanes = Vector256.Create(order, order);
-                                Vector256<uint> scale = Vector256.Create(255u), round = Vector256.Create(32895u);
-                                for (; x + 4 <= width; x += 4)
-                                {
-                                    (Vector256<uint> lo, Vector256<uint> hi) = Vector256.Widen(Avx2.Shuffle(Vector256.Load(src + x * 8), lanes).AsUInt16());
-                                    Vector256<ushort> narrow = Vector256.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
-                                    Vector256.Narrow(narrow, narrow).AsByte().GetLower().Store(dst + x * 4);
-                                }
-                            }
-                            if (step == 1 && Vector128.IsHardwareAccelerated)
-                            {
-                                Vector128<uint> scale = Vector128.Create(255u), round = Vector128.Create(32895u);
-                                for (; x + 2 <= width; x += 2)
-                                {
-                                    (Vector128<uint> lo, Vector128<uint> hi) = Vector128.Widen(Vector128.Shuffle(Vector128.Load(src + x * 8), order).AsUInt16());
-                                    Vector128<ushort> narrow = Vector128.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
-                                    *(ulong*)(dst + x * 4) = Vector128.Narrow(narrow, narrow).AsUInt64().ToScalar();
-                                }
-                            }
-                            for (; x < width; x++)
-                            {
-                                byte* s = src + x * 8;
-                                Store(dst + x * stride, (uint)(To8(Big16(s)) << rs | To8(Big16(s + 2)) << 8 | To8(Big16(s + 4)) << bs | To8(Big16(s + 6)) << 24));
-                            }
-                        }
-                        break;
+                    Vector512<byte> lanes = Vector512.Create(Vector256.Create(order, order), Vector256.Create(order, order));
+                    Vector512<uint> scale = Vector512.Create(255u), round = Vector512.Create(32895u);
+                    for (; x + 8 <= width; x += 8)
+                    {
+                        (Vector512<uint> lo, Vector512<uint> hi) = Vector512.Widen(Avx512BW.Shuffle(Vector512.Load(src + x * 8), lanes).AsUInt16());
+                        Vector512<ushort> narrow = Vector512.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
+                        Vector512.Narrow(narrow, narrow).AsByte().GetLower().Store(dst + x * 4);
+                    }
+                }
+                if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+                {
+                    Vector256<byte> lanes = Vector256.Create(order, order);
+                    Vector256<uint> scale = Vector256.Create(255u), round = Vector256.Create(32895u);
+                    for (; x + 4 <= width; x += 4)
+                    {
+                        (Vector256<uint> lo, Vector256<uint> hi) = Vector256.Widen(Avx2.Shuffle(Vector256.Load(src + x * 8), lanes).AsUInt16());
+                        Vector256<ushort> narrow = Vector256.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
+                        Vector256.Narrow(narrow, narrow).AsByte().GetLower().Store(dst + x * 4);
+                    }
+                }
+                if (Vector128.IsHardwareAccelerated)
+                {
+                    Vector128<uint> scale = Vector128.Create(255u), round = Vector128.Create(32895u);
+                    for (; x + 2 <= width; x += 2)
+                    {
+                        (Vector128<uint> lo, Vector128<uint> hi) = Vector128.Widen(Vector128.Shuffle(Vector128.Load(src + x * 8), order).AsUInt16());
+                        Vector128<ushort> narrow = Vector128.Narrow((lo * scale + round) >> 16, (hi * scale + round) >> 16);
+                        *(ulong*)(dst + x * 4) = Vector128.Narrow(narrow, narrow).AsUInt64().ToScalar();
+                    }
+                }
+                for (; x < width; x++)
+                {
+                    byte* s = src + x * 8;
+                    Store(dst + x * 4, (uint)(PixelRows.To8(Big16(s)) << rs | PixelRows.To8(Big16(s + 2)) << 8 | PixelRows.To8(Big16(s + 4)) << bs | PixelRows.To8(Big16(s + 6)) << 24));
                 }
             }
         }
 
         private static void Store(byte* p, uint rgba) => *(uint*)p = BitConverter.IsLittleEndian ? rgba : BinaryPrimitives.ReverseEndianness(rgba);
 
+        private static void StorePair(byte* p, uint pair) => *(ushort*)p = BitConverter.IsLittleEndian ? (ushort)pair : BinaryPrimitives.ReverseEndianness((ushort)pair);
+
         private static int Big16(byte* p) => p[0] << 8 | p[1];
-
-        private static int SubByte(ReadOnlySpan<byte> raw, int x, int depth)
-        {
-            int bit = x * depth;
-            return (raw[bit >> 3] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1);
-        }
-
-        private static byte To8(int v) => (byte)((v * 255 + 32895) >> 16);
         #endregion
 
         #region filters

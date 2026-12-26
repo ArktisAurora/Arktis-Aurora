@@ -4,7 +4,7 @@
   <xs:import schemaLocation="AllTypesSchema.xsd" namespace="http://arctisaurora/AuroraTypes" />
   <xs:import schemaLocation="EntityRegistryTypeSchema.xsd" namespace="http://arctisaurora/AuroraEntityRegistryTypes" />
   <xs:simpleType name="UI">
-    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:BarTool types:SlotMenu types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:FileKind types:FontStyle types:Orientation" />
+    <xs:union memberTypes="types:SpanChartMode types:EffectLoop types:GradientKind types:CardSide types:PaletteRole types:CornerRole types:AccentRole types:WindowCorners types:SwatchPart types:KindBackground types:PictureWrap types:PictureCollision types:BarTool types:SlotMenu types:ListMarker types:TextStyleType types:TextAlignment types:PageMode types:MathRules types:PageSize types:SlotPlace types:GridSizeMode types:ScrollDirection types:FileKind types:FontStyle types:Orientation" />
   </xs:simpleType>
   <xs:attributeGroup name="DepthPanel.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
@@ -110,6 +110,11 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:EffectDefinition.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:element name="Explanation" type="types:Explanation" />
+  <xs:complexType name="Explanation">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:HoverCard.Attributes" />
+  </xs:complexType>
   <xs:simpleType name="GradientKind">
     <xs:restriction base="xs:string">
       <xs:enumeration value="Linear" />
@@ -159,6 +164,19 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:GradientDefinition.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:simpleType name="CardSide">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Under" />
+      <xs:enumeration value="Right" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:attributeGroup name="HoverCard.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="Delay" type="xs:float" />
+    <xs:attribute name="SwapWithin" type="xs:float" />
+    <xs:attribute name="Gap" type="xs:float" />
+    <xs:attribute name="Drop" type="xs:float" />
+  </xs:attributeGroup>
   <xs:attributeGroup name="Template.Attributes">
     <xs:attribute name="When" type="xs:string" />
     <xs:attribute name="Like" type="xs:string" />
@@ -1574,6 +1592,7 @@
     <xs:attributeGroup ref="types:Button.Attributes" />
     <xs:attribute name="Icon" type="xs:string" />
     <xs:attribute name="Panel" type="xs:string" />
+    <xs:attribute name="Tab" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="RailButton" type="types:RailButton" />
   <xs:complexType name="RailButton">

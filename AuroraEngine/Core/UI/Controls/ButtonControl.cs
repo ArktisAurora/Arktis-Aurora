@@ -50,6 +50,8 @@ namespace ArctisAurora.Core.UI.Controls
             }
         } = true;
 
+        protected internal override bool canBeUsed => enabled;
+
         // The authored colour, not the shown one — the state picks which of the three is painted.
         public override string colorHex
         {

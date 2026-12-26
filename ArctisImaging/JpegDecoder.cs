@@ -34,12 +34,18 @@ namespace Arctis.Imaging
         // then whole-difference lookups for the DC tables (value << 8 | length), which lossless scans decode through
         private const int DcWholeAt = QuantAt + 4 * 64, TablesLength = DcWholeAt + (4 << WholeBits);
 
-        // a sequential scan of at least this many blocks and bits per block refills unconditionally
-        private const int DenseScanBlocks = 4096, DenseScanBits = 15;
+        // from here on a DC lookup is category 16, which only lossless scans take without bits
+        private const int WholeCategory16 = 32768 << 8;
+
+        // zig-zag position 0 in a block's set of nonzero positions; position k is k bits lower
+        private const ulong FirstPosition = 1UL << 63;
+
+        // bit deposit in hardware; AMD families 15h to 18h, up to Zen 2, run it as microcode
+        private static readonly bool FastDeposit = Bmi2.X64.IsSupported && CpuFamily() is < 0x15 or > 0x18;
 
         private struct Component
         {
-            public int id, h, v, quant, dc, ac, pred, width, height, blocksX, blocksY, planeStart, coefStart, upsample;
+            public int id, h, v, quant, dc, ac, pred, width, height, blocksX, blocksY, planeStart, planeRows, coefStart, upsample;
             public bool scanned;
         }
 
@@ -51,19 +57,33 @@ namespace Arctis.Imaging
 
         private struct Frame
         {
-            public int width, height, hmax, vmax, mcusX, mcusY, count, restartInterval, adobeTransform, ycc, planeBytes, coefCount;
+            public int width, height, hmax, vmax, mcusX, mcusY, count, restartInterval, adobeTransform, ycc;
             public bool progressive, jfif, seen;
             public Components components;
             public int[] tables;
             public byte[] planes;
-            public short[] coefficients;
-            public ulong[] nonzero;
             public byte[] unstuffed;
 
-            // lossless (SOF3): one sample plane per component
-            public bool lossless;
+            // progressive: AC coefficients, the zig-zag positions set in each block (none leaves the block unwritten), DCs
+            public short[] coefficients, dcs;
+            public ulong[] nonzero;
+
+            // rows written so far, the rows a block row holds back for upsampling, and scratch rows
+            public int rowsDone, lag;
+            public byte[] rows, rgba;
+            public ushort[] sums;
+
+            // lossless (SOF3): samples pixel by pixel, unless the only scan was written straight to the destination
+            public bool lossless, written;
             public int precision, pointTransform;
             public ushort[] samples;
+        }
+
+        private ref struct Target
+        {
+            public Span<byte> pixels;
+            public int pitch;
+            public PixelLayout layout;
         }
 
         internal static bool TryReadHeader(ReadOnlySpan<byte> data, out ImageHeader header)
@@ -119,16 +139,17 @@ namespace Arctis.Imaging
                 adobeTransform = -1, ycc = ycc, tables = ArrayPool<int>.Shared.Rent(TablesLength),
                 unstuffed = ArrayPool<byte>.Shared.Rent(Math.Max(data.Length, tables.Length) + 8)
             };
+            Target target = new Target { pixels = destination, pitch = pitch, layout = layout };
             try
             {
                 f.tables.AsSpan(0, TablesLength).Clear();
                 f.tables.AsSpan(MaxCodeAt, 8 * 18).Fill(-1);
-                if (tables.Length > 0) ReadSegments(tables, ref f);
-                ReadSegments(data, ref f);
+                if (tables.Length > 0) ReadSegments(tables, ref f, target);
+                ReadSegments(data, ref f, target);
                 if (!f.seen) throw new ImageFormatException("JPEG has no frame");
-                if (f.progressive) TransformAll(ref f);
-                if (f.lossless) OutputLossless(in f, destination, pitch, layout);
-                else Output(ref f, destination, pitch, layout);
+                if (f.lossless) OutputLossless(ref f, target);
+                else if (f.progressive) OutputProgressive(ref f, target);
+                else if (f.rowsDone < f.height) OutputPlanes(ref f, target);
             }
             finally
             {
@@ -137,12 +158,16 @@ namespace Arctis.Imaging
                 if (f.samples != null) ArrayPool<ushort>.Shared.Return(f.samples);
                 if (f.planes != null) ArrayPool<byte>.Shared.Return(f.planes);
                 if (f.coefficients != null) ArrayPool<short>.Shared.Return(f.coefficients);
+                if (f.dcs != null) ArrayPool<short>.Shared.Return(f.dcs);
                 if (f.nonzero != null) ArrayPool<ulong>.Shared.Return(f.nonzero);
+                if (f.rows != null) ArrayPool<byte>.Shared.Return(f.rows);
+                if (f.rgba != null) ArrayPool<byte>.Shared.Return(f.rgba);
+                if (f.sums != null) ArrayPool<ushort>.Shared.Return(f.sums);
             }
         }
 
         #region segments
-        private static void ReadSegments(ReadOnlySpan<byte> data, ref Frame f)
+        private static void ReadSegments(ReadOnlySpan<byte> data, ref Frame f, in Target target)
         {
             int pos = 2;
             while (pos + 4 <= data.Length)
@@ -181,7 +206,7 @@ namespace Arctis.Imaging
                             f.adobeTransform = segment[11];
                         break;
                     case 0xDA:
-                        pos = ReadScan(data, pos + length, segment, ref f);
+                        pos = ReadScan(data, pos + length, segment, ref f, target);
                         continue;
                     default:
                         if (marker >= 0xC3 && marker <= 0xCF && marker != 0xC8 && marker != 0xCC)
@@ -221,7 +246,7 @@ namespace Arctis.Imaging
             f.mcusX = (f.width + 8 * f.hmax - 1) / (8 * f.hmax);
             f.mcusY = (f.height + 8 * f.vmax - 1) / (8 * f.vmax);
 
-            int planeBytes = 0, coefCount = 0;
+            int coefCount = 0;
             for (int i = 0; i < f.count; i++)
             {
                 ref Component c = ref components[i];
@@ -230,29 +255,41 @@ namespace Arctis.Imaging
                 c.height = (f.height * c.v + f.vmax - 1) / f.vmax;
                 c.blocksX = f.mcusX * c.h;
                 c.blocksY = f.mcusY * c.v;
-                c.planeStart = planeBytes;
                 c.coefStart = coefCount;
-                planeBytes += c.blocksX * c.blocksY * 64;
                 coefCount += c.blocksX * c.blocksY * 64;
                 int hRatio = f.hmax / c.h, vRatio = f.vmax / c.v;
                 c.upsample = hRatio == 1 && vRatio == 1 ? Full
                     : hRatio == 2 && vRatio == 1 && c.width > 2 ? FancyH2V1
                     : hRatio == 2 && vRatio == 2 && c.width > 2 ? FancyH2V2
                     : hRatio == 1 && vRatio == 2 ? FancyH1V2 : Replicate;
+                if (c.upsample == FancyH2V2 || c.upsample == FancyH1V2) f.lag = 1;
             }
 
-            f.planes = ArrayPool<byte>.Shared.Rent(planeBytes);
-            f.planeBytes = planeBytes;
             if (progressive)
             {
                 f.coefficients = ArrayPool<short>.Shared.Rent(coefCount);
-                f.coefficients.AsSpan(0, coefCount).Clear();
-                f.coefCount = coefCount;
+                f.dcs = ArrayPool<short>.Shared.Rent(coefCount >> 6);
+                f.dcs.AsSpan(0, coefCount >> 6).Clear();
                 f.nonzero = ArrayPool<ulong>.Shared.Rent(coefCount >> 6);
                 f.nonzero.AsSpan(0, coefCount >> 6).Clear();
             }
             f.progressive = progressive;
             f.seen = true;
+        }
+
+        // Sample planes of the last mcuRows rows of MCUs, each component's rows wrapping around.
+        private static void RentPlanes(ref Frame f, int mcuRows)
+        {
+            int bytes = 0;
+            Span<Component> components = f.components;
+            for (int i = 0; i < f.count; i++)
+            {
+                ref Component c = ref components[i];
+                c.planeStart = bytes;
+                c.planeRows = mcuRows * c.v * 8;
+                bytes += c.blocksX * 8 * c.planeRows;
+            }
+            f.planes = ArrayPool<byte>.Shared.Rent(bytes);
         }
 
         private static void ReadQuant(ReadOnlySpan<byte> segment, int[] tables)
@@ -336,7 +373,7 @@ namespace Arctis.Imaging
         }
 
         // Reads a scan header and decodes the entropy data after it; returns where the next marker starts.
-        private static int ReadScan(ReadOnlySpan<byte> data, int start, ReadOnlySpan<byte> segment, ref Frame f)
+        private static int ReadScan(ReadOnlySpan<byte> data, int start, ReadOnlySpan<byte> segment, ref Frame f, in Target target)
         {
             if (!f.seen) throw new ImageFormatException("JPEG scan comes before its frame");
             int count = segment.Length > 0 ? segment[0] : 0;
@@ -356,29 +393,33 @@ namespace Arctis.Imaging
                 scan[i] = index;
             }
             int ss = segment[1 + count * 2], se = segment[2 + count * 2], ah = segment[3 + count * 2] >> 4, al = segment[3 + count * 2] & 15;
-            if (f.lossless) return DecodeLossless(data, start, ref f, scan.Slice(0, count), ss, al);
+            if (f.lossless) return DecodeLossless(data, start, ref f, scan.Slice(0, count), ss, al, target);
             if (!f.progressive)
             {
                 ss = 0;
                 se = 63;
             }
             else if (ss == 0 ? se != 0 : se < ss || se > 63 || count != 1) throw new ImageFormatException("JPEG progressive scan is malformed");
-            if (!f.progressive) return DecodeSequential(data, start, ref f, scan.Slice(0, count));
+            if (!f.progressive) return DecodeSequential(data, start, ref f, scan.Slice(0, count), target);
             return DecodeProgressive(data, start, ref f, scan.Slice(0, count), ss, se, ah, al);
         }
         #endregion
 
         #region entropy decoding
-        // A sequential scan: each block is decoded, transformed and written to its plane at once.
+        // A sequential scan: each block is decoded, transformed and written to its plane at once. When the scan is the whole
+        // picture and the file ends after it, two rows of MCUs are kept and pixels are written as each row completes.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static int DecodeSequential(ReadOnlySpan<byte> data, int start, ref Frame f, ReadOnlySpan<int> scan)
+        private static int DecodeSequential(ReadOnlySpan<byte> data, int start, ref Frame f, ReadOnlySpan<int> scan, in Target target)
         {
             Bits bits = new Bits(data, start, f.unstuffed);
+            Reader reader = bits.reader;
             Span<short> block = stackalloc short[64];
             Span<int> workspace = stackalloc int[64];
             block.Clear();
             Span<Component> components = f.components;
             ref int tables = ref MemoryMarshal.GetArrayDataReference(f.tables);
+            bool streamed = f.planes == null && IsWholePicture(data, bits.pos, in f, scan);
+            if (f.planes == null) RentPlanes(ref f, streamed ? Math.Min(2, f.mcusY) : f.mcusY);
             byte[] planes = f.planes;
             for (int i = 0; i < scan.Length; i++) components[scan[i]].pred = 0;
 
@@ -387,19 +428,6 @@ namespace Arctis.Imaging
             int mcusY = single ? (components[scan[0]].height + 7) >> 3 : f.mcusY;
             int interval = f.restartInterval, todo = interval;
 
-            // a large scan dense enough over all its bytes refills on every Ensure
-            int perMcu = 1;
-            if (!single)
-            {
-                perMcu = 0;
-                for (int i = 0; i < scan.Length; i++) perMcu += components[scan[i]].h * components[scan[i]].v;
-            }
-            long blocks = (long)mcusX * mcusY * perMcu;
-            if (blocks >= DenseScanBlocks)
-            {
-                long bytes = interval > 0 ? ScanEnd(data, start) - start : bits.Length;
-                bits.always = bytes * 8 >= DenseScanBits * blocks;
-            }
             for (int my = 0; my < mcusY; my++)
             {
                 for (int mx = 0; mx < mcusX; mx++)
@@ -409,6 +437,7 @@ namespace Arctis.Imaging
                         if (todo == 0)
                         {
                             bits.Restart();
+                            reader = bits.reader;
                             for (int i = 0; i < scan.Length; i++) components[scan[i]].pred = 0;
                             todo = interval;
                         }
@@ -420,69 +449,112 @@ namespace Arctis.Imaging
                         int across = single ? 1 : c.h, down = single ? 1 : c.v;
                         for (int v = 0; v < down; v++)
                             for (int h = 0; h < across; h++)
-                                SequentialBlock(ref bits, ref tables, ref c, planes, mx * across + h, my * down + v, block, workspace);
+                                SequentialBlock(ref reader, ref tables, ref c, planes, mx * across + h, my * down + v, block, workspace);
                     }
                 }
+                if (streamed) WriteRows(ref f, target, my + 1 == mcusY ? f.height : (my + 1) * 8 * (single ? 1 : f.vmax) - f.lag);
             }
             return NextMarker(data, bits.pos);
         }
 
-        // One block: DC, then AC through the whole-coefficient lookup or symbol by symbol; a block with no AC is a fill.
+        // Whether the scan covers every component and nothing but the end of the image follows it.
+        private static bool IsWholePicture(ReadOnlySpan<byte> data, int pos, in Frame f, ReadOnlySpan<int> scan)
+        {
+            int covered = 0;
+            for (int i = 0; i < scan.Length; i++) covered |= 1 << scan[i];
+            if (covered != (1 << f.count) - 1) return false;
+            int end = ScanEnd(data, pos);
+            return end == data.Length || data[end + 1] == 0xD9;
+        }
+
+        // One DC difference out of 56 bits, leaving at least 45: through the whole-difference lookup, or its symbol and value.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void SequentialBlock(ref Bits bits, ref int tables, ref Component c, byte[] planes, int bx, int by, scoped Span<short> block, scoped Span<int> workspace)
+        private static int DcDifference(ref Reader bits, ref int tables, int table)
+        {
+            int entry = Unsafe.Add(ref tables, DcWholeAt + (table << WholeBits) + bits.Peek(WholeBits));
+            if (entry != 0 && entry < WholeCategory16)
+            {
+                bits.Skip(entry & 0xFF);
+                return entry >> 8;
+            }
+            int t = bits.Symbol(ref tables, table);
+            if (t > 16) throw new ImageFormatException("JPEG DC difference is out of range");
+            int value = bits.Receive(t);
+            bits.Refill();
+            return value;
+        }
+
+        // One block: DC, then AC through the whole-coefficient lookup, two to a refill, or symbol by symbol.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void SequentialBlock(ref Reader bits, ref int tables, ref Component c, byte[] planes, int bx, int by, scoped Span<short> block, scoped Span<int> workspace)
         {
             ref short coef = ref MemoryMarshal.GetReference(block);
             ref byte natural = ref MemoryMarshal.GetReference(Natural);
-            bits.Ensure();
-            int t = bits.Symbol(ref tables, c.dc);
-            if (t > 16) throw new ImageFormatException("JPEG DC difference is out of range");
-            c.pred += bits.Receive(t);
+            bits.Refill();
+            c.pred += DcDifference(ref bits, ref tables, c.dc);
             coef = (short)c.pred;
 
             ref int whole = ref Unsafe.Add(ref tables, AcFastAt + (c.ac << WholeBits));
             int acTable = 4 + c.ac;
             int stride = c.blocksX * 8;
-            Span<byte> output = planes.AsSpan(c.planeStart + by * 8 * stride + bx * 8);
+            Span<byte> output = planes.AsSpan(c.planeStart + by * 8 % c.planeRows * stride + bx * 8);
             ReadOnlySpan<int> quant = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref tables, QuantAt + c.quant * 64), 64);
 
-            // an end of block straight after the DC
-            bits.Ensure();
-            int first = Unsafe.Add(ref tables, SymbolFastAt + (acTable << FastBits) + bits.Peek(FastBits));
-            if (first != 0 && (first & 0xFF) == 0)
+            int k = 1;
+            while (true)
             {
-                bits.Skip(first >> 8);
-                FillBlock(output, stride, DcOnly(c.pred, quant[0]));
-                coef = 0;
-                return;
-            }
-
-            for (int k = 1; k < 64; k++)
-            {
-                bits.Ensure();
+                // at least 45 bits here; a whole coefficient takes 11 at most, a symbol and its value 31
                 int fast = Unsafe.Add(ref whole, bits.Peek(WholeBits));
                 if (fast != 0)
                 {
                     k += (fast >> 8) & 15;
                     bits.Skip(fast & 0xFF);
                     Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)(fast >> 16);
-                    continue;
+                    if (++k >= 64) break;
+                    bits.Refill();
+                    fast = Unsafe.Add(ref whole, bits.Peek(WholeBits));
+                    if (fast != 0)
+                    {
+                        k += (fast >> 8) & 15;
+                        bits.Skip(fast & 0xFF);
+                        Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)(fast >> 16);
+                        if (++k >= 64) break;
+                        continue;
+                    }
                 }
-                int rs = bits.Symbol(ref tables, acTable);
-                int r = rs >> 4, s = rs & 15;
-                if (s == 0)
+                int rs = Unsafe.Add(ref tables, SymbolFastAt + (acTable << FastBits) + bits.Peek(FastBits));
+                if (rs != 0 && (rs & 0xFF) == 0)
+                {
+                    // the end of the block; straight after the DC it is a fill
+                    bits.Skip(rs >> 8);
+                    if (k > 1) break;
+                    FillBlock(output, stride, DcOnly(c.pred, quant[0]));
+                    coef = 0;
+                    return;
+                }
+                if (rs == 0) rs = bits.LongSymbol(ref tables, acTable);
+                bits.Skip(rs >> 8);
+                int r = (rs >> 4) & 15, size = rs & 15;
+                if (size == 0)
                 {
                     if (r != 15) break;
-                    k += 15;
-                    continue;
+                    k += 16;
                 }
-                k += r;
-                Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)bits.Receive(s);
+                else
+                {
+                    k += r;
+                    Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)bits.Receive(size);
+                    k++;
+                }
+                if (k >= 64) break;
+                bits.Refill();
             }
             Transform(block, quant, output, stride, workspace);
             block.Clear();
         }
 
         // A progressive scan: coefficients accumulate in the store and are transformed once every scan is in.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         private static int DecodeProgressive(ReadOnlySpan<byte> data, int start, ref Frame f, ReadOnlySpan<int> scan, int ss, int se, int ah, int al)
         {
             if (ss == 0) return ah == 0 ? ProgressiveScan(data, start, ref f, scan, ss, se, al, DcFirst) : ProgressiveScan(data, start, ref f, scan, ss, se, al, DcRefine);
@@ -496,8 +568,10 @@ namespace Arctis.Imaging
             Bits bits = new Bits(data, start, f.unstuffed);
             Span<Component> components = f.components;
             ref int tables = ref MemoryMarshal.GetArrayDataReference(f.tables);
-            short[] coefficients = f.coefficients;
+            Reader reader = bits.reader;
+            short[] coefficients = f.coefficients, dcs = f.dcs;
             ulong[] nonzero = f.nonzero;
+            bool deposit = FastDeposit;
             for (int i = 0; i < scan.Length; i++) components[scan[i]].pred = 0;
 
             // one component is coded block by block over its own size; several go MCU by MCU
@@ -514,6 +588,7 @@ namespace Arctis.Imaging
                         if (todo == 0)
                         {
                             bits.Restart();
+                            reader = bits.reader;
                             for (int i = 0; i < scan.Length; i++) components[scan[i]].pred = 0;
                             eobrun = 0;
                             todo = interval;
@@ -525,12 +600,12 @@ namespace Arctis.Imaging
                         ref Component c = ref components[scan[i]];
                         if (single)
                         {
-                            ProgressiveBlock(ref bits, ref tables, ref c, coefficients, nonzero, mx, my, mode, ss, se, al, ref eobrun);
+                            ProgressiveBlock(ref reader, ref tables, ref c, coefficients, dcs, nonzero, mx, my, mode, ss, se, al, deposit, ref eobrun);
                             continue;
                         }
                         for (int v = 0; v < c.v; v++)
                             for (int h = 0; h < c.h; h++)
-                                ProgressiveBlock(ref bits, ref tables, ref c, coefficients, nonzero, mx * c.h + h, my * c.v + v, mode, ss, se, al, ref eobrun);
+                                ProgressiveBlock(ref reader, ref tables, ref c, coefficients, dcs, nonzero, mx * c.h + h, my * c.v + v, mode, ss, se, al, deposit, ref eobrun);
                     }
                 }
             }
@@ -538,23 +613,19 @@ namespace Arctis.Imaging
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ProgressiveBlock(ref Bits bits, ref int tables, ref Component c, short[] coefficients, ulong[] nonzero, int bx, int by, int mode, int ss, int se, int al,
-            ref int eobrun)
+        private static void ProgressiveBlock(ref Reader bits, ref int tables, ref Component c, short[] coefficients, short[] dcs, ulong[] nonzero, int bx, int by, int mode, int ss, int se,
+            int al, bool deposit, ref int eobrun)
         {
             int index = (c.coefStart >> 6) + by * c.blocksX + bx;
-            Span<short> block = coefficients.AsSpan(index << 6, 64);
-            ref ulong mask = ref nonzero[index];
             switch (mode)
             {
                 case DcFirst:
-                    bits.Ensure();
-                    int dc = bits.Symbol(ref tables, c.dc);
-                    if (dc > 16) throw new ImageFormatException("JPEG DC difference is out of range");
-                    c.pred += bits.Receive(dc);
-                    block[0] = (short)(c.pred << al);
+                    bits.Refill();
+                    c.pred += DcDifference(ref bits, ref tables, c.dc);
+                    dcs[index] = (short)(c.pred << al);
                     break;
                 case DcRefine:
-                    if (bits.GetBits(1) != 0) block[0] |= (short)(1 << al);
+                    dcs[index] |= (short)(bits.GetBits(1) << al);
                     break;
                 case AcFirst:
                     if (eobrun > 0)
@@ -562,17 +633,23 @@ namespace Arctis.Imaging
                         eobrun--;
                         break;
                     }
+                    ref ulong mask = ref nonzero[index];
+                    Span<short> block = coefficients.AsSpan(index << 6, 64);
+                    if (mask == 0) block.Clear();
+                    ref short coef = ref MemoryMarshal.GetReference(block);
+                    ref byte natural = ref MemoryMarshal.GetReference(Natural);
                     ref int whole = ref Unsafe.Add(ref tables, AcFastAt + (c.ac << WholeBits));
+                    ulong set = mask;
                     for (int k = ss; k <= se; k++)
                     {
-                        bits.Ensure();
+                        bits.Refill();
                         int fast = Unsafe.Add(ref whole, bits.Peek(WholeBits));
                         if (fast != 0)
                         {
                             k += (fast >> 8) & 15;
                             bits.Skip(fast & 0xFF);
-                            block[Natural[k]] = (short)((fast >> 16) << al);
-                            mask |= 1UL << Math.Min(k, 63);
+                            Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)((fast >> 16) << al);
+                            set |= FirstPosition >> Math.Min(k, 63);
                             continue;
                         }
                         int rs = bits.Symbol(ref tables, 4 + c.ac);
@@ -580,8 +657,8 @@ namespace Arctis.Imaging
                         if (s != 0)
                         {
                             k += r;
-                            block[Natural[k]] = (short)(bits.Receive(s) << al);
-                            mask |= 1UL << Math.Min(k, 63);
+                            Unsafe.Add(ref coef, Unsafe.Add(ref natural, k)) = (short)(bits.Receive(s) << al);
+                            set |= FirstPosition >> Math.Min(k, 63);
                         }
                         else if (r == 15) k += 15;
                         else
@@ -590,75 +667,128 @@ namespace Arctis.Imaging
                             break;
                         }
                     }
+                    mask = set;
                     break;
                 case AcRefine:
-                    RefineAc(ref bits, ref tables, 4 + c.ac, block, ref mask, ss, se, al, ref eobrun);
+                    RefineAc(ref bits, ref tables, c.ac, coefficients, ref nonzero[index], index, ss, se, al, deposit, ref eobrun);
                     break;
             }
         }
 
-        // libjpeg's decode_mcu_AC_refine: correction bits for nonzero coefficients, new ones of magnitude 1 << al.
+        // libjpeg's decode_mcu_AC_refine: correction bits for nonzero coefficients, new ones of magnitude 1 << al. Zig-zag
+        // position k is bit 63 - k of every set, and the corrections are applied together at the end of the block.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void RefineAc(ref Bits bits, ref int tables, int table, Span<short> block, ref ulong mask, int ss, int se, int al, ref int eobrun)
+        private static void RefineAc(ref Reader bits, ref int tables, int table, short[] coefficients, ref ulong mask, int index, int ss, int se, int al, bool deposit, ref int eobrun)
         {
-            int p1 = 1 << al, m1 = -1 << al;
-            int k = ss;
+            ulong nonzero = mask, left = (ulong.MaxValue >> ss) & (ulong.MaxValue << (63 - se));
+            if (eobrun > 0 && (nonzero & left) == 0)
+            {
+                eobrun--;
+                return;
+            }
+            int p1 = 1 << al;
+            ulong corrected = 0;
+            Span<short> block = coefficients.AsSpan(index << 6, 64);
+            ref short coef = ref MemoryMarshal.GetReference(block);
+            ref byte natural = ref MemoryMarshal.GetReference(Natural);
             if (eobrun == 0)
             {
-                ulong nonzero = mask;
-                while (k <= se)
+                if (nonzero == 0) block.Clear();
+                ref int whole = ref Unsafe.Add(ref tables, AcFastAt + (table << WholeBits));
+                while (left != 0)
                 {
-                    bits.Ensure();
-                    int rs = bits.Symbol(ref tables, table);
-                    int r = rs >> 4, s = rs & 15;
-                    if (s != 0) s = bits.GetBits(1) != 0 ? p1 : m1;
-                    else if (r != 15)
+                    bits.Refill();
+                    int fast = Unsafe.Add(ref whole, bits.Peek(WholeBits));
+                    int run = (fast >> 8) & 15, value = fast >> 16;
+                    if (value * value == 1) bits.Skip(fast & 0xFF);
+                    else
                     {
-                        eobrun = (1 << r) + (r != 0 ? bits.GetBits(r) : 0);
-                        break;
+                        int rs = bits.Symbol(ref tables, 4 + table);
+                        run = rs >> 4;
+                        value = 0;
+                        if ((rs & 15) != 0) value = bits.GetBits(1) * 2 - 1;
+                        else if (run != 15)
+                        {
+                            eobrun = (1 << run) + (run != 0 ? bits.GetBits(run) : 0);
+                            break;
+                        }
                     }
 
-                    // the zero-history position r further on, correcting the nonzero ones passed on the way
-                    ulong zeros = ~nonzero & Band(k, se);
-                    for (; r > 0 && zeros != 0; r--) zeros &= zeros - 1;
-                    int target = zeros != 0 ? BitOperations.TrailingZeroCount(zeros) : se + 1;
-                    if (target > k) Correct(ref bits, block, nonzero & Band(k, target - 1), p1, m1);
-                    k = target;
-                    if (s != 0)
+                    // the zero-history position run further on, correcting the nonzero ones passed on the way
+                    ulong zeros = left & ~nonzero;
+                    int after = BitOperations.PopCount(zeros) - 1 - run;
+                    if (after < 0)
                     {
-                        block[Natural[k]] = (short)s;
-                        nonzero |= 1UL << Math.Min(k, 63);
+                        corrected |= Corrections(ref bits, deposit, left & nonzero);
+                        left = 0;
+                        if (value == 0) break;
+                        int past = Math.Min(se + 1, 63);
+                        block[Natural[past]] = (short)(value << al);
+                        nonzero |= FirstPosition >> past;
+                        corrected &= ~(FirstPosition >> past);
+                        break;
                     }
-                    k++;
+                    ulong place = Pick(zeros, run, after, deposit);
+                    corrected |= Corrections(ref bits, deposit, left & nonzero & (0 - (place << 1)));
+                    left &= place - 1;
+                    if (value == 0) continue;
+                    Unsafe.Add(ref coef, Unsafe.Add(ref natural, BitOperations.LeadingZeroCount(place))) = (short)(value << al);
+                    nonzero |= place;
                 }
                 mask = nonzero;
             }
             if (eobrun > 0)
             {
-                if (k <= se) Correct(ref bits, block, mask & Band(k, se), p1, m1);
+                corrected |= Corrections(ref bits, deposit, left & nonzero);
                 eobrun--;
             }
-        }
 
-        // Correction bits for the pending coefficients in zig-zag order, up to sixteen per read.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Correct(ref Bits bits, Span<short> block, ulong pending, int p1, int m1)
-        {
-            while (pending != 0)
+            // away from zero by p1, unless the coefficient has that bit already
+            while (corrected != 0)
             {
-                int n = Math.Min(BitOperations.PopCount(pending), 16);
-                int v = bits.GetBits(n) << (32 - n);
-                for (int i = 0; i < n; i++, v <<= 1)
-                {
-                    ref short coef = ref block[Natural[BitOperations.TrailingZeroCount(pending)]];
-                    pending &= pending - 1;
-                    if (v < 0 && (coef & p1) == 0) coef += (short)(coef >= 0 ? p1 : m1);
-                }
+                int k = BitOperations.LeadingZeroCount(corrected);
+                corrected ^= FirstPosition >> k;
+                ref short c = ref Unsafe.Add(ref coef, Unsafe.Add(ref natural, k));
+                int sign = c >> 31;
+                c += (short)(((p1 ^ sign) - sign) & ((c & p1) - 1) >> 31);
             }
         }
 
-        // zig-zag positions from through to, inclusive
-        private static ulong Band(int from, int to) => (ulong.MaxValue << from) & (ulong.MaxValue >> (63 - to));
+        // The passed positions whose correction bit is set, one bit read for each.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong Corrections(ref Reader bits, bool deposit, ulong passed)
+        {
+            int n = BitOperations.PopCount(passed);
+            if (n <= 32) return Spread((uint)bits.GetBits(n), passed, deposit);
+            ulong first = passed & 0xFFFFFFFF00000000, rest = passed & 0xFFFFFFFF;
+            first = Spread((uint)bits.GetBits(BitOperations.PopCount(first)), first, deposit);
+            return first | Spread((uint)bits.GetBits(BitOperations.PopCount(rest)), rest, deposit);
+        }
+
+        // The position of the set with run others before it and after others behind it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong Pick(ulong positions, int run, int after, bool deposit)
+        {
+            if (Bmi2.X64.IsSupported && deposit) return Bmi2.X64.ParallelBitDeposit(1UL << after, positions);
+            for (; run > 0; run--) positions ^= FirstPosition >> BitOperations.LeadingZeroCount(positions);
+            return FirstPosition >> BitOperations.LeadingZeroCount(positions);
+        }
+
+        // The low bits of value laid over the set bits of positions.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong Spread(ulong value, ulong positions, bool deposit)
+        {
+            if (Bmi2.X64.IsSupported && deposit) return Bmi2.X64.ParallelBitDeposit(value, positions);
+            ulong spread = 0;
+            for (; positions != 0; positions &= positions - 1, value >>= 1) spread |= positions & (0 - positions) & (0 - (value & 1));
+            return spread;
+        }
+
+        private static int CpuFamily()
+        {
+            int eax = X86Base.CpuId(1, 0).Eax;
+            return (eax >> 8 & 15) + (eax >> 20 & 255);
+        }
 
         // Where the scan starting at pos ends: the first marker that is not stuffing, fill or RSTn, found by vector search.
         private static int ScanEnd(ReadOnlySpan<byte> data, int pos)
@@ -686,8 +816,78 @@ namespace Arctis.Imaging
             return data.Length;
         }
 
+        // The bit buffer and position in the current segment of Bits, copied to a local by the decode loops.
+        private ref struct Reader
+        {
+            private ref byte next;
+            private ref readonly byte end;
+            private ulong buffer;
+            private int count;
+
+            // eight readable bytes follow the segment
+            public Reader(ReadOnlySpan<byte> segment)
+            {
+                next = ref MemoryMarshal.GetReference(segment);
+                end = ref Unsafe.Add(ref next, segment.Length);
+                buffer = 0;
+                count = 0;
+            }
+
+            // at least 56 bits buffered; past the segment they are zeros
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Refill()
+            {
+                buffer |= BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<ulong>(ref next)) >> count;
+                next = ref Unsafe.Add(ref next, (63 - count) >> 3);
+                if (Unsafe.IsAddressGreaterThan(ref next, in end)) next = ref Unsafe.AsRef(in end);
+                count |= 56;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public readonly int Peek(int n) => (int)(buffer >> (64 - n));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Skip(int n)
+            {
+                buffer <<= n;
+                count -= n;
+            }
+
+            // one Huffman symbol of table t, 16 bits at most
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Symbol(ref int tables, int t)
+            {
+                int entry = Unsafe.Add(ref tables, SymbolFastAt + (t << FastBits) + Peek(FastBits));
+                if (entry == 0) entry = LongSymbol(ref tables, t);
+                Skip(entry >> 8);
+                return entry & 0xFF;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int GetBits(int n)
+            {
+                if (count < n) Refill();
+                int v = Peek(n);
+                Skip(n);
+                return v;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public readonly int LongSymbol(ref int tables, int t) => Bits.LongSymbol(buffer, ref tables, t);
+
+            // s buffered bits as a signed magnitude; zero bits read nothing
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Receive(int s)
+            {
+                if (s == 0) return 0;
+                int v = Peek(s);
+                Skip(s);
+                return v + ((v >> (s - 1)) - 1 & (-1 << s) + 1);
+            }
+        }
+
         // MSB-first entropy bits over one unstuffed segment; past its end, at a marker or the end of the file, it feeds zeros.
-        private ref struct Bits
+        private ref partial struct Bits
         {
             private readonly ReadOnlySpan<byte> data;
             private readonly Span<byte> clean;
@@ -696,9 +896,6 @@ namespace Arctis.Imaging
             private ulong buffer;
             private int count;
 
-            // refill on every Ensure rather than only below 32 bits
-            public bool always;
-
             public Bits(ReadOnlySpan<byte> data, int pos, byte[] clean)
             {
                 this.data = data;
@@ -706,17 +903,17 @@ namespace Arctis.Imaging
                 buffer = 0;
                 count = 0;
                 at = 0;
-                always = false;
                 end = Unstuff(data, pos, clean, out this.pos);
             }
 
-            public readonly int Length => end;
+            // the current segment from its first bit
+            public readonly Reader reader => new Reader(clean.Slice(0, end));
 
-            // tops the buffer up to at least 56 bits without a branch, unless 32 are already there and always is off
+            // tops the buffer up to at least 56 bits, unless 32 are already there
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Ensure()
             {
-                if (!always && count >= 32) return;
+                if (count >= 32) return;
                 buffer |= BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref MemoryMarshal.GetReference(clean), at))) >> count;
                 at = Math.Min(at + ((63 - count) >> 3), end);
                 count |= 56;
@@ -764,7 +961,7 @@ namespace Arctis.Imaging
 
             // a code longer than the lookup, as length << 8 | symbol
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private static int LongSymbol(ulong buffer, ref int tables, int t)
+            public static int LongSymbol(ulong buffer, ref int tables, int t)
             {
                 int l = FastBits + 1;
                 int code = (int)(buffer >> (64 - l));
@@ -823,39 +1020,53 @@ namespace Arctis.Imaging
         #endregion
 
         #region reconstruction
+        // Transforms the coefficients one row of MCUs at a time, writing the pixels each row completes.
+        private static void OutputProgressive(ref Frame f, in Target target)
+        {
+            RentPlanes(ref f, Math.Min(2, f.mcusY));
+            for (int my = 0; my < f.mcusY; my++)
+            {
+                for (int i = 0; i < f.count; i++) TransformRows(ref f, ref f.components[i], my);
+                WriteRows(ref f, target, my + 1 == f.mcusY ? f.height : (my + 1) * 8 * f.vmax - f.lag);
+            }
+        }
+
+        // The block rows of one component in row my of MCUs; a block with no AC is a fill.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void TransformAll(ref Frame f)
+        private static void TransformRows(ref Frame f, ref Component c, int my)
         {
             Span<int> workspace = stackalloc int[64];
             bool paired = Vector512.IsHardwareAccelerated && Avx512F.IsSupported;
-            for (int i = 0; i < f.count; i++)
+            ReadOnlySpan<int> quant = f.tables.AsSpan(QuantAt + c.quant * 64, 64);
+            int stride = c.blocksX * 8, blocksX = (c.width + 7) >> 3, blocksY = Math.Min((my + 1) * c.v, (c.height + 7) >> 3);
+            for (int by = my * c.v; by < blocksY; by++)
             {
-                ref Component c = ref f.components[i];
-                ReadOnlySpan<int> quant = f.tables.AsSpan(QuantAt + c.quant * 64, 64);
-                int stride = c.blocksX * 8, blocksX = (c.width + 7) >> 3, blocksY = (c.height + 7) >> 3;
-                for (int by = 0; by < blocksY; by++)
+                int row = (c.coefStart >> 6) + by * c.blocksX;
+                Span<byte> outputs = f.planes.AsSpan(c.planeStart + by * 8 % c.planeRows * stride, stride * 8);
+                ReadOnlySpan<short> dcs = f.dcs.AsSpan(row, blocksX);
+                ReadOnlySpan<ulong> nonzero = f.nonzero.AsSpan(row, blocksX);
+                for (int bx = 0; bx < dcs.Length; bx++)
                 {
-                    for (int bx = 0; bx < blocksX; bx++)
+                    Span<byte> output = outputs.Slice(bx * 8);
+                    Span<short> block = f.coefficients.AsSpan((row + bx) << 6, 64);
+                    if (nonzero[bx] == 0 || !HasAc(block))
                     {
-                        ReadOnlySpan<short> block = f.coefficients.AsSpan(c.coefStart + (by * c.blocksX + bx) * 64, 64);
-                        Span<byte> output = f.planes.AsSpan(c.planeStart + by * 8 * stride + bx * 8);
-                        if (!HasAc(block))
+                        FillBlock(output, stride, DcOnly(dcs[bx], quant[0]));
+                        continue;
+                    }
+                    block[0] = dcs[bx];
+                    if (paired && bx + 1 < dcs.Length && nonzero[bx + 1] != 0)
+                    {
+                        Span<short> next = f.coefficients.AsSpan((row + bx + 1) << 6, 64);
+                        if (HasAc(next))
                         {
-                            FillBlock(output, stride, DcOnly(block[0], quant[0]));
+                            next[0] = dcs[bx + 1];
+                            IdctAvx512Pair(block, next, quant, output, stride);
+                            bx++;
                             continue;
                         }
-                        if (paired && bx + 1 < blocksX)
-                        {
-                            ReadOnlySpan<short> next = f.coefficients.AsSpan(c.coefStart + (by * c.blocksX + bx + 1) * 64, 64);
-                            if (HasAc(next))
-                            {
-                                IdctAvx512Pair(block, next, quant, output, stride);
-                                bx++;
-                                continue;
-                            }
-                        }
-                        Transform(block, quant, output, stride, workspace);
                     }
+                    Transform(block, quant, output, stride, workspace);
                 }
             }
         }
@@ -1334,40 +1545,58 @@ namespace Arctis.Imaging
             }
         }
 
-        // Upsamples each component to full size and converts the row to RGBA8, straight into RGBA8 destinations.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void Output(ref Frame f, Span<byte> destination, int pitch, PixelLayout layout)
+        // Every row, once the last scan is in; a component no scan named is zero.
+        private static void OutputPlanes(ref Frame f, in Target target)
         {
-            int width = f.width, count = f.count;
-            int rowWidth = f.mcusX * 8 * f.hmax;
-            bool ycc = IsYcc(in f);
-            for (int i = 0; i < count; i++)
+            if (f.planes == null) RentPlanes(ref f, f.mcusY);
+            for (int i = 0; i < f.count; i++)
             {
                 ref Component c = ref f.components[i];
-                if (!c.scanned && !f.progressive) f.planes.AsSpan(c.planeStart, c.blocksX * c.blocksY * 64).Clear();
+                if (!c.scanned) f.planes.AsSpan(c.planeStart, c.blocksX * c.blocksY * 64).Clear();
             }
-            byte[] rows = ArrayPool<byte>.Shared.Rent(count * rowWidth);
-            ushort[] sums = ArrayPool<ushort>.Shared.Rent(rowWidth + 2);
-            byte[] rgba = layout == PixelLayout.RGBA8 ? Array.Empty<byte>() : ArrayPool<byte>.Shared.Rent(width * 4);
-            try
+            WriteRows(ref f, target, f.height);
+        }
+
+        // Writes the rows from f.rowsDone up to end: each component upsampled to full size, then converted.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void WriteRows(ref Frame f, in Target target, int end)
+        {
+            int width = f.width, count = f.count, pitch = target.pitch;
+            int rowWidth = f.mcusX * 8 * f.hmax;
+            PixelLayout layout = target.layout;
+            bool ycc = IsYcc(in f), direct = layout == PixelLayout.RGBA8;
+            if (f.rows == null)
             {
-                for (int y = 0; y < f.height; y++)
+                f.rows = ArrayPool<byte>.Shared.Rent(count * rowWidth);
+                f.sums = ArrayPool<ushort>.Shared.Rent(rowWidth + 2);
+                if (!direct) f.rgba = ArrayPool<byte>.Shared.Rent(width * 4);
+            }
+            Span<byte> rows = f.rows;
+            for (int y = f.rowsDone; y < end; y++)
+            {
+                Span<byte> output = target.pixels.Slice(y * pitch);
+                ReadOnlySpan<byte> c0 = Row(ref f, 0, y, rows.Slice(0, rowWidth));
+                if (count == 1)
                 {
-                    ReadOnlySpan<byte> c0 = Row(ref f, 0, y, rows.AsSpan(0, rowWidth), sums);
-                    ReadOnlySpan<byte> c1 = count >= 3 ? Row(ref f, 1, y, rows.AsSpan(rowWidth, rowWidth), sums) : c0;
-                    ReadOnlySpan<byte> c2 = count >= 3 ? Row(ref f, 2, y, rows.AsSpan(rowWidth * 2, rowWidth), sums) : c0;
-                    Span<byte> target = layout == PixelLayout.RGBA8 ? destination.Slice(y * pitch, width * 4) : rgba.AsSpan(0, width * 4);
-                    if (count == 4) ConvertCmykRow(c0, c1, c2, Row(ref f, 3, y, rows.AsSpan(rowWidth * 3, rowWidth), sums), target, width, f.adobeTransform == 2, f.adobeTransform >= 0);
-                    else ConvertRow(c0, c1, c2, target, width, ycc);
-                    if (layout != PixelLayout.RGBA8) PixelRows.FromRgba(target, destination.Slice(y * pitch), width, layout);
+                    WriteGrey(c0, output, width, layout);
+                    continue;
                 }
+                ReadOnlySpan<byte> c1 = Row(ref f, 1, y, rows.Slice(rowWidth, rowWidth));
+                ReadOnlySpan<byte> c2 = Row(ref f, 2, y, rows.Slice(rowWidth * 2, rowWidth));
+                Span<byte> rgba = direct ? output.Slice(0, width * 4) : f.rgba.AsSpan(0, width * 4);
+                if (count == 4) ConvertCmykRow(c0, c1, c2, Row(ref f, 3, y, rows.Slice(rowWidth * 3, rowWidth)), rgba, width, f.adobeTransform == 2, f.adobeTransform >= 0);
+                else ConvertRow(c0, c1, c2, rgba, width, ycc);
+                if (!direct) PixelRows.FromRgba(rgba, output, width, layout);
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(rows);
-                ArrayPool<ushort>.Shared.Return(sums);
-                if (rgba.Length > 0) ArrayPool<byte>.Shared.Return(rgba);
-            }
+            f.rowsDone = end;
+        }
+
+        // A grey row is its own luma: copied, paired with full alpha or spread over the colours.
+        private static void WriteGrey(ReadOnlySpan<byte> grey, Span<byte> output, int width, PixelLayout layout)
+        {
+            if (layout == PixelLayout.R8) grey.Slice(0, width).CopyTo(output);
+            else if (layout == PixelLayout.RG8) PixelRows.OpaqueGrey(grey, output, width);
+            else PixelRows.FromGrey(grey, output, width);
         }
 
         // Three components are YCbCr unless the caller, an Adobe marker or R/G/B component ids without JFIF say RGB.
@@ -1717,25 +1946,25 @@ namespace Arctis.Imaging
         }
 
         // One full-resolution row of a component, upsampled into scratch unless it is already full size.
-        private static ReadOnlySpan<byte> Row(ref Frame f, int index, int y, Span<byte> scratch, ushort[] sums)
+        private static ReadOnlySpan<byte> Row(ref Frame f, int index, int y, Span<byte> scratch)
         {
             ref Component c = ref f.components[index];
-            int stride = c.blocksX * 8;
-            ReadOnlySpan<byte> plane = f.planes.AsSpan(c.planeStart, stride * c.blocksY * 8);
-            int width = c.width;
+            ushort[] sums = f.sums;
+            int stride = c.blocksX * 8, wrap = c.planeRows, width = c.width;
+            ReadOnlySpan<byte> plane = f.planes.AsSpan(c.planeStart, stride * wrap);
             switch (c.upsample)
             {
                 case Full:
-                    return plane.Slice(y * stride, stride);
+                    return plane.Slice(y % wrap * stride, stride);
                 case FancyH2V1:
-                    ColumnSums(plane.Slice(y * stride, width), default, sums, width);
+                    ColumnSums(plane.Slice(y % wrap * stride, width), default, sums, width);
                     Interleave(sums, scratch, width, 1, 2, 2);
                     return scratch;
                 case FancyH2V2:
                 {
                     int cy = y >> 1;
                     int other = (y & 1) == 0 ? Math.Max(cy - 1, 0) : Math.Min(cy + 1, c.height - 1);
-                    ColumnSums(plane.Slice(cy * stride, width), plane.Slice(other * stride, width), sums, width);
+                    ColumnSums(plane.Slice(cy % wrap * stride, width), plane.Slice(other % wrap * stride, width), sums, width);
                     Interleave(sums, scratch, width, 8, 7, 4);
                     return scratch;
                 }
@@ -1745,14 +1974,14 @@ namespace Arctis.Imaging
                     bool upper = (y & 1) == 0;
                     int other = upper ? Math.Max(cy - 1, 0) : Math.Min(cy + 1, c.height - 1);
                     int bias = upper ? 1 : 2;
-                    ReadOnlySpan<byte> near = plane.Slice(cy * stride, width), far = plane.Slice(other * stride, width);
+                    ReadOnlySpan<byte> near = plane.Slice(cy % wrap * stride, width), far = plane.Slice(other % wrap * stride, width);
                     for (int x = 0; x < width; x++) scratch[x] = (byte)((near[x] * 3 + far[x] + bias) >> 2);
                     return scratch;
                 }
                 default:
                 {
                     int hRatio = f.hmax / c.h;
-                    ReadOnlySpan<byte> input = plane.Slice(y / (f.vmax / c.v) * stride, width);
+                    ReadOnlySpan<byte> input = plane.Slice(y / (f.vmax / c.v) % wrap * stride, width);
                     for (int x = 0; x < width; x++) scratch.Slice(x * hRatio, hRatio).Fill(input[x]);
                     return scratch;
                 }

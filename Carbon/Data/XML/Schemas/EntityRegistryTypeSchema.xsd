@@ -53,6 +53,9 @@
     <xs:attribute name="HitTestable" type="xs:boolean" />
     <xs:attribute name="ContextMenu" type="xs:string" />
     <xs:attribute name="StopsContextMenu" type="xs:boolean" />
+    <xs:attribute name="Explanation" type="xs:string" />
+    <xs:attribute name="ExplanationKeys" type="xs:string" />
+    <xs:attribute name="ExplanationSide" type="UI:CardSide" />
     <xs:attribute name="Draggable" type="xs:boolean" />
     <xs:attribute name="DraggingOpacity" type="xs:float" />
   </xs:attributeGroup>

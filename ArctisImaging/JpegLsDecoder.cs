@@ -3,6 +3,8 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Arctis.Imaging
 {
@@ -12,6 +14,8 @@ namespace Arctis.Imaging
     internal static class JpegLsDecoder
     {
         private const int Contexts = 365, RunContexts = 2, BasicT1 = 3, BasicT2 = 7, BasicT3 = 21, DefaultReset = 64;
+
+        private static ReadOnlySpan<byte> NextScan => new byte[] { 0xFF, 0xDA };
 
         // run-length order of each run index
         private static ReadOnlySpan<byte> J => new byte[] { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
@@ -76,6 +80,15 @@ namespace Arctis.Imaging
             public ContextState[] contexts;
             public RunState[] runs;
             public sbyte[] quantise;
+        }
+
+        // where an ILV 2 scan writes its rows; pixels is one row's scratch, null when the scan goes to the planes
+        private ref struct Target
+        {
+            public Span<byte> destination;
+            public int pitch;
+            public PixelLayout layout;
+            public byte[] pixels;
         }
 
         internal static void Decode(ReadOnlySpan<byte> data, Span<byte> destination, int pitch, PixelLayout layout)
@@ -198,24 +211,21 @@ namespace Arctis.Imaging
             s.quantise = ArrayPool<sbyte>.Shared.Rent(2 * s.maxval + 1);
             int stride = f.width + 2;
             int[] lines = ArrayPool<int>.Shared.Rent(count * 2 * stride);
+            Target target = new Target { destination = destination, pitch = pitch, layout = layout };
             try
             {
                 Initialise(ref s);
                 lines.AsSpan(0, count * 2 * stride).Clear();
                 Bits bits = new Bits(data, start);
                 bool wide = s.maxval > 255;
-                if (interleave == 2 && count == 3)
+                if (interleave == 2)
                 {
-                    bool direct = layout == PixelLayout.RGBA8 && f.count == 3 && s.maxval == 255 && f.precision == 8 && scan[0] == 0 && scan[1] == 1
-                        && scan[2] == 2;
-                    if (wide) DecodeTriplets<Wide>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride, destination, pitch, false);
-                    else DecodeTriplets<NarrowTable>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride, destination, pitch, direct);
-                    f.written = direct;
-                }
-                else if (interleave == 2)
-                {
-                    if (wide) DecodeSampleInterleaved<Wide>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride);
-                    else DecodeSampleInterleaved<NarrowTable>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride);
+                    bool direct = count == f.count && count >= 3 && s.maxval == 255 && f.precision == 8 && IsInOrder(scan.Slice(0, count))
+                        && ((count == 3 && layout == PixelLayout.RGBA8) || data.Slice(start).IndexOf(NextScan) < 0);
+                    if (direct) target.pixels = ArrayPool<byte>.Shared.Rent(f.width * 7);
+                    if (wide) DecodeSampleInterleaved<Wide>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride, in target);
+                    else DecodeSampleInterleaved<NarrowTable>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride, in target);
+                    if (count >= 3) f.written = direct;
                 }
                 else if (wide) DecodeLineInterleaved<Wide>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride);
                 else DecodeLineInterleaved<Narrow>(ref bits, ref s, in f, scan.Slice(0, count), lines, stride);
@@ -227,6 +237,7 @@ namespace Arctis.Imaging
                 ArrayPool<RunState>.Shared.Return(s.runs);
                 ArrayPool<sbyte>.Shared.Return(s.quantise);
                 ArrayPool<int>.Shared.Return(lines);
+                if (target.pixels != null) ArrayPool<byte>.Shared.Return(target.pixels);
             }
         }
         #endregion
@@ -350,154 +361,188 @@ namespace Arctis.Imaging
 
         // ILV 2: every component of a pixel in turn, sharing one run index; a run needs all of them flat. A line holds
         // the pixels interleaved, component i of position p at p * count + i.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void DecodeSampleInterleaved<T>(ref Bits bits, ref Coder s, in Frame f, scoped ReadOnlySpan<int> scan, int[] lines, int stride)
-            where T : struct, IWidth
+        private static void DecodeSampleInterleaved<T>(ref Bits bits, ref Coder s, in Frame f, scoped ReadOnlySpan<int> scan, int[] lines, int stride,
+            in Target target) where T : struct, IWidth
         {
             int width = f.width, height = f.height, count = scan.Length, row = stride * count;
-            Span<int> qs = stackalloc int[4];
             for (int y = 0; y < height; y++)
             {
                 Span<int> cur = lines.AsSpan((y & 1) * row, row), prev = lines.AsSpan(((y + 1) & 1) * row, row);
+                prev.Slice(count, count).CopyTo(cur);
+                prev.Slice(width * count, count).CopyTo(prev.Slice((width + 1) * count));
+                if (count == 3) DecodeTriplets<T>(ref bits, ref s, prev, cur, width);
+                else DecodePixels<T>(ref bits, ref s, prev, cur, width, count);
+                if (target.pixels != null) WriteRow(cur.Slice(count, width * count), in target, y, width, count);
+                else for (int i = 0; i < count; i++) StoreInterleaved(cur, i, count, f.samples.AsSpan((scan[i] * height + y) * width, width));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void DecodePixels<T>(ref Bits bits, ref Coder s, Span<int> prev, Span<int> cur, int width, int count) where T : struct, IWidth
+        {
+            Span<int> qs = stackalloc int[4];
+            int x = 0;
+            while (x < width)
+            {
+                int at = x * count;
+                bool flat = true;
                 for (int i = 0; i < count; i++)
                 {
-                    cur[i] = prev[count + i];
-                    prev[(width + 1) * count + i] = prev[width * count + i];
+                    int ra = cur[at + i], rc = prev[at + i], rb = prev[at + count + i], rd = prev[at + 2 * count + i];
+                    int q = Context(in s, rd - rb, rb - rc, rc - ra);
+                    qs[i] = q;
+                    flat &= q == 0;
                 }
-                int x = 0;
-                while (x < width)
+                if (!flat)
                 {
-                    int at = x * count;
-                    bool flat = true;
+                    if (T.UsesTable) bits.Ensure(32);
+                    for (int i = 0; i < count; i++)
+                        cur[at + count + i] = Regular<T>(ref bits, in s, qs[i], Predict(cur[at + i], prev[at + count + i], prev[at + i]));
+                    x++;
+                    continue;
+                }
+                int length = RunLength(ref bits, ref s, width - x);
+                for (int p = at + count; p < at + (length + 1) * count; p++) cur[p] = cur[p - count];
+                int end = x + length;
+                if (end < width)
+                {
+                    int to = (end + 1) * count;
                     for (int i = 0; i < count; i++)
                     {
-                        int ra = cur[at + i], rc = prev[at + i], rb = prev[at + count + i], rd = prev[at + 2 * count + i];
-                        int q = Context(in s, rd - rb, rb - rc, rc - ra);
-                        qs[i] = q;
-                        flat &= q == 0;
+                        int ra = cur[at + i], rb = prev[to + i];
+                        int err = InterruptionError(ref bits, in s, 0);
+                        cur[to + i] = Reconstruct(in s, rb, rb - ra < 0 ? -err : err);
                     }
-                    if (!flat)
-                    {
-                        if (T.UsesTable) bits.Ensure(32);
-                        for (int i = 0; i < count; i++)
-                            cur[at + count + i] = Regular<T>(ref bits, in s, qs[i], Predict(cur[at + i], prev[at + count + i], prev[at + i]));
-                        x++;
-                        continue;
-                    }
-                    int length = RunLength(ref bits, ref s, width - x);
-                    for (int p = at + count; p < at + (length + 1) * count; p++) cur[p] = cur[p - count];
-                    int end = x + length;
-                    if (end < width)
-                    {
-                        int to = (end + 1) * count;
-                        for (int i = 0; i < count; i++)
-                        {
-                            int ra = cur[at + i], rb = prev[to + i];
-                            int err = InterruptionError(ref bits, in s, 0);
-                            cur[to + i] = Reconstruct(in s, rb, rb - ra < 0 ? -err : err);
-                        }
-                        s.runIndex = Math.Max(0, s.runIndex - 1);
-                        end++;
-                    }
-                    x = end;
+                    s.runIndex = Math.Max(0, s.runIndex - 1);
+                    end++;
                 }
-                for (int i = 0; i < count; i++) StoreInterleaved(cur, i, count, f.samples.AsSpan((scan[i] * height + y) * width, width));
+                x = end;
             }
         }
 
-        // ILV 2 with three components, unrolled.
+        // DecodePixels for three components, unrolled.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void DecodeTriplets<T>(ref Bits bits, ref Coder s, in Frame f, scoped ReadOnlySpan<int> scan, int[] lines, int stride,
-            Span<byte> destination, int pitch, bool direct) where T : struct, IWidth
+        private static void DecodeTriplets<T>(ref Bits bits, ref Coder s, Span<int> prev, Span<int> cur, int width) where T : struct, IWidth
         {
-            int width = f.width, height = f.height, row = stride * 3, m = s.maxval;
+            int m = s.maxval;
             sbyte[] quantise = s.quantise;
-            for (int y = 0; y < height; y++)
+            int x = 0;
+            // Q(Rb - Rc) per component, carried from the previous pixel's Q(Rd - Rb)
+            int g0 = quantise[prev[3] - prev[0] + m], g1 = quantise[prev[4] - prev[1] + m], g2 = quantise[prev[5] - prev[2] + m];
+            while (x < width)
             {
-                Span<int> cur = lines.AsSpan((y & 1) * row, row), prev = lines.AsSpan(((y + 1) & 1) * row, row);
-                for (int i = 0; i < 3; i++)
+                int at = x * 3;
+                int ra0 = cur[at], ra1 = cur[at + 1], ra2 = cur[at + 2];
+                int rc0 = prev[at], rc1 = prev[at + 1], rc2 = prev[at + 2];
+                int rb0 = prev[at + 3], rb1 = prev[at + 4], rb2 = prev[at + 5];
+                int rd0 = prev[at + 6], rd1 = prev[at + 7], rd2 = prev[at + 8];
+                int q0, q1, q2;
+                if (T.IsWide)
                 {
-                    cur[i] = prev[3 + i];
-                    prev[(width + 1) * 3 + i] = prev[width * 3 + i];
+                    q0 = Context(in s, rd0 - rb0, rb0 - rc0, rc0 - ra0);
+                    q1 = Context(in s, rd1 - rb1, rb1 - rc1, rc1 - ra1);
+                    q2 = Context(in s, rd2 - rb2, rb2 - rc2, rc2 - ra2);
                 }
-                int x = 0;
-                // Q(Rb - Rc) per component, carried from the previous pixel's Q(Rd - Rb)
-                int g0 = quantise[prev[3] - prev[0] + m], g1 = quantise[prev[4] - prev[1] + m], g2 = quantise[prev[5] - prev[2] + m];
-                while (x < width)
+                else
                 {
-                    int at = x * 3;
-                    int ra0 = cur[at], ra1 = cur[at + 1], ra2 = cur[at + 2];
-                    int rc0 = prev[at], rc1 = prev[at + 1], rc2 = prev[at + 2];
-                    int rb0 = prev[at + 3], rb1 = prev[at + 4], rb2 = prev[at + 5];
-                    int rd0 = prev[at + 6], rd1 = prev[at + 7], rd2 = prev[at + 8];
-                    int q0, q1, q2;
-                    if (T.IsWide)
-                    {
-                        q0 = Context(in s, rd0 - rb0, rb0 - rc0, rc0 - ra0);
-                        q1 = Context(in s, rd1 - rb1, rb1 - rc1, rc1 - ra1);
-                        q2 = Context(in s, rd2 - rb2, rb2 - rc2, rc2 - ra2);
-                    }
-                    else
-                    {
-                        int h0 = quantise[rd0 - rb0 + m], h1 = quantise[rd1 - rb1 + m], h2 = quantise[rd2 - rb2 + m];
-                        q0 = h0 * 81 + g0 * 9 + quantise[rc0 - ra0 + m];
-                        q1 = h1 * 81 + g1 * 9 + quantise[rc1 - ra1 + m];
-                        q2 = h2 * 81 + g2 * 9 + quantise[rc2 - ra2 + m];
-                        g0 = h0;
-                        g1 = h1;
-                        g2 = h2;
-                    }
-                    if ((q0 | q1 | q2) != 0)
-                    {
-                        if (T.UsesTable) bits.Ensure(24);
-                        cur[at + 3] = Regular<T>(ref bits, in s, q0, Predict(ra0, rb0, rc0));
-                        cur[at + 4] = Regular<T>(ref bits, in s, q1, Predict(ra1, rb1, rc1));
-                        cur[at + 5] = Regular<T>(ref bits, in s, q2, Predict(ra2, rb2, rc2));
-                        x++;
-                        continue;
-                    }
-                    int length = RunLength(ref bits, ref s, width - x);
-                    for (int p = at + 3; p < at + (length + 1) * 3; p++) cur[p] = cur[p - 3];
-                    int end = x + length;
-                    if (end < width)
-                    {
-                        int to = (end + 1) * 3;
-                        for (int i = 0; i < 3; i++)
-                        {
-                            int ra = cur[at + i], rb = prev[to + i];
-                            int err = InterruptionError(ref bits, in s, 0);
-                            cur[to + i] = Reconstruct(in s, rb, rb - ra < 0 ? -err : err);
-                        }
-                        s.runIndex = Math.Max(0, s.runIndex - 1);
-                        end++;
-                    }
-                    x = end;
-                    if (!T.IsWide && x < width)
-                    {
-                        int from = x * 3;
-                        g0 = quantise[prev[from + 3] - prev[from] + m];
-                        g1 = quantise[prev[from + 4] - prev[from + 1] + m];
-                        g2 = quantise[prev[from + 5] - prev[from + 2] + m];
-                    }
+                    int h0 = quantise[rd0 - rb0 + m], h1 = quantise[rd1 - rb1 + m], h2 = quantise[rd2 - rb2 + m];
+                    q0 = h0 * 81 + g0 * 9 + quantise[rc0 - ra0 + m];
+                    q1 = h1 * 81 + g1 * 9 + quantise[rc1 - ra1 + m];
+                    q2 = h2 * 81 + g2 * 9 + quantise[rc2 - ra2 + m];
+                    g0 = h0;
+                    g1 = h1;
+                    g2 = h2;
                 }
-                if (direct)
+                if ((q0 | q1 | q2) != 0)
                 {
-                    Span<byte> target = destination.Slice(y * pitch, width * 4);
-                    for (int p = 0, from = 3; p < target.Length; p += 4, from += 3)
-                    {
-                        target[p] = (byte)cur[from];
-                        target[p + 1] = (byte)cur[from + 1];
-                        target[p + 2] = (byte)cur[from + 2];
-                        target[p + 3] = 255;
-                    }
+                    if (T.UsesTable) bits.Ensure(24);
+                    cur[at + 3] = Regular<T>(ref bits, in s, q0, Predict(ra0, rb0, rc0));
+                    cur[at + 4] = Regular<T>(ref bits, in s, q1, Predict(ra1, rb1, rc1));
+                    cur[at + 5] = Regular<T>(ref bits, in s, q2, Predict(ra2, rb2, rc2));
+                    x++;
+                    continue;
                 }
-                else for (int i = 0; i < 3; i++) StoreInterleaved(cur, i, 3, f.samples.AsSpan((scan[i] * height + y) * width, width));
+                int length = RunLength(ref bits, ref s, width - x);
+                for (int p = at + 3; p < at + (length + 1) * 3; p++) cur[p] = cur[p - 3];
+                int end = x + length;
+                if (end < width)
+                {
+                    int to = (end + 1) * 3;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int ra = cur[at + i], rb = prev[to + i];
+                        int err = InterruptionError(ref bits, in s, 0);
+                        cur[to + i] = Reconstruct(in s, rb, rb - ra < 0 ? -err : err);
+                    }
+                    s.runIndex = Math.Max(0, s.runIndex - 1);
+                    end++;
+                }
+                x = end;
+                if (!T.IsWide && x < width)
+                {
+                    int from = x * 3;
+                    g0 = quantise[prev[from + 3] - prev[from] + m];
+                    g1 = quantise[prev[from + 4] - prev[from + 1] + m];
+                    g2 = quantise[prev[from + 5] - prev[from + 2] + m];
+                }
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void Store(ReadOnlySpan<int> line, Span<ushort> plane)
         {
-            for (int x = 0; x < plane.Length; x++) plane[x] = (ushort)line[x + 1];
+            ReadOnlySpan<int> from = line.Slice(1, plane.Length);
+            int x = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                ref int s = ref MemoryMarshal.GetReference(from);
+                for (; x + 8 <= from.Length; x += 8)
+                    Vector128.Narrow(Vector128.LoadUnsafe(ref s, (nuint)x), Vector128.LoadUnsafe(ref s, (nuint)x + 4)).AsUInt16()
+                        .StoreUnsafe(ref MemoryMarshal.GetReference(plane), (nuint)x);
+            }
+            for (; x < from.Length; x++) plane[x] = (ushort)from[x];
+        }
+
+        // One line of interleaved 8-bit RGB or RGBA samples into its row of the destination.
+        private static void WriteRow(ReadOnlySpan<int> line, in Target target, int y, int width, int count)
+        {
+            Span<byte> row = target.destination.Slice(y * target.pitch), rgba = target.pixels.AsSpan(0, width * 4);
+            if (count == 4)
+            {
+                NarrowRow(line, rgba);
+                PixelRows.FromRgba(rgba, row, width, target.layout);
+                return;
+            }
+            Span<byte> rgb = target.pixels.AsSpan(width * 4, width * 3);
+            NarrowRow(line, rgb);
+            bool colour = target.layout == PixelLayout.RGBA8 || target.layout == PixelLayout.BGRA8;
+            PixelRows.FromRgb(rgb, colour ? row : rgba, width, target.layout == PixelLayout.BGRA8);
+            if (!colour) PixelRows.FromRgba(rgba, row, width, target.layout);
+        }
+
+        // Samples of 0..255 as bytes; line and bytes are the same length.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void NarrowRow(ReadOnlySpan<int> line, Span<byte> bytes)
+        {
+            int x = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                ref int s = ref MemoryMarshal.GetReference(line);
+                for (; x + 16 <= line.Length; x += 16)
+                {
+                    Vector128<short> a = Vector128.Narrow(Vector128.LoadUnsafe(ref s, (nuint)x), Vector128.LoadUnsafe(ref s, (nuint)x + 4));
+                    Vector128<short> b = Vector128.Narrow(Vector128.LoadUnsafe(ref s, (nuint)x + 8), Vector128.LoadUnsafe(ref s, (nuint)x + 12));
+                    Vector128.Narrow(a.AsUInt16(), b.AsUInt16()).StoreUnsafe(ref MemoryMarshal.GetReference(bytes), (nuint)x);
+                }
+            }
+            for (; x < line.Length; x++) bytes[x] = (byte)line[x];
+        }
+
+        private static bool IsInOrder(ReadOnlySpan<int> scan)
+        {
+            for (int i = 0; i < scan.Length; i++)
+                if (scan[i] != i) return false;
+            return true;
         }
 
         private static void StoreInterleaved(ReadOnlySpan<int> line, int component, int count, Span<ushort> plane)
@@ -734,52 +779,104 @@ namespace Arctis.Imaging
 
         #region output
         // 8-bit samples into the destination: grey, grey + alpha, RGB or RGBA by component count.
-        private static void Output(in Frame f,Span<byte> destination, int pitch, PixelLayout layout)
+        private static void Output(in Frame f, Span<byte> destination, int pitch, PixelLayout layout)
         {
             int width = f.width, height = f.height, count = f.count, plane = width * height;
-            int max = (1 << f.precision) - 1, down = f.precision - 8, reduceLength = Math.Max(max, f.maxval) + 1;
-            ushort[] samples = f.samples;
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
-            byte[] reduce = ArrayPool<byte>.Shared.Rent(reduceLength);
+            int max = (1 << f.precision) - 1, down = f.precision - 8;
+            Span<ushort> samples = f.samples.AsSpan(0, count * plane);
+            if (down < 0)
+            {
+                Scale(samples, max);
+                max = 255;
+                down = 0;
+            }
+            bool grey = count == 1 && layout == PixelLayout.R8, direct = layout == PixelLayout.RGBA8;
+            byte[]? rgba = grey || direct ? null : ArrayPool<byte>.Shared.Rent(width * 4);
             try
             {
-                for (int v = 0; v < reduceLength; v++) reduce[v] = Reduce(v, max, down);
-                if (count == 1 && layout == PixelLayout.R8)
-                {
-                    for (int y = 0; y < height; y++)
-                    {
-                        ReadOnlySpan<ushort> line = samples.AsSpan(y * width, width);
-                        Span<byte> row = destination.Slice(y * pitch, width);
-                        for (int x = 0; x < line.Length; x++) row[x] = reduce[line[x]];
-                    }
-                    return;
-                }
                 for (int y = 0; y < height; y++)
                 {
-                    Span<byte> target = layout == PixelLayout.RGBA8 ? destination.Slice(y * pitch, width * 4) : rgba;
-                    for (int x = 0; x < width; x++)
+                    Span<byte> row = destination.Slice(y * pitch);
+                    ReadOnlySpan<ushort> c0 = samples.Slice(y * width, width);
+                    if (grey)
                     {
-                        int at = y * width + x;
-                        byte s0 = reduce[samples[at]];
-                        byte s1 = count >= 2 ? reduce[samples[plane + at]] : s0;
-                        byte s2 = count >= 3 ? reduce[samples[2 * plane + at]] : s0;
-                        byte s3 = count == 4 ? reduce[samples[3 * plane + at]] : count == 2 ? s1 : (byte)255;
-                        target[x * 4] = s0;
-                        target[x * 4 + 1] = count == 2 ? s0 : s1;
-                        target[x * 4 + 2] = count == 2 ? s0 : s2;
-                        target[x * 4 + 3] = s3;
+                        ReduceRow(c0, row.Slice(0, width), max, down);
+                        continue;
                     }
-                    if (layout != PixelLayout.RGBA8) PixelRows.FromRgba(rgba, destination.Slice(y * pitch), width, layout);
+                    ReadOnlySpan<ushort> c1 = count >= 3 ? samples.Slice(plane + y * width, width) : c0;
+                    ReadOnlySpan<ushort> c2 = count >= 3 ? samples.Slice(2 * plane + y * width, width) : c0;
+                    ReadOnlySpan<ushort> alpha = count == 2 || count == 4 ? samples.Slice((count - 1) * plane + y * width, width) : default;
+                    PackRow(c0, c1, c2, alpha, direct ? row.Slice(0, width * 4) : rgba.AsSpan(0, width * 4), max, down);
+                    if (!direct) PixelRows.FromRgba(rgba, row, width, layout);
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(rgba);
-                ArrayPool<byte>.Shared.Return(reduce);
+                if (rgba != null) ArrayPool<byte>.Shared.Return(rgba);
             }
         }
 
-        private static byte Reduce(int v, int max, int down) => down >= 0 ? (byte)(Math.Min(v, max) >> down) : (byte)((Math.Min(v, max) * 255 + max / 2) / max);
+        // Samples of fewer than 8 bits spread over 0..255.
+        private static void Scale(Span<ushort> samples, int max)
+        {
+            Span<byte> scaled = stackalloc byte[128];
+            for (int v = 0; v <= max; v++) scaled[v] = (byte)((v * 255 + max / 2) / max);
+            for (int i = 0; i < samples.Length; i++) samples[i] = scaled[Math.Min(samples[i], max)];
+        }
+
+        // One row of min(v, max) >> down as bytes; from and row are the same length.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void ReduceRow(ReadOnlySpan<ushort> from, Span<byte> row, int max, int down)
+        {
+            int x = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                ref ushort s = ref MemoryMarshal.GetReference(from);
+                Vector128<ushort> top = Vector128.Create((ushort)max);
+                for (; x + 16 <= from.Length; x += 16)
+                {
+                    Vector128<ushort> a = Vector128.Min(Vector128.LoadUnsafe(ref s, (nuint)x), top) >> down;
+                    Vector128<ushort> b = Vector128.Min(Vector128.LoadUnsafe(ref s, (nuint)x + 8), top) >> down;
+                    Vector128.Narrow(a, b).StoreUnsafe(ref MemoryMarshal.GetReference(row), (nuint)x);
+                }
+            }
+            for (; x < from.Length; x++) row[x] = (byte)(Math.Min(from[x], max) >> down);
+        }
+
+        // One row of the same bytes as RGBA8, opaque when alpha is empty; row holds a pixel for each sample of c0.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void PackRow(ReadOnlySpan<ushort> c0, ReadOnlySpan<ushort> c1, ReadOnlySpan<ushort> c2, ReadOnlySpan<ushort> alpha, Span<byte> row,
+            int max, int down)
+        {
+            int width = c0.Length, x = 0;
+            bool opaque = alpha.IsEmpty;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                ref ushort s0 = ref MemoryMarshal.GetReference(c0), s1 = ref MemoryMarshal.GetReference(c1), s2 = ref MemoryMarshal.GetReference(c2);
+                ref ushort s3 = ref MemoryMarshal.GetReference(alpha);
+                ref uint d = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(row));
+                Vector128<ushort> top = Vector128.Create((ushort)max), full = Vector128.Create((ushort)255);
+                for (; x + 8 <= width; x += 8)
+                {
+                    nuint at = (nuint)x;
+                    Vector128<ushort> r = Vector128.Min(Vector128.LoadUnsafe(ref s0, at), top) >> down;
+                    Vector128<ushort> g = Vector128.Min(Vector128.LoadUnsafe(ref s1, at), top) >> down;
+                    Vector128<ushort> b = Vector128.Min(Vector128.LoadUnsafe(ref s2, at), top) >> down;
+                    Vector128<ushort> a = opaque ? full : Vector128.Min(Vector128.LoadUnsafe(ref s3, at), top) >> down;
+                    (Vector128<uint> rg0, Vector128<uint> rg1) = Vector128.Widen(r | g << 8);
+                    (Vector128<uint> ba0, Vector128<uint> ba1) = Vector128.Widen(b | a << 8);
+                    (rg0 | ba0 << 16).StoreUnsafe(ref d, at);
+                    (rg1 | ba1 << 16).StoreUnsafe(ref d, at + 4);
+                }
+            }
+            for (; x < width; x++)
+            {
+                row[x * 4] = (byte)(Math.Min(c0[x], max) >> down);
+                row[x * 4 + 1] = (byte)(Math.Min(c1[x], max) >> down);
+                row[x * 4 + 2] = (byte)(Math.Min(c2[x], max) >> down);
+                row[x * 4 + 3] = opaque ? (byte)255 : (byte)(Math.Min(alpha[x], max) >> down);
+            }
+        }
 
         // The next marker at or after pos: 0xFF followed by a byte with its top bit set.
         private static int NextMarker(ReadOnlySpan<byte> data, int pos)

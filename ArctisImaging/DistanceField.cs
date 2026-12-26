@@ -20,6 +20,8 @@ namespace Arctis.Imaging
         private const int RunBase = 512, RunBuckets = 25, Alphabet = RunBase + RunBuckets, CodeBits = 12, RootSize = 1 << CodeBits;
         private const int HeaderEnd = 12, TablesEnd = HeaderEnd + 3 * Alphabet, Padding = 16, PlanePadding = 32;
         private const int RunFlag = 16;
+        private const int Streams = 3, LongRun = 17, MaxResidual = 85, Rows = 16, WorkStride = 16 + Tile + 32, WorkPlane = (Rows + 1) * WorkStride;
+        private const int ResidualBytes = 3 * TileTexels + Rows * Tile + 64, WorkBytes = 3 * WorkPlane + 6 * Rows * Rows;
 
         private static ReadOnlySpan<byte> Magic => "ADF1"u8;
 
@@ -270,12 +272,13 @@ namespace Arctis.Imaging
             long tileCount = (long)tilesX * tilesY, offsetsEnd = TablesEnd + (tileCount + 1) * 4;
             if (offsetsEnd + Padding > data.Length) throw new ImageFormatException("ADF tile index is truncated");
 
-            int[] entries = ArrayPool<int>.Shared.Rent(3 * RootSize);
-            byte[] planes = ArrayPool<byte>.Shared.Rent(3 * TileTexels + PlanePadding);
+            long dataLength = data.Length - offsetsEnd - Padding;
+            bool wave = Avx2.IsSupported;
+            int[] entries = ArrayPool<int>.Shared.Rent(3 * RootSize + 1);
+            byte[] planes = ArrayPool<byte>.Shared.Rent(wave ? Streams * ResidualBytes + WorkBytes : 3 * TileTexels + PlanePadding);
             try
             {
-                for (int p = 0; p < 3; p++) BuildEntries(data.Slice(HeaderEnd + p * Alphabet, Alphabet), entries.AsSpan(p * RootSize, RootSize));
-                long dataLength = data.Length - offsetsEnd - Padding;
+                for (int p = 0; p < 3; p++) BuildEntries(data.Slice(HeaderEnd + p * Alphabet, Alphabet), entries.AsSpan(p * RootSize, RootSize), wave);
                 uint previous = 0;
                 for (int t = 0; t <= tileCount; t++)
                 {
@@ -287,12 +290,18 @@ namespace Arctis.Imaging
                 fixed (byte* src = data) fixed (byte* dst = destination) fixed (byte* pb = planes) fixed (int* table = entries)
                 {
                     byte* limit = src + data.Length - 8;
+                    if (wave)
+                    {
+                        for (int i = 0; i < Streams && i < tileCount; i++) planes.AsSpan(i * ResidualBytes, 3 * Math.Min(Tile, width) * Math.Min(Tile, height)).Clear();
+                        DecodeTiles(src, data.Length, (int)offsetsEnd, (uint*)table, pb, width, height, dst, rowPitch);
+                        return;
+                    }
                     for (int t = 0; t < tileCount; t++)
                     {
                         TileRect(t, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
                         byte* input = src + offsetsEnd + U32(data, TablesEnd + t * 4);
                         DecodeTile(input, limit, table, pb, tw, th);
-                        Interleave(pb, tw, th, dst + (long)y0 * rowPitch + x0 * 4, rowPitch);
+                        Interleave(pb, tw, tw * th, tw, th, dst + (long)y0 * rowPitch + x0 * 4, rowPitch);
                     }
                 }
             }
@@ -304,7 +313,8 @@ namespace Arctis.Imaging
         }
 
         // Root table entries: bits 0-3 code length, bit 4 run, bits 8+ a run's bucket or a literal's residual times Step.
-        private static void BuildEntries(ReadOnlySpan<byte> lengths, Span<int> entries)
+        // With wave, WaveEntry's layout; an unused code is a run past any plane's end.
+        private static void BuildEntries(ReadOnlySpan<byte> lengths, Span<int> entries, bool wave)
         {
             Span<int> perLength = stackalloc int[CodeBits + 1];
             perLength.Clear();
@@ -326,12 +336,14 @@ namespace Arctis.Imaging
                 code = (code + perLength[b - 1]) << 1;
                 next[b] = code;
             }
-            entries.Clear();
+            entries.Fill(wave ? (int)WaveEntry(0, LongRun, 0) : 0);
             for (int s = 0; s < Alphabet; s++)
             {
                 int length = lengths[s];
                 if (length == 0) continue;
-                int entry = s >= RunBase ? length | RunFlag | (s - RunBase) << 8 : length | ((s >> 1) ^ -(s & 1)) * Step << 8;
+                int residual = (s >> 1) ^ -(s & 1), entry;
+                if (wave) entry = (int)(s >= RunBase ? WaveEntry(length, Math.Min(s - RunBase, LongRun), 0) : WaveEntry(length, 0, Math.Clamp(residual, -MaxResidual, MaxResidual)));
+                else entry = s >= RunBase ? length | RunFlag | (s - RunBase) << 8 : length | residual * Step << 8;
                 entries.Slice(next[length]++ << (CodeBits - length), 1 << (CodeBits - length)).Fill(entry);
             }
         }
@@ -424,12 +436,12 @@ namespace Arctis.Imaging
         }
 
         // Writes RGBA with A = median(R,G,B).
-        private static void Interleave(byte* pb, int tw, int th, byte* dst, int rowPitch)
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Interleave(byte* pb, int stride, int planeBytes, int tw, int th, byte* dst, int rowPitch)
         {
-            int n = tw * th;
             for (int y = 0; y < th; y++)
             {
-                byte* r = pb + y * tw, g = r + n, b = g + n, o = dst + (long)y * rowPitch;
+                byte* r = pb + y * stride, g = r + planeBytes, b = g + planeBytes, o = dst + (long)y * rowPitch;
                 int x = 0;
                 if (Vector512.IsHardwareAccelerated && Avx512BW.IsSupported)
                 {
@@ -490,6 +502,231 @@ namespace Arctis.Imaging
                     d[3] = (byte)Median(r[x], g[x], b[x]);
                 }
             }
+        }
+
+        // One tile being decoded: the next bit's position in the file, and where the current plane's residuals go.
+        private struct TileStream
+        {
+            public long bit;
+            public uint* root;
+            public byte* at, end, residuals;
+            public int tile, plane;
+        }
+
+        // Bits 0-5 code length, 8-13 63 minus the run bucket, 16-23 the residual, 27-31 the bits code and run take together.
+        private static uint WaveEntry(int length, int bucket, int residual) => (uint)(length | (63 - bucket) << 8 | (residual & 255) << 16 | (length + bucket) << 27);
+
+        // Decodes three tiles' streams side by side into zeroed residual planes, rebuilds each finished tile and starts the next.
+        // A place with no tile left idles on the file's first bits, which its one entry maps to a zero residual of no bits.
+        private static void DecodeTiles(byte* src, int length, int tilesAt, uint* table, byte* scratch, int width, int height, byte* dst, int rowPitch)
+        {
+            int tilesX = (width + Tile - 1) / Tile, tileCount = tilesX * ((height + Tile - 1) / Tile), next = 0, running = 0;
+            byte* work = scratch + Streams * ResidualBytes;
+            table[3 * RootSize] = WaveEntry(0, 0, 0);
+            uint* idle = table + 3 * RootSize - (BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<uint>(src)) >> (32 - CodeBits));
+            TileStream* streams = stackalloc TileStream[Streams];
+            for (int i = 0; i < Streams; i++)
+            {
+                streams[i].residuals = scratch + i * ResidualBytes;
+                Begin(streams + i);
+            }
+            while (running > 0)
+            {
+                DecodePlanes(src, streams, length * 8L - 120);
+                for (int i = 0; i < Streams; i++)
+                {
+                    TileStream* s = streams + i;
+                    if (s->tile < 0) s->at = s->residuals;
+                    if (s->at < s->end) continue;
+                    if (s->at != s->end) Corrupt();
+                    TileRect(s->tile, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
+                    if (++s->plane < 3)
+                    {
+                        s->root += RootSize;
+                        s->end += tw * th;
+                        continue;
+                    }
+                    Reconstruct(s->residuals, work, tw, th, dst + (long)y0 * rowPitch + x0 * 4, rowPitch);
+                    running--;
+                    Begin(s);
+                }
+            }
+
+            void Begin(TileStream* s)
+            {
+                s->at = s->residuals;
+                s->plane = 0;
+                if (next == tileCount)
+                {
+                    s->tile = -1;
+                    s->bit = 0;
+                    s->root = idle;
+                    s->end = s->residuals + 3 * TileTexels;
+                    return;
+                }
+                TileRect(next, tilesX, width, height, out _, out _, out int tw, out int th);
+                s->tile = next;
+                s->bit = (tilesAt + (long)Unsafe.ReadUnaligned<uint>(src + TablesEnd + next * 4)) * 8;
+                s->root = table;
+                s->end = s->residuals + tw * th;
+                next++;
+                running++;
+            }
+        }
+
+        // Runs until a stream reaches its plane's end. A literal is a run of one: write the residual (0 for a run), then step by
+        // a 1 followed by the run's extra bits. Two symbols per load.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void DecodePlanes(byte* src, TileStream* streams, long lastBit)
+        {
+            const ulong one = 1UL << 63;
+            long bitA = streams[0].bit, bitB = streams[1].bit, bitC = streams[2].bit;
+            byte* a = streams[0].at, b = streams[1].at, c = streams[2].at, endA = streams[0].end, endB = streams[1].end, endC = streams[2].end;
+            uint* rootA = streams[0].root, rootB = streams[1].root, rootC = streams[2].root;
+            while (true)
+            {
+                if (bitA > lastBit || bitB > lastBit || bitC > lastBit) Corrupt();
+                ulong bufA = BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<ulong>(src + (bitA >> 3))) << (int)(bitA & 7);
+                ulong bufB = BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<ulong>(src + (bitB >> 3))) << (int)(bitB & 7);
+                ulong bufC = BinaryPrimitives.ReverseEndianness(Unsafe.ReadUnaligned<ulong>(src + (bitC >> 3))) << (int)(bitC & 7);
+
+                uint entryA = rootA[bufA >> (64 - CodeBits)], entryB = rootB[bufB >> (64 - CodeBits)], entryC = rootC[bufC >> (64 - CodeBits)];
+                *a = (byte)(entryA >> 16);
+                *b = (byte)(entryB >> 16);
+                *c = (byte)(entryC >> 16);
+                a += (bufA << (int)entryA >> 1 | one) >> (int)(entryA >> 8);
+                b += (bufB << (int)entryB >> 1 | one) >> (int)(entryB >> 8);
+                c += (bufC << (int)entryC >> 1 | one) >> (int)(entryC >> 8);
+                bitA += entryA >> 27;
+                bitB += entryB >> 27;
+                bitC += entryC >> 27;
+                if (a >= endA || b >= endB || c >= endC) break;
+
+                bufA <<= (int)(entryA >> 27);
+                bufB <<= (int)(entryB >> 27);
+                bufC <<= (int)(entryC >> 27);
+                entryA = rootA[bufA >> (64 - CodeBits)];
+                entryB = rootB[bufB >> (64 - CodeBits)];
+                entryC = rootC[bufC >> (64 - CodeBits)];
+                *a = (byte)(entryA >> 16);
+                *b = (byte)(entryB >> 16);
+                *c = (byte)(entryC >> 16);
+                a += (bufA << (int)entryA >> 1 | one) >> (int)(entryA >> 8);
+                b += (bufB << (int)entryB >> 1 | one) >> (int)(entryB >> 8);
+                c += (bufC << (int)entryC >> 1 | one) >> (int)(entryC >> 8);
+                bitA += entryA >> 27;
+                bitB += entryB >> 27;
+                bitC += entryC >> 27;
+                if (a >= endA || b >= endB || c >= endC)
+                {
+                    if (bitA - (entryA >> 27) > lastBit || bitB - (entryB >> 27) > lastBit || bitC - (entryC >> 27) > lastBit) Corrupt();
+                    break;
+                }
+            }
+            streams[0].bit = bitA;
+            streams[0].at = a;
+            streams[1].bit = bitB;
+            streams[1].at = b;
+            streams[2].bit = bitC;
+            streams[2].at = c;
+        }
+
+        // Rebuilds a tile from its residuals and zeroes them. Sixteen rows run at once, each a texel behind the row above it:
+        // lane i of step s is row i, column s - i.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Reconstruct(byte* residuals, byte* work, int tw, int th, byte* dst, int rowPitch)
+        {
+            int n = tw * th, steps = tw + Rows - 1;
+            byte* e0 = work + 3 * WorkPlane, e1 = e0 + Rows * Rows, e2 = e1 + Rows * Rows, v0 = e2 + Rows * Rows, v1 = v0 + Rows * Rows, v2 = v1 + Rows * Rows;
+            byte* above = work + 16;
+            for (int p = 0; p < 3; p++) new Span<byte>(work + p * WorkPlane, WorkStride).Clear();
+            Vector128<sbyte> sign = Vector128.Create((sbyte)-128);
+            Vector128<byte> lanes = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            for (int y = 0; y < th; y += Rows)
+            {
+                byte* source = residuals + y * tw;
+                Vector128<sbyte> r = sign, g = sign, b = sign, rc = sign, gc = sign, bc = sign;
+                for (int x = 0; x < steps; x += Rows)
+                {
+                    Transpose(source + x, tw - 1, e0, Rows);
+                    Transpose(source + n + x, tw - 1, e1, Rows);
+                    Transpose(source + 2 * n + x, tw - 1, e2, Rows);
+                    if (x == 0)
+                        for (int s = 0; s < Rows; s++)
+                        {
+                            Vector128<byte> started = Vector128.LessThanOrEqual(lanes, Vector128.Create((byte)s));
+                            (Vector128.Load(e0 + s * Rows) & started).Store(e0 + s * Rows);
+                            (Vector128.Load(e1 + s * Rows) & started).Store(e1 + s * Rows);
+                            (Vector128.Load(e2 + s * Rows) & started).Store(e2 + s * Rows);
+                        }
+                    byte* up = above + x - 15;
+                    for (int s = 0; s < Rows * Rows; s += Rows, up++)
+                    {
+                        r = Next(r, ref rc, Vector128.Load(up).AsSByte() ^ sign, Vector128.Load(e0 + s).AsSByte());
+                        g = Next(g, ref gc, Vector128.Load(up + WorkPlane).AsSByte() ^ sign, Vector128.Load(e1 + s).AsSByte());
+                        b = Next(b, ref bc, Vector128.Load(up + 2 * WorkPlane).AsSByte() ^ sign, Vector128.Load(e2 + s).AsSByte());
+                        (r ^ sign).AsByte().Store(v0 + s);
+                        (g ^ sign).AsByte().Store(v1 + s);
+                        (b ^ sign).AsByte().Store(v2 + s);
+                    }
+                    byte* o = above + WorkStride + x;
+                    Transpose(v0, Rows, o, WorkStride - 1);
+                    Transpose(v1, Rows, o + WorkPlane, WorkStride - 1);
+                    Transpose(v2, Rows, o + 2 * WorkPlane, WorkStride - 1);
+                }
+                int rows = Math.Min(Rows, th - y);
+                Interleave(above + WorkStride, WorkStride, WorkPlane, tw, rows, dst + (long)y * rowPitch, rowPitch);
+                for (int p = 0; p < 3; p++)
+                {
+                    new Span<byte>(source + p * n, rows * tw).Clear();
+                    Unsafe.CopyBlockUnaligned(above + p * WorkPlane, above + p * WorkPlane + Rows * WorkStride, Tile);
+                }
+            }
+        }
+
+        // One step of one plane, in signed bytes: MED of left, up and up-left, then the residual three times, each add saturating.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<sbyte> Next(Vector128<sbyte> left, ref Vector128<sbyte> corner, Vector128<sbyte> above, Vector128<sbyte> residual)
+        {
+            Vector128<sbyte> up = Ssse3.AlignRight(left, above, 15);
+            Vector128<sbyte> low = Sse41.Min(left, up), high = Sse41.Max(left, up);
+            Vector128<sbyte> v = high - Sse41.Min(Sse41.Max(corner, low), high) + low;
+            corner = up;
+            return Sse2.AddSaturate(Sse2.AddSaturate(Sse2.AddSaturate(v, residual), residual), residual);
+        }
+
+        // Transposes 16 x 16 bytes; a stride one short of the row's skews the block a texel per row.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void Transpose(byte* s, int stride, byte* d, int pitch)
+        {
+            byte* s8 = s + 8 * stride;
+            Vector256<byte> a0 = Load2(s, s8), a1 = Load2(s + stride, s8 + stride);
+            Vector256<byte> a2 = Load2(s + 2 * stride, s8 + 2 * stride), a3 = Load2(s + 3 * stride, s8 + 3 * stride);
+            Vector256<byte> a4 = Load2(s + 4 * stride, s8 + 4 * stride), a5 = Load2(s + 5 * stride, s8 + 5 * stride);
+            Vector256<byte> a6 = Load2(s + 6 * stride, s8 + 6 * stride), a7 = Load2(s + 7 * stride, s8 + 7 * stride);
+            Vector256<byte> b0 = Avx2.UnpackLow(a0, a4), b1 = Avx2.UnpackHigh(a0, a4), b2 = Avx2.UnpackLow(a1, a5), b3 = Avx2.UnpackHigh(a1, a5);
+            Vector256<byte> b4 = Avx2.UnpackLow(a2, a6), b5 = Avx2.UnpackHigh(a2, a6), b6 = Avx2.UnpackLow(a3, a7), b7 = Avx2.UnpackHigh(a3, a7);
+            Vector256<byte> c0 = Avx2.UnpackLow(b0, b4), c1 = Avx2.UnpackHigh(b0, b4), c2 = Avx2.UnpackLow(b1, b5), c3 = Avx2.UnpackHigh(b1, b5);
+            Vector256<byte> c4 = Avx2.UnpackLow(b2, b6), c5 = Avx2.UnpackHigh(b2, b6), c6 = Avx2.UnpackLow(b3, b7), c7 = Avx2.UnpackHigh(b3, b7);
+            Store2(Avx2.UnpackLow(c0, c4), d, pitch);
+            Store2(Avx2.UnpackHigh(c0, c4), d + 2 * pitch, pitch);
+            Store2(Avx2.UnpackLow(c1, c5), d + 4 * pitch, pitch);
+            Store2(Avx2.UnpackHigh(c1, c5), d + 6 * pitch, pitch);
+            Store2(Avx2.UnpackLow(c2, c6), d + 8 * pitch, pitch);
+            Store2(Avx2.UnpackHigh(c2, c6), d + 10 * pitch, pitch);
+            Store2(Avx2.UnpackLow(c3, c7), d + 12 * pitch, pitch);
+            Store2(Avx2.UnpackHigh(c3, c7), d + 14 * pitch, pitch);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> Load2(byte* low, byte* high) => Avx.InsertVector128(Vector128.Load(low).ToVector256Unsafe(), Vector128.Load(high), 1);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Store2(Vector256<byte> v, byte* d, int pitch)
+        {
+            Vector256<byte> rows = Avx2.Permute4x64(v.AsUInt64(), 0b11_01_10_00).AsByte();
+            rows.GetLower().Store(d);
+            rows.GetUpper().Store(d + pitch);
         }
 
         [DoesNotReturn]

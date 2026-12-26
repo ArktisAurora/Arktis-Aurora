@@ -83,10 +83,13 @@
       <xs:enumeration value="EffectLoop" />
       <xs:enumeration value="Effect" />
       <xs:enumeration value="Effects" />
+      <xs:enumeration value="Explanation" />
       <xs:enumeration value="GradientKind" />
       <xs:enumeration value="Stop" />
       <xs:enumeration value="Gradient" />
       <xs:enumeration value="Gradients" />
+      <xs:enumeration value="CardSide" />
+      <xs:enumeration value="HoverCard" />
       <xs:enumeration value="Template" />
       <xs:enumeration value="PaletteRole" />
       <xs:enumeration value="CornerRole" />

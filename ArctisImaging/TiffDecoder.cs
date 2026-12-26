@@ -1,16 +1,18 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 namespace Arctis.Imaging
 {
     // TIFF, first image only: 1-16-bit grey, palette, RGB and CMYK with optional alpha, chunky or planar, in strips or
     // tiles; uncompressed, PackBits, LZW, Deflate or JPEG, with or without the horizontal predictor.
-    internal static class TiffDecoder
+    internal static unsafe class TiffDecoder
     {
         private const int NoCompression = 1, Lzw = 5, Jpeg = 7, Deflate = 8, OldDeflate = 32946, PackBits = 32773;
         private const int WhiteIsZero = 0, BlackIsZero = 1, Rgb = 2, Palette = 3, Cmyk = 5, YCbCr = 6;
-        private const int LzwClear = 256, LzwEnd = 257, LzwFirst = 258, LzwMaxCodes = 4096;
+        private const int LzwClear = 256, LzwEnd = 257, LzwFirst = 258, LzwMaxCodes = 4096, LzwTable = LzwMaxCodes * 2;
 
         // where a tag's values sit: type 1, 3 or 4, and the position of the first value; type 0 when the tag is absent
         private struct Field
@@ -27,10 +29,24 @@ namespace Arctis.Imaging
             public Field bits, offsets, counts, colorMap, extra, jpegTables;
         }
 
+        // what turning a row of stored samples into pixels needs to know
+        private struct RowPlan
+        {
+            public int samples, planes, bits, photometric, alphaSample, width;
+            public bool bigEndian, predictor, premultiplied;
+            public PixelLayout layout;
+            public uint[]? palette;
+            public byte[]? tables;
+            public byte[] scratch;
+        }
+
+        // scratch lines of a row plan, each with spare bytes for the index helpers' whole vectors
+        private const int ScratchLines = 4, Slack = 256;
+
         internal static bool TryReadHeader(ReadOnlySpan<byte> data, out ImageHeader header)
         {
             header = default;
-            if (!TryReadInfo(data, out Info info)) return false;
+            if (!TryReadInfo(data, out Info info) || info.bits.type != 0 && info.bits.count == 0) return false;
             bool alpha = info.samples > BaseSamples(info.photometric);
             int bits = info.bits.type == 0 ? 1 : (int)Value(data, info, info.bits, 0);
             header = new ImageHeader(ImageFormat.Tiff, info.width, info.height, info.photometric == Palette ? (alpha ? 4 : 3) : info.samples, bits, alpha);
@@ -75,11 +91,27 @@ namespace Arctis.Imaging
             if (info.fillOrder == 2 && info.counts.type != 0)
                 for (int i = 0; i < stored; i++) largest = (int)Math.Max(largest, Math.Min(Value(data, info, info.counts, i), (uint)data.Length));
 
-            byte[] chunk = ArrayPool<byte>.Shared.Rent(jpeg ? checked(chunkWidth * 4 * chunkHeight) : checked(planeBytes * planes));
-            byte[] widened = ArrayPool<byte>.Shared.Rent(chunkWidth * info.samples);
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(chunkWidth * 4);
+            int chunkBytes = jpeg ? checked(chunkWidth * 4 * chunkHeight) : checked(planeBytes * planes);
+            bool direct = info.compression == NoCompression && info.fillOrder != 2;
+            RowPlan plan = new RowPlan
+            {
+                samples = info.samples, planes = planes, bits = bits, photometric = info.photometric, alphaSample = alphaSample, bigEndian = info.bigEndian,
+                predictor = info.predictor == 2, premultiplied = premultiplied, layout = layout, palette = palette
+            };
+            bool vector = !jpeg && HasVectorRows(plan);
+            if (vector && (palette != null || bits < 8))
+            {
+                plan.palette = LayoutPalette(palette ?? GreyPalette(bits, info.photometric == WhiteIsZero), layout);
+                if (bits < 8) plan.tables = ChannelTables(plan.palette);
+            }
+
+            byte[] chunk = direct && vector ? Array.Empty<byte>() : ArrayPool<byte>.Shared.Rent(chunkBytes);
+            byte[] widened = ArrayPool<byte>.Shared.Rent(vector ? checked(ScratchLines * (chunkWidth * 8 + Slack)) : chunkWidth * info.samples);
+            byte[] rgba = vector ? Array.Empty<byte>() : ArrayPool<byte>.Shared.Rent(chunkWidth * 4);
+            int[] planeAt = vector ? new int[planes] : Array.Empty<int>();
+            plan.scratch = widened;
             byte[] reversed = info.fillOrder == 2 ? ArrayPool<byte>.Shared.Rent(largest) : Array.Empty<byte>();
-            int[] lzw = info.compression == Lzw ? ArrayPool<int>.Shared.Rent(LzwMaxCodes * 2) : Array.Empty<int>();
+            ulong[] lzw = info.compression == Lzw ? ArrayPool<ulong>.Shared.Rent(LzwTable) : Array.Empty<ulong>();
             try
             {
                 for (int c = 0; c < chunks; c++)
@@ -104,15 +136,31 @@ namespace Arctis.Imaging
                     for (int p = 0; p < planes; p++)
                     {
                         ReadOnlySpan<byte> src = Stored(data, info, p * chunks + c, expected, tiled, reversed);
+                        if (direct && vector)
+                        {
+                            if (src.Length < expected) throw new ImageFormatException($"TIFF {(tiled ? "tile" : "strip")} {p * chunks + c} holds {src.Length} of {expected} bytes");
+                            planeAt[p] = (int)Value(data, info, info.offsets, p * chunks + c);
+                            continue;
+                        }
                         Span<byte> dst = chunk.AsSpan(p * planeBytes, expected);
                         int written = info.compression switch
                         {
                             NoCompression => CopyStored(src, dst),
                             PackBits => UnpackBits(src, dst),
-                            Lzw => UnpackLzw(src, dst, lzw),
+                            Lzw => UnpackLzw(src, dst, lzw.AsSpan(0, LzwTable)),
                             _ => Inflate(src, dst)
                         };
                         if (written < expected) throw new ImageFormatException($"TIFF {(tiled ? "tile" : "strip")} {p * chunks + c} holds {written} of {expected} bytes");
+                        if (vector) planeAt[p] = p * planeBytes;
+                    }
+
+                    if (vector)
+                    {
+                        plan.width = visibleWidth;
+                        ReadOnlySpan<byte> pixels = direct ? data : chunk;
+                        for (int r = 0; r < visibleRows; r++)
+                            WriteRow(plan, pixels, planeAt, r * unitRowBytes, destination.Slice((y0 + r) * pitch + x0 * outBytes));
+                        continue;
                     }
 
                     for (int r = 0; r < visibleRows; r++)
@@ -132,11 +180,11 @@ namespace Arctis.Imaging
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(chunk);
+                if (chunk.Length > 0) ArrayPool<byte>.Shared.Return(chunk);
                 ArrayPool<byte>.Shared.Return(widened);
-                ArrayPool<byte>.Shared.Return(rgba);
+                if (rgba.Length > 0) ArrayPool<byte>.Shared.Return(rgba);
                 if (reversed.Length > 0) ArrayPool<byte>.Shared.Return(reversed);
-                if (lzw.Length > 0) ArrayPool<int>.Shared.Return(lzw);
+                if (lzw.Length > 0) ArrayPool<ulong>.Shared.Return(lzw);
             }
         }
 
@@ -196,6 +244,164 @@ namespace Arctis.Imaging
             for (int i = 0; i < src.Length; i++) flipped[i] = (byte)((src[i] * 0x0202020202UL & 0x010884422010UL) % 1023);
             return flipped;
         }
+
+        #region vector rows
+        // RGB and CMYK of up to four samples, grey of up to two, palette and sub-byte grey of one.
+        private static bool HasVectorRows(in RowPlan plan)
+        {
+            if (!TiffRows.IsSupported) return false;
+            if (plan.bits < 8 || plan.photometric == Palette) return plan.samples == 1;
+            return plan.samples <= (plan.photometric == Rgb || plan.photometric == Cmyk ? 4 : 2);
+        }
+
+        // Turns RGBA8 entries into pixels of the layout; luma sits in the low byte.
+        private static uint[] LayoutPalette(uint[] palette, PixelLayout layout)
+        {
+            if (layout == PixelLayout.RGBA8) return palette;
+            for (int i = 0; i < palette.Length; i++)
+            {
+                uint c = palette[i], r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF;
+                palette[i] = layout == PixelLayout.BGRA8 ? 0xFF000000u | r << 16 | g << 8 | b : 0xFF00u | PixelRows.Luma((int)r, (int)g, (int)b);
+            }
+            return palette;
+        }
+
+        private static uint[] GreyPalette(int bits, bool whiteIsZero)
+        {
+            uint[] palette = new uint[256];
+            uint max = (1u << bits) - 1;
+            for (uint i = 0; i <= max; i++)
+            {
+                uint grey = i * 255 / max;
+                palette[i] = 0xFF000000u | (whiteIsZero ? 255 - grey : grey) * 0x010101u;
+            }
+            return palette;
+        }
+
+        // The first 16 entries by channel, as PixelRows.LookupIndices takes them.
+        private static byte[] ChannelTables(uint[] palette)
+        {
+            byte[] tables = new byte[48];
+            for (int i = 0; i < tables.Length; i++) tables[i] = (byte)(palette[i & 15] >> (i / 16 * 8));
+            return tables;
+        }
+
+        // One row of stored samples straight to the layout; plane p's row starts at planeAt[p] + rowAt of stored.
+        private static void WriteRow(in RowPlan plan, ReadOnlySpan<byte> stored, int[] planeAt, int rowAt, Span<byte> row)
+        {
+            int width = plan.width, step = plan.samples, line = plan.scratch.Length / ScratchLines;
+            Span<byte> pixels = plan.scratch.AsSpan(0, line), second = plan.scratch.AsSpan(line, line), third = plan.scratch.AsSpan(line * 2, line);
+            PixelLayout layout = plan.layout;
+            bool bgra = layout == PixelLayout.BGRA8, colours = bgra || layout == PixelLayout.RGBA8;
+            if (plan.bits < 8)
+            {
+                int bytes = (width * plan.bits + 7) / 8;
+                stored.Slice(planeAt[0] + rowAt, bytes).CopyTo(second);
+                if (plan.bits == 1) PixelRows.BitIndices(second, bytes, 1, third, width);
+                else PixelRows.PackedIndices(second, plan.bits, third, width);
+                PixelRows.LookupIndices(third, plan.tables, width, row, layout);
+                return;
+            }
+
+            bool rgb = plan.photometric == Rgb, cmyk = plan.photometric == Cmyk, opaque = plan.alphaSample < 0 && !cmyk;
+            ReadOnlySpan<byte> samples;
+            if (plan.planes == 1) samples = Samples8(plan, stored.Slice(planeAt[0] + rowAt, width * step * plan.bits / 8), step, second, third);
+            else
+            {
+                // grey repeats its plane, an opaque one stands in for a missing alpha
+                for (int p = 0; p < plan.planes; p++)
+                    Samples8(plan, stored.Slice(planeAt[p] + rowAt, width * plan.bits / 8), 1, second, third.Slice(p * width)).CopyTo(third.Slice(p * width));
+                if (opaque) third.Slice(plan.planes * width, width).Fill(255);
+                int last = cmyk ? 3 : opaque ? plan.planes : plan.alphaSample, colour = rgb || cmyk ? width : 0;
+                Span<byte> joined = plan.scratch.AsSpan(line * 3, line);
+                TiffRows.Interleave(third, colour, colour * 2, last * width, joined, width);
+                samples = joined;
+                step = 4;
+            }
+
+            if (plan.palette != null)
+            {
+                if (colours) PixelRows.LookupRow(samples, plan.palette, width, row);
+                else LookupLuma(samples, plan.palette, row.Slice(0, layout == PixelLayout.R8 ? width : width * 2), layout == PixelLayout.RG8);
+                return;
+            }
+            if (cmyk)
+            {
+                TiffRows.FromCmyk(samples, colours ? row : pixels, width, bgra);
+                if (!colours) PixelRows.FromRgba(pixels, row, width, layout);
+                return;
+            }
+
+            // white-is-zero grey complemented and unused extra samples made opaque
+            uint flip = plan.photometric != WhiteIsZero ? 0u : step == 1 ? 0xFFFFFFFFu : step == 2 ? 0x00FF00FFu : 0x00FFFFFFu;
+            uint set = !opaque || step == 1 || step == 3 ? 0u : step == 2 ? 0xFF00FF00u : 0xFF000000u;
+            if ((flip | set) != 0)
+            {
+                TiffRows.FlipAndSet(samples, third, width * step, flip, set);
+                samples = third;
+            }
+
+            if (step == 1)
+            {
+                if (layout == PixelLayout.R8) samples.Slice(0, width).CopyTo(row);
+                else if (layout == PixelLayout.RG8) PixelRows.OpaqueGrey(samples, row, width);
+                else PixelRows.FromGrey(samples, row, width);
+                return;
+            }
+            if (step == 2)
+            {
+                if (!plan.premultiplied)
+                {
+                    if (layout == PixelLayout.RG8) samples.Slice(0, width * 2).CopyTo(row);
+                    else PixelRows.FromGreyAlpha(samples, row, width, layout == PixelLayout.R8);
+                    return;
+                }
+                PixelRows.FromGreyAlpha(samples, pixels, width, false);
+                samples = pixels;
+            }
+            else if (step == 3)
+            {
+                if (colours)
+                {
+                    PixelRows.FromRgb(samples, row, width, bgra);
+                    return;
+                }
+                PixelRows.FromRgb(samples, pixels, width, false);
+                samples = pixels;
+            }
+            if (plan.premultiplied)
+            {
+                TiffRows.Unpremultiply(samples, pixels, width);
+                samples = pixels;
+            }
+            PixelRows.FromRgba(samples, row, width, layout);
+        }
+
+        // A row of one plane as 8-bit samples with the predictor undone; the stored row itself when it is that already.
+        private static ReadOnlySpan<byte> Samples8(scoped in RowPlan plan, ReadOnlySpan<byte> line, int unitSamples, Span<byte> undone, Span<byte> narrowed)
+        {
+            bool wide = plan.bits == 16, bigEndian = plan.bigEndian;
+            if (plan.predictor)
+            {
+                TiffRows.Accumulate(line, undone, unitSamples * plan.bits / 8, wide, wide && bigEndian);
+                line = undone.Slice(0, line.Length);
+                bigEndian = false;
+            }
+            if (!wide) return line;
+            TiffRows.Narrow(line, narrowed, line.Length / 2, bigEndian);
+            return narrowed.Slice(0, line.Length / 2);
+        }
+
+        // Writes the low byte of each sample's palette entry, or the low two with alpha.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void LookupLuma(ReadOnlySpan<byte> samples, uint[] palette, Span<byte> row, bool alpha)
+        {
+            if (alpha)
+                for (int x = 0; x * 2 + 1 < row.Length; x++) BinaryPrimitives.WriteUInt16LittleEndian(row.Slice(x * 2), (ushort)palette[samples[x]]);
+            else
+                for (int x = 0; x < row.Length; x++) row[x] = (byte)palette[samples[x]];
+        }
+        #endregion
 
         // Undoes horizontal differencing: each sample adds the same sample of the pixel to its left, in its own width.
         private static void UndoPredictor(Span<byte> row, int samples, int bits, bool bigEndian)
@@ -293,92 +499,156 @@ namespace Arctis.Imaging
         }
 
         // Apple PackBits: a signed count byte, then that many literals plus one, or one byte repeated one minus it times.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static int UnpackBits(ReadOnlySpan<byte> src, Span<byte> dst)
         {
-            int i = 0, o = 0;
-            while (o < dst.Length && i < src.Length)
+            fixed (byte* s = src)
+            fixed (byte* d = dst)
             {
-                int n = (sbyte)src[i++];
-                if (n >= 0)
+                int i = 0, o = 0, end = dst.Length, length = src.Length;
+                while (o < end && i < length)
                 {
-                    int count = Math.Min(n + 1, dst.Length - o);
-                    if (i + count > src.Length) throw new ImageFormatException("PackBits literal runs past the end");
-                    src.Slice(i, count).CopyTo(dst.Slice(o));
-                    i += n + 1;
-                    o += count;
+                    int n = (sbyte)s[i++];
+                    if (n >= 0)
+                    {
+                        int count = Math.Min(n + 1, end - o);
+                        if (i + count > length) throw new ImageFormatException("PackBits literal runs past the end");
+                        if (end - o >= 128 + 16 && length - i >= 128 + 16)
+                        {
+                            for (int k = 0; k < count; k += 16) Vector128.Load(s + i + k).Store(d + o + k);
+                        }
+                        else new ReadOnlySpan<byte>(s + i, count).CopyTo(new Span<byte>(d + o, count));
+                        i += n + 1;
+                        o += count;
+                    }
+                    else if (n != -128)
+                    {
+                        if (i >= length) throw new ImageFormatException("PackBits run runs past the end");
+                        int count = Math.Min(1 - n, end - o);
+                        if (end - o >= 128 + 16)
+                        {
+                            Vector128<byte> v = Vector128.Create(s[i]);
+                            for (int k = 0; k < count; k += 16) v.Store(d + o + k);
+                        }
+                        else new Span<byte>(d + o, count).Fill(s[i]);
+                        i++;
+                        o += count;
+                    }
                 }
-                else if (n != -128)
-                {
-                    if (i >= src.Length) throw new ImageFormatException("PackBits run runs past the end");
-                    int count = Math.Min(1 - n, dst.Length - o);
-                    dst.Slice(o, count).Fill(src[i++]);
-                    o += count;
-                }
+                return o;
             }
-            return o;
         }
 
         // TIFF LZW: codes most significant bit first, 9 to 12 bits, widening one code early.
-        // table[code] packs prefix (12 bits), last byte (8) and first byte (8); table[MaxCodes + code] is the string length.
-        private static int UnpackLzw(ReadOnlySpan<byte> src, Span<byte> dst, int[] table)
+        // A code's string is table[code * 2], its first eight bytes, and table[code * 2 + 1], where it was last written
+        // (low 32 bits) and its length (high 32).
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static int UnpackLzw(ReadOnlySpan<byte> src, Span<byte> dst, Span<ulong> table)
         {
-            for (int code = 0; code < 256; code++)
+            if (table.Length < LzwTable) throw new ArgumentException("LZW table is too short");
+            fixed (byte* s = src)
+            fixed (byte* d = dst)
+            fixed (ulong* t = table)
             {
-                table[code] = 0xFFF | code << 12 | code << 20;
-                table[LzwMaxCodes + code] = 1;
+                for (int k = 0; k < 256; k++)
+                {
+                    t[k * 2] = (ulong)k;
+                    t[k * 2 + 1] = 1UL << 32;
+                }
+                t[LzwClear * 2 + 1] = t[LzwEnd * 2 + 1] = (ulong)int.MaxValue << 32;
+                long bit = 0, bits = src.Length * 8L, lastLoad = bits - 64;
+                int o = 0, end = dst.Length, lastStore = end - 16;
+                int width = 9, next = LzwFirst, widen = 511;
+                int previousAt = 0, previousLength = 0;
+                ulong previousHead = 0;
+                while (o < end)
+                {
+                    // whole loads and stores stay inside both buffers here; anything unusual drops out with its code unread
+                    ulong* added = t + next * 2, full = t + Math.Min(widen, LzwMaxCodes) * 2;
+                    int down = 64 - width;
+                    if (previousLength > 0)
+                        while (added < full && bit <= lastLoad)
+                        {
+                            ulong window = BinaryPrimitives.ReverseEndianness(*(ulong*)(s + (bit >> 3))) << (int)(bit & 7);
+                            ulong* entry = t + (window >> down) * 2;
+                            if (entry > added) break;
+
+                            // the new string is the previous one and the first byte of this one, which may be the same string
+                            added[0] = previousHead | (previousLength < 8 ? (previousHead & 0xFF) << (previousLength * 8) : 0);
+                            added[1] = (uint)previousAt | (ulong)(uint)(previousLength + 1) << 32;
+                            ulong head = entry[0], place = entry[1];
+                            int length = (int)(place >> 32);
+                            if (length > lastStore - o) break;
+                            if (previousLength < 8) added[0] = previousHead | (head & 0xFF) << (previousLength * 8);
+
+                            bit += width;
+                            added += 2;
+                            *(ulong*)(d + o) = head;
+                            if (length > 8) CopyString(d + (int)place, d + o, length);
+                            previousAt = o;
+                            previousLength = length;
+                            previousHead = head;
+                            o += length;
+                        }
+                    next = (int)((added - t) / 2);
+                    if (next == widen)
+                    {
+                        width++;
+                        widen = width == 12 ? int.MaxValue : (1 << width) - 1;
+                        continue;
+                    }
+                    if (bit + width > bits) return o;
+
+                    // one code, byte by byte
+                    int at = (int)(bit >> 3), three = s[at] << 16 | (at + 1 < src.Length ? s[at + 1] << 8 : 0) | (at + 2 < src.Length ? s[at + 2] : 0);
+                    int symbol = three >> (24 - width - (int)(bit & 7)) & ((1 << width) - 1);
+                    bit += width;
+                    if (symbol == LzwEnd) break;
+                    if (symbol == LzwClear)
+                    {
+                        width = 9;
+                        next = LzwFirst;
+                        widen = 511;
+                        previousLength = 0;
+                        continue;
+                    }
+                    if (previousLength == 0)
+                    {
+                        if (symbol >= 256) throw new ImageFormatException($"LZW code {symbol} follows a clear");
+                    }
+                    else
+                    {
+                        if (symbol > next || (symbol == next && next >= LzwMaxCodes)) throw new ImageFormatException($"LZW code {symbol} is past the table ({next})");
+                        if (next < LzwMaxCodes)
+                        {
+                            ulong first = (symbol == next ? previousHead : t[symbol * 2]) & 0xFF;
+                            t[next * 2] = previousLength < 8 ? previousHead | first << (previousLength * 8) : previousHead;
+                            t[next * 2 + 1] = (uint)previousAt | (ulong)(uint)(previousLength + 1) << 32;
+                            next++;
+                        }
+                    }
+                    previousHead = t[symbol * 2];
+                    ulong range = t[symbol * 2 + 1];
+                    previousAt = o;
+                    previousLength = (int)(range >> 32);
+                    if (symbol < 256) d[o++] = (byte)symbol;
+                    else
+                        for (int from = (int)range, stop = (int)Math.Min((long)o + previousLength, end); o < stop; o++, from++) d[o] = d[from];
+                }
+                return o;
             }
-            int pos = 0, o = 0, width = 9, next = LzwFirst, previous = -1;
-            uint buffer = 0;
-            int buffered = 0;
-            while (o < dst.Length)
+        }
+
+        // Copies a string of more than 8 bytes that ends at most one byte into its copy, rounding up to 16 bytes past it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyString(byte* from, byte* to, int length)
+        {
+            if (length <= 16)
             {
-                while (buffered < width)
-                {
-                    if (pos >= src.Length) return o;
-                    buffer = buffer << 8 | src[pos++];
-                    buffered += 8;
-                }
-                int code = (int)(buffer >> (buffered - width)) & ((1 << width) - 1);
-                buffered -= width;
-
-                if (code == LzwEnd) break;
-                if (code == LzwClear)
-                {
-                    width = 9;
-                    next = LzwFirst;
-                    previous = -1;
-                    continue;
-                }
-                if (previous < 0)
-                {
-                    if (code >= 256) throw new ImageFormatException($"LZW code {code} follows a clear");
-                    dst[o++] = (byte)code;
-                    previous = code;
-                    continue;
-                }
-                if (code > next || (code == next && next >= LzwMaxCodes)) throw new ImageFormatException($"LZW code {code} is past the table ({next})");
-
-                if (next < LzwMaxCodes)
-                {
-                    int firstByte = code == next ? table[previous] >> 20 : table[code] >> 20;
-                    table[next] = previous | firstByte << 12 | (table[previous] >> 20) << 20;
-                    table[LzwMaxCodes + next] = table[LzwMaxCodes + previous] + 1;
-                    next++;
-                    if (next == (1 << width) - 1 && width < 12) width++;
-                }
-
-                int length = table[LzwMaxCodes + code];
-                int walk = code;
-                for (int k = length - 1; k >= 0; k--)
-                {
-                    int entry = table[walk];
-                    if (o + k < dst.Length) dst[o + k] = (byte)(entry >> 12);
-                    walk = entry & 0xFFF;
-                }
-                o = Math.Min(o + length, dst.Length);
-                previous = code;
+                *(ulong*)(to + 8) = *(ulong*)(from + 8);
+                return;
             }
-            return o;
+            for (int k = 0; k < length; k += 16) Vector128.Load(from + k).Store(to + k);
         }
         #endregion
 

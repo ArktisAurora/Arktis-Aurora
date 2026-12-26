@@ -989,6 +989,25 @@ namespace ArctisAurora.Core.UI
         // The control a context menu opened on this one acts on. Itself by default.
         public virtual Control ContextMenuTarget() => this;
 
+        // hover card
+        [A_XSDElementProperty("Explanation", "UI", "What resting the pointer on this control says beside it: its name.")]
+        public string explanation = "";
+        [A_XSDElementProperty("ExplanationKeys", "UI", "Keybind actions that do the same as this control, separated by commas; the explanation shows the keys of the first that has any.")]
+        public string explanationKeys = "";
+        [A_XSDElementProperty("ExplanationSide", "UI", "Which side of this control its explanation opens on.")]
+        public CardSide explanationSide;
+
+        // Whether using it does anything now; its explanation says so when not.
+        protected internal virtual bool canBeUsed => true;
+
+        // The card resting on a point of this control opens, and the part of the control the point is on; null for none.
+        // Asked every frame.
+        protected internal virtual HoverCardControl? CardAt(Vector2 point, out int part)
+        {
+            part = 0;
+            return explanation.Length > 0 ? ExplanationControl.In(this) : null;
+        }
+
         // Whether a left press on this control begins a drag.
         [A_XSDElementProperty("Draggable", "UI", "A left press on this control begins a drag.")]
         public bool draggable = false;
