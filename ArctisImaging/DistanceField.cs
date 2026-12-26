@@ -22,6 +22,7 @@ namespace Arctis.Imaging
         private const int RunFlag = 16;
         private const int Streams = 3, LongRun = 17, MaxResidual = 85, Rows = 16, WorkStride = 16 + Tile + 32, WorkPlane = (Rows + 1) * WorkStride;
         private const int ResidualBytes = 3 * TileTexels + Rows * Tile + 64, WorkBytes = 3 * WorkPlane + 6 * Rows * Rows;
+        private const int Slots = 256 + 18, PlaneBytes = Tile * WorkStride, EncodeWork = 6 * WorkStride, EncodeBytes = EncodeWork + 3 * PlaneBytes;
 
         private static ReadOnlySpan<byte> Magic => "ADF1"u8;
 
@@ -35,7 +36,67 @@ namespace Arctis.Imaging
         }
 
         #region encode
+        // Two passes over the tiles: the first counts symbols for the codes and checks alpha, the second writes the streams.
         internal static void Encode(ReadOnlySpan<byte> rgba, int width, int height, int rowPitch, Stream output)
+        {
+            int tilesX = (width + Tile - 1) / Tile, tilesY = (height + Tile - 1) / Tile, tileCount = tilesX * tilesY;
+            int[] counts = new int[3 * Slots];
+            byte[] lengths = new byte[3 * Alphabet], head = new byte[TablesEnd + (tileCount + 1) * 4];
+            ulong[] entries = new ulong[3 * Slots];
+            byte[] scratch = ArrayPool<byte>.Shared.Rent(EncodeBytes);
+            byte[]? body = null;
+            try
+            {
+                fixed (byte* src = rgba, work = scratch)
+                fixed (int* count = counts)
+                fixed (ulong* entry = entries)
+                {
+                    byte* planes = work + EncodeWork;
+                    for (int t = 0; t < tileCount; t++)
+                    {
+                        TileRect(t, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
+                        if (!Residuals(src + (long)y0 * rowPitch + x0 * 4, rowPitch, tw, th, work, planes)) Refuse(rgba, width, height, rowPitch);
+                        for (int p = 0; p < 3; p++) CountPlane(planes + p * PlaneBytes, tw, th, count + p * Slots);
+                    }
+
+                    long bits = 0;
+                    for (int p = 0; p < 3; p++) bits += BuildCode(counts.AsSpan(p * Slots, Slots), lengths.AsSpan(p * Alphabet, Alphabet), entries.AsSpan(p * Slots, Slots));
+                    body = ArrayPool<byte>.Shared.Rent(checked((int)(bits / 8 + tileCount + 8)));
+                    fixed (byte* start = body)
+                    {
+                        byte* at = start;
+                        for (int t = 0; t < tileCount; t++)
+                        {
+                            TileRect(t, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
+                            Residuals(src + (long)y0 * rowPitch + x0 * 4, rowPitch, tw, th, work, planes);
+                                BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(TablesEnd + t * 4), (uint)(at - start));
+                            ulong acc = 0;
+                            int held = 0;
+                            for (int p = 0; p < 3; p++) at = WritePlane(planes + p * PlaneBytes, tw, th, entry + p * Slots, at, ref acc, ref held);
+                            if (held > 0) at++;
+                        }
+
+                        int size = (int)(at - start);
+                        Magic.CopyTo(head);
+                        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(4), (uint)width);
+                        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(8), (uint)height);
+                        lengths.CopyTo(head, HeaderEnd);
+                        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(TablesEnd + tileCount * 4), (uint)size);
+                        output.Write(head);
+                        output.Write(body, 0, size);
+                        output.Write(stackalloc byte[Padding]);
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(scratch);
+                if (body != null) ArrayPool<byte>.Shared.Return(body);
+            }
+        }
+
+        // Names the first pixel whose alpha is not the median.
+        private static void Refuse(ReadOnlySpan<byte> rgba, int width, int height, int rowPitch)
         {
             for (int y = 0; y < height; y++)
             {
@@ -44,146 +105,159 @@ namespace Arctis.Imaging
                     if (row[i + 3] != Median(row[i], row[i + 1], row[i + 2]))
                         throw new ArgumentException($"alpha at {i / 4},{y} is not the median of R, G and B");
             }
+        }
 
-            int tilesX = (width + Tile - 1) / Tile, tilesY = (height + Tile - 1) / Tile, tileCount = tilesX * tilesY;
-            byte[] planes = ArrayPool<byte>.Shared.Rent(3 * TileTexels);
-            uint[] symbols = ArrayPool<uint>.Shared.Rent(TileTexels);
-            byte[] stream = ArrayPool<byte>.Shared.Rent(3 * TileTexels * CodeBits / 8 + 16);
-            try
+        // Quantised residuals of a tile's three planes; false when an alpha is not the median. A texel is rebuilt as its nearest
+        // multiple of 3, so MED runs on thirds. The row above and the column left of a plane count as zero.
+        private static bool Residuals(byte* s, int rowPitch, int tw, int th, byte* work, byte* d)
+        {
+            Vector256<byte> order = Vector256.Create((byte)0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15, 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
+            Vector256<byte> wrong = Vector256<byte>.Zero;
+            bool median = true;
+            new Span<byte>(work, 6 * WorkStride).Clear();
+            byte* row = work + 16, above = row + 3 * WorkStride;
+            for (int y = 0; y < th; y++, s += rowPitch, d += WorkStride)
             {
-                int[] counts = new int[3 * Alphabet];
-                for (int t = 0; t < tileCount; t++)
-                {
-                    TileRect(t, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
-                    Split(rgba, rowPitch, x0, y0, tw, th, planes);
-                    for (int p = 0; p < 3; p++)
+                int x = 0;
+                if (Avx2.IsSupported && tw >= 32)
+                    for (int next = 0; x < tw; next += 32, x += 32)
                     {
-                        int n = PlaneSymbols(planes, p * tw * th, tw, th, symbols);
-                        for (int i = 0; i < n; i++) counts[p * Alphabet + (int)(symbols[i] & 1023)]++;
+                        x = Math.Min(next, tw - 32);
+                        byte* q = s + x * 4;
+                        Vector256<uint> p0 = Avx2.Shuffle(Load2(q, q + 64), order).AsUInt32(), p1 = Avx2.Shuffle(Load2(q + 16, q + 80), order).AsUInt32();
+                        Vector256<uint> p2 = Avx2.Shuffle(Load2(q + 32, q + 96), order).AsUInt32(), p3 = Avx2.Shuffle(Load2(q + 48, q + 112), order).AsUInt32();
+                        Vector256<ulong> rg0 = Avx2.UnpackLow(p0, p1).AsUInt64(), ba0 = Avx2.UnpackHigh(p0, p1).AsUInt64();
+                        Vector256<ulong> rg1 = Avx2.UnpackLow(p2, p3).AsUInt64(), ba1 = Avx2.UnpackHigh(p2, p3).AsUInt64();
+                        Vector256<byte> r = Avx2.UnpackLow(rg0, rg1).AsByte(), g = Avx2.UnpackHigh(rg0, rg1).AsByte();
+                        Vector256<byte> b = Avx2.UnpackLow(ba0, ba1).AsByte(), a = Avx2.UnpackHigh(ba0, ba1).AsByte();
+                        wrong |= a ^ Avx2.Max(Avx2.Min(r, g), Avx2.Min(Avx2.Max(r, g), b));
+                        Third(r).Store(row + x);
+                        Third(g).Store(row + WorkStride + x);
+                        Third(b).Store(row + 2 * WorkStride + x);
                     }
+                for (; x < tw; x++)
+                {
+                    byte r = s[x * 4], g = s[x * 4 + 1], b = s[x * 4 + 2];
+                    median &= s[x * 4 + 3] == Median(r, g, b);
+                    row[x] = (byte)((r + Near) / Step);
+                    row[WorkStride + x] = (byte)((g + Near) / Step);
+                    row[2 * WorkStride + x] = (byte)((b + Near) / Step);
                 }
-
-                byte[] lengths = new byte[3 * Alphabet];
-                uint[] codes = new uint[3 * Alphabet];
                 for (int p = 0; p < 3; p++)
                 {
-                    BuildLengths(counts.AsSpan(p * Alphabet, Alphabet), lengths.AsSpan(p * Alphabet, Alphabet));
-                    Canonical(lengths.AsSpan(p * Alphabet, Alphabet), codes.AsSpan(p * Alphabet, Alphabet));
-                }
-
-                using MemoryStream body = new MemoryStream(width * height / 2);
-                uint[] offsets = new uint[tileCount + 1];
-                for (int t = 0; t < tileCount; t++)
-                {
-                    TileRect(t, tilesX, width, height, out int x0, out int y0, out int tw, out int th);
-                    Split(rgba, rowPitch, x0, y0, tw, th, planes);
-                    offsets[t] = (uint)body.Length;
-                    ulong acc = 0;
-                    int bits = 0, at = 0;
-                    for (int p = 0; p < 3; p++)
-                    {
-                        int n = PlaneSymbols(planes, p * tw * th, tw, th, symbols);
-                        for (int i = 0; i < n; i++)
+                    byte* v = row + p * WorkStride, up = above + p * WorkStride, e = d + p * PlaneBytes;
+                    if (Avx2.IsSupported)
+                        for (x = 0; x < tw; x += 32)
                         {
-                            int symbol = (int)(symbols[i] & 1023), index = p * Alphabet + symbol;
-                            Put(stream, ref at, ref acc, ref bits, codes[index], lengths[index]);
-                            if (symbol > RunBase) Put(stream, ref at, ref acc, ref bits, symbols[i] >> 10, symbol - RunBase);
+                            Vector256<byte> left = Vector256.Load(v + x - 1), top = Vector256.Load(up + x);
+                            Vector256<byte> low = Avx2.Min(left, top), high = Avx2.Max(left, top);
+                            (Vector256.Load(v + x) - (high - Avx2.Min(Avx2.Max(Vector256.Load(up + x - 1), low), high) + low)).Store(e + x);
                         }
-                    }
-                    if (bits > 0) stream[at++] = (byte)(acc << (8 - bits));
-                    body.Write(stream, 0, at);
+                    else
+                        for (x = 0; x < tw; x++) e[x] = (byte)(v[x] - Med(v[x - 1], up[x], up[x - 1]));
                 }
-                offsets[tileCount] = (uint)body.Length;
-
-                Span<byte> word = stackalloc byte[4];
-                output.Write(Magic);
-                BinaryPrimitives.WriteUInt32LittleEndian(word, (uint)width);
-                output.Write(word);
-                BinaryPrimitives.WriteUInt32LittleEndian(word, (uint)height);
-                output.Write(word);
-                output.Write(lengths);
-                for (int t = 0; t <= tileCount; t++)
-                {
-                    BinaryPrimitives.WriteUInt32LittleEndian(word, offsets[t]);
-                    output.Write(word);
-                }
-                body.WriteTo(output);
-                output.Write(stackalloc byte[Padding]);
+                byte* t = row;
+                row = above;
+                above = t;
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(planes);
-                ArrayPool<uint>.Shared.Return(symbols);
-                ArrayPool<byte>.Shared.Return(stream);
-            }
+            return median && wrong == Vector256<byte>.Zero;
         }
 
-        // Copies a tile's R, G and B into three tight planes.
-        private static void Split(ReadOnlySpan<byte> rgba, int rowPitch, int x0, int y0, int tw, int th, byte[] planes)
-        {
-            int n = tw * th;
-            for (int y = 0; y < th; y++)
-            {
-                ReadOnlySpan<byte> row = rgba.Slice((y0 + y) * rowPitch + x0 * 4, tw * 4);
-                int o = y * tw;
-                for (int x = 0; x < tw; x++)
-                {
-                    planes[o + x] = row[x * 4];
-                    planes[n + o + x] = row[x * 4 + 1];
-                    planes[2 * n + o + x] = row[x * 4 + 2];
-                }
-            }
-        }
-
-        // Quantises one plane in place, as the decoder will reconstruct it, and lists its symbols:
-        // bits 0-9 the symbol, bits 10+ a run's extra bits.
-        private static int PlaneSymbols(byte[] planes, int start, int tw, int th, uint[] symbols)
-        {
-            int count = 0, zeros = 0;
-            for (int y = 0; y < th; y++)
-            {
-                int o = start + y * tw;
-                for (int x = 0; x < tw; x++)
-                {
-                    int pred = y == 0 ? (x == 0 ? 0 : planes[o + x - 1]) : (x == 0 ? planes[o - tw] : Med(planes[o + x - 1], planes[o + x - tw], planes[o + x - tw - 1]));
-                    int diff = planes[o + x] - pred;
-                    int e = diff >= 0 ? (diff + Near) / Step : -((-diff + Near) / Step);
-                    int v = pred + e * Step;
-                    planes[o + x] = (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
-                    if (e == 0)
-                    {
-                        zeros++;
-                        continue;
-                    }
-                    if (zeros > 0)
-                    {
-                        symbols[count++] = Run(zeros);
-                        zeros = 0;
-                    }
-                    symbols[count++] = (uint)((e << 1) ^ (e >> 31));
-                }
-            }
-            if (zeros > 0) symbols[count++] = Run(zeros);
-            return count;
-        }
-
-        private static uint Run(int length)
-        {
-            int k = BitOperations.Log2((uint)length);
-            return (uint)(RunBase + k) | (uint)(length - (1 << k)) << 10;
-        }
-
+        // Every byte over three, to the nearest.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Put(byte[] stream, ref int at, ref ulong acc, ref int bits, uint value, int length)
+        private static Vector256<byte> Third(Vector256<byte> v)
         {
-            acc = acc << length | value;
-            bits += length;
-            while (bits >= 8)
-            {
-                bits -= 8;
-                stream[at++] = (byte)(acc >> bits);
-            }
+            Vector256<short> third = Vector256.Create((short)10923);
+            Vector256<short> even = Avx2.MultiplyHighRoundScale(v.AsInt16() & Vector256.Create((short)255), third);
+            Vector256<short> odd = Avx2.MultiplyHighRoundScale(Avx2.ShiftRightLogical(v.AsInt16(), 8), third);
+            return (even | Avx2.ShiftLeftLogical(odd, 8)).AsByte();
         }
+
+        // The texels of a row's next 64 whose residual is not zero, one bit each.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong NonZero(byte* row, int left)
+        {
+            uint low = Vector256.Equals(Vector256.Load(row), Vector256<byte>.Zero).ExtractMostSignificantBits();
+            uint high = Vector256.Equals(Vector256.Load(row + 32), Vector256<byte>.Zero).ExtractMostSignificantBits();
+            ulong mask = ~(low | (ulong)high << 32);
+            return left < 64 ? mask & ((1UL << left) - 1) : mask;
+        }
+
+        // Counts a plane's residuals by their byte and the zero runs before them by bit length; a run of none lands in slot 256.
+        private static void CountPlane(byte* row, int tw, int th, int* counts)
+        {
+            int next = 0;
+            for (int y = 0; y < th; y++, row += WorkStride)
+                for (int x = 0; x < tw; x += 64)
+                    for (ulong mask = NonZero(row + x, tw - x); mask != 0; mask &= mask - 1)
+                    {
+                        int column = x + BitOperations.TrailingZeroCount(mask), at = y * tw + column;
+                        counts[256 + 32 - BitOperations.LeadingZeroCount((uint)(at - next))]++;
+                        counts[row[column]]++;
+                        next = at + 1;
+                    }
+            counts[256 + 32 - BitOperations.LeadingZeroCount((uint)(tw * th - next))]++;
+        }
+
+        // Writes a plane's symbols, every literal with the run before it; an entry is the bits to add the run to, and their number.
+        private static byte* WritePlane(byte* row, int tw, int th, ulong* entries, byte* at, ref ulong acc, ref int held)
+        {
+            ulong buffer = acc;
+            int bits = held, next = 0;
+            for (int y = 0; y < th; y++, row += WorkStride)
+                for (int x = 0; x < tw; x += 64)
+                    for (ulong mask = NonZero(row + x, tw - x); mask != 0; mask &= mask - 1)
+                    {
+                        int column = x + BitOperations.TrailingZeroCount(mask), texel = y * tw + column;
+                        uint run = (uint)(texel - next);
+                        next = texel + 1;
+                        ulong zeros = entries[256 + 32 - BitOperations.LeadingZeroCount(run)], literal = entries[row[column]];
+                        int literalBits = (int)(literal >> 32), added = (int)(zeros >> 32) + literalBits;
+                        buffer = buffer << added | (ulong)((uint)zeros + run) << literalBits | (uint)literal;
+                        bits += added;
+                        Unsafe.WriteUnaligned(at, BinaryPrimitives.ReverseEndianness(buffer << (64 - bits)));
+                        at += bits >> 3;
+                        bits &= 7;
+                    }
+            uint rest = (uint)(tw * th - next);
+            if (rest > 0)
+            {
+                ulong zeros = entries[256 + 32 - BitOperations.LeadingZeroCount(rest)];
+                buffer = buffer << (int)(zeros >> 32) | ((uint)zeros + rest);
+                bits += (int)(zeros >> 32);
+                Unsafe.WriteUnaligned(at, BinaryPrimitives.ReverseEndianness(buffer << (64 - bits)));
+                at += bits >> 3;
+                bits &= 7;
+            }
+            acc = buffer;
+            held = bits;
+            return at;
+        }
+
+        // One plane's code lengths and write entries from its counts; returns the bits its symbols take.
+        private static long BuildCode(ReadOnlySpan<int> counts, Span<byte> lengths, Span<ulong> entries)
+        {
+            Span<int> perSymbol = stackalloc int[Alphabet];
+            Span<uint> codes = stackalloc uint[Alphabet];
+            perSymbol.Clear();
+            for (int i = 0; i < Slots; i++)
+                if (i != 256) perSymbol[SymbolOf(i)] += counts[i];
+            BuildLengths(perSymbol, lengths);
+            Canonical(lengths, codes);
+            long bits = 0;
+            for (int i = 0; i < Slots; i++)
+            {
+                if (i == 256 || counts[i] == 0) continue;
+                int symbol = SymbolOf(i), extra = Math.Max(0, i - 257), length = lengths[symbol] + extra;
+                uint first = i > 256 ? 1u << extra : 0;
+                entries[i] = (ulong)length << 32 | (codes[symbol] << extra) - first;
+                bits += (long)length * counts[i];
+            }
+            return bits;
+        }
+
+        // A slot is a residual's byte, or 256 plus a run's bit length.
+        private static int SymbolOf(int slot) => slot > 256 ? RunBase + slot - 257 : (sbyte)slot << 1 ^ (sbyte)slot >> 31;
 
         // Huffman code lengths capped at CodeBits; counts are halved until the tree fits.
         private static void BuildLengths(ReadOnlySpan<int> counts, Span<byte> lengths)

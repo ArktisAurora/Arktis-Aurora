@@ -3,6 +3,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Arctis.Imaging
 {
@@ -10,6 +13,7 @@ namespace Arctis.Imaging
     internal static class BmpEncoder
     {
         private const uint Rgb = 0, Rle8 = 1, Rle4 = 2, BitFields = 3, AlphaBitFields = 6;
+        private const int PaletteSlots = 2048, PaletteShift = 21;
         private const int PixelsPerMetre = 3780, BlockBytes = 1 << 18;
         private const uint SrgbSpace = 0x73524742, ImagesIntent = 4;
 
@@ -22,10 +26,8 @@ namespace Arctis.Imaging
 
         private static void Write(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in BmpSettings settings, bool fileHeader, bool icon)
         {
-            BmpPixelFormat format = settings.Format;
-            BmpHeader version = settings.Header;
-            if (version == BmpHeader.Core && (width > 65535 || height > 65535)) throw new ArgumentException($"a core header holds at most 65535 pixels a side, not {width}x{height}");
-            int bits = format switch
+            if (settings.Header == BmpHeader.Core && (width > 65535 || height > 65535)) throw new ArgumentException($"a core header holds at most 65535 pixels a side, not {width}x{height}");
+            int bits = settings.Format switch
             {
                 BmpPixelFormat.Indexed1 => 1,
                 BmpPixelFormat.Indexed4 => 4,
@@ -34,8 +36,148 @@ namespace Arctis.Imaging
                 BmpPixelFormat.Xrgb32 or BmpPixelFormat.Argb32 => 32,
                 _ => 16
             };
-            Masks(format, out uint rMask, out uint gMask, out uint bMask, out uint aMask);
+            long stride = ((long)width * bits + 31) / 32 * 4, maskStride = icon ? ((long)width + 31) / 32 * 4 : 0;
+            long dataLength = (stride + maskStride) * height;
+            int storedHeight = icon ? height * 2 : settings.TopDown ? -height : height, blockRows = settings.TopDown ? 1 : (int)Math.Min(height, Math.Max(1, BlockBytes / stride));
+            if (settings.IsIndexed) WriteIndexed(pixels, width, height, pitch, layout, output, settings, fileHeader, bits, storedHeight, dataLength, (int)stride, blockRows);
+            else WriteDirect(pixels, width, height, pitch, layout, output, settings, fileHeader, bits, storedHeight, dataLength, (int)stride, blockRows);
+            if (icon) WriteMask(pixels, width, height, pitch, layout, output, (int)maskStride);
+        }
+
+        // Header, colour table and index rows, packed or as RLE.
+        private static void WriteIndexed(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in BmpSettings settings, bool fileHeader, int bits, int storedHeight, long dataLength, int stride, int blockRows)
+        {
+            Span<uint> palette = stackalloc uint[256];
+            int colours;
             bool rle = settings.Compression == BmpCompression.Rle;
+            byte[] indices = ArrayPool<byte>.Shared.Rent(checked(width * height));
+            byte[]? data = null, repeats = null;
+            try
+            {
+                if (layout == PixelLayout.R8 && bits == 8)
+                {
+                    for (int i = 0; i < 256; i++) palette[i] = (uint)i * 0x010101u | 0xFF000000u;
+                    colours = 256;
+                    for (int y = 0; y < height; y++) pixels.Slice(y * pitch, width).CopyTo(indices.AsSpan(y * width));
+                }
+                else colours = BuildPalette(pixels, width, height, pitch, layout, false, palette.Slice(0, 1 << bits), indices);
+                if (settings.Header == BmpHeader.Core)
+                {
+                    palette.Slice(colours, (1 << bits) - colours).Clear();
+                    colours = 1 << bits;
+                }
+
+                if (rle)
+                {
+                    data = ArrayPool<byte>.Shared.Rent(checked(height * (2 * width + 2) + 2));
+                    repeats = ArrayPool<byte>.Shared.Rent(width / 8 + TgaEncoder.Slack);
+                    dataLength = EncodeRle(indices, width, height, bits == 4, repeats, data);
+                }
+                WriteHeader(output, settings, width, storedHeight, bits, fileHeader, dataLength, colours);
+                WritePalette(output, palette.Slice(0, colours), settings.Header == BmpHeader.Core ? 3 : 4);
+                if (rle)
+                {
+                    output.Write(data!, 0, (int)dataLength);
+                    return;
+                }
+
+                // bottom-up files mirror the rows inside each block
+                data = ArrayPool<byte>.Shared.Rent(blockRows * stride);
+                for (int stored = 0; stored < height; stored += blockRows)
+                {
+                    int rows = Math.Min(blockRows, height - stored), top = settings.TopDown ? stored : height - stored - rows;
+                    for (int j = 0; j < rows; j++)
+                    {
+                        ReadOnlySpan<byte> index = indices.AsSpan((top + j) * width, width);
+                        Span<byte> dst = data.AsSpan((rows - 1 - j) * stride, stride);
+                        dst.Slice(stride - 4).Clear();
+                        if (bits == 8) index.CopyTo(dst);
+                        else if (bits == 4) PackNibbles(index, dst);
+                        else PackBits(index, dst);
+                    }
+                    output.Write(data, 0, rows * stride);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(indices);
+                if (data != null) ArrayPool<byte>.Shared.Return(data);
+                if (repeats != null) ArrayPool<byte>.Shared.Return(repeats);
+            }
+        }
+
+        // Header and 16, 24 or 32-bit rows; each block of source rows is read top to bottom, and bottom-up files mirror
+        // the rows inside it.
+        private static void WriteDirect(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in BmpSettings settings, bool fileHeader, int bits, int storedHeight, long dataLength, int stride, int blockRows)
+        {
+            Masks(settings.Format, out uint r, out uint g, out uint b, out uint a);
+            byte[]? rgba = layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8 ? null : ArrayPool<byte>.Shared.Rent(width * 4);
+            byte[] block = ArrayPool<byte>.Shared.Rent(blockRows * stride);
+            try
+            {
+                WriteHeader(output, settings, width, storedHeight, bits, fileHeader, dataLength, 0);
+                for (int stored = 0; stored < height; stored += blockRows)
+                {
+                    int rows = Math.Min(blockRows, height - stored), top = settings.TopDown ? stored : height - stored - rows;
+                    for (int j = 0; j < rows; j++)
+                    {
+                        ReadOnlySpan<byte> src = pixels.Slice((top + j) * pitch);
+                        Span<byte> dst = block.AsSpan((rows - 1 - j) * stride, stride);
+                        PixelLayout from = layout;
+                        if (rgba != null)
+                        {
+                            PixelRows.ToRgba(src, rgba, width, layout);
+                            src = rgba;
+                            from = PixelLayout.RGBA8;
+                        }
+                        if (bits == 32)
+                        {
+                            if (from == PixelLayout.BGRA8) src.Slice(0, width * 4).CopyTo(dst);
+                            else ImageOps.CopySwizzled(src.Slice(0, width * 4), dst);
+                            if (a == 0) PixelRows.ClearAlpha(dst, width);
+                            continue;
+                        }
+                        dst.Slice(stride - 4).Clear();
+                        if (bits == 24) PixelRows.ToBgr(src, dst, width, from);
+                        else PixelRows.ToBitFields(src, dst, width, from, r, g, b, a);
+                    }
+                    output.Write(block, 0, rows * stride);
+                }
+            }
+            finally
+            {
+                if (rgba != null) ArrayPool<byte>.Shared.Return(rgba);
+                ArrayPool<byte>.Shared.Return(block);
+            }
+        }
+
+        // An icon's AND mask, bottom-up: a set bit for every pixel of alpha 0.
+        private static void WriteMask(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, int stride)
+        {
+            int bpp = layout == PixelLayout.R8 ? 1 : layout == PixelLayout.RG8 ? 2 : 4;
+            byte[] clear = ArrayPool<byte>.Shared.Rent(width);
+            byte[] mask = ArrayPool<byte>.Shared.Rent(stride * height);
+            try
+            {
+                Array.Clear(mask, 0, stride * height);
+                for (int y = 0; y < height && bpp > 1; y++)
+                {
+                    ReadOnlySpan<byte> alpha = pixels.Slice(y * pitch + bpp - 1);
+                    for (int x = 0; x < width; x++) clear[x] = alpha[x * bpp] == 0 ? (byte)1 : (byte)0;
+                    PackBits(clear.AsSpan(0, width), mask.AsSpan((height - 1 - y) * stride, stride));
+                }
+                output.Write(mask, 0, stride * height);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(clear);
+                ArrayPool<byte>.Shared.Return(mask);
+            }
+        }
+
+        // Every header the settings ask for; height is negative for top-down rows, doubled for an icon.
+        private static void WriteHeader(Stream output, in BmpSettings settings, int width, int height, int bits, bool fileHeader, long dataLength, int colours)
+        {
             uint compression = settings.Compression switch
             {
                 BmpCompression.Rle => bits == 8 ? Rle8 : Rle4,
@@ -43,233 +185,121 @@ namespace Arctis.Imaging
                 BmpCompression.AlphaBitFields => AlphaBitFields,
                 _ => Rgb
             };
-            int headerSize = version switch
+            int headerSize = settings.Header switch
             {
                 BmpHeader.Core => 12,
                 BmpHeader.V4 => 108,
                 BmpHeader.V5 => 124,
                 _ => 40
             };
-            int masksAfter = version != BmpHeader.Info ? 0 : compression == BitFields ? 12 : compression == AlphaBitFields ? 16 : 0;
-            long stride = ((long)width * bits + 31) / 32 * 4, maskStride = icon ? ((long)width + 31) / 32 * 4 : 0;
+            int masksAfter = settings.Header != BmpHeader.Info ? 0 : compression == BitFields ? 12 : compression == AlphaBitFields ? 16 : 0;
+            long offset = headerSize + masksAfter + colours * (settings.Header == BmpHeader.Core ? 3 : 4);
+            if ((fileHeader ? 14 : 0) + offset + dataLength > uint.MaxValue) throw new ArgumentException($"a {width}x{Math.Abs(height)} bitmap is larger than 4 GB");
+            Masks(settings.Format, out uint rMask, out uint gMask, out uint bMask, out uint aMask);
 
-            Span<uint> palette = stackalloc uint[256];
-            int colours = 0;
-            byte[]? indices = settings.IsIndexed ? ArrayPool<byte>.Shared.Rent(checked(width * height)) : null;
-            byte[]? encoded = null;
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
-            byte[] line = ArrayPool<byte>.Shared.Rent((int)Math.Max(stride, maskStride));
-            byte[]? mask = icon ? ArrayPool<byte>.Shared.Rent(checked((int)maskStride * height)) : null;
-            try
+            Span<byte> head = stackalloc byte[14 + 124 + 16];
+            head.Clear();
+            int at = 0;
+            if (fileHeader)
             {
-                if (indices != null)
-                {
-                    if (layout == PixelLayout.R8 && bits == 8)
-                    {
-                        for (int i = 0; i < 256; i++) palette[i] = (uint)i * 0x010101u | 0xFF000000u;
-                        colours = 256;
-                        for (int y = 0; y < height; y++) pixels.Slice(y * pitch, width).CopyTo(indices.AsSpan(y * width));
-                    }
-                    else colours = BuildPalette(pixels, width, height, pitch, layout, false, palette.Slice(0, 1 << bits), indices);
-                    if (version == BmpHeader.Core)
-                    {
-                        palette.Slice(colours, (1 << bits) - colours).Clear();
-                        colours = 1 << bits;
-                    }
-                }
-
-                long dataLength;
-                if (rle)
-                {
-                    encoded = ArrayPool<byte>.Shared.Rent(checked(height * (2 * width + 2) + 2));
-                    dataLength = EncodeRle(indices, width, height, bits == 4, encoded);
-                }
-                else dataLength = (stride + maskStride) * height;
-                int entryBytes = version == BmpHeader.Core ? 3 : 4;
-                long offset = headerSize + masksAfter + (long)colours * entryBytes;
-                if ((fileHeader ? 14 : 0) + offset + dataLength > uint.MaxValue) throw new ArgumentException($"a {width}x{height} bitmap is larger than 4 GB");
-
-                Span<byte> head = stackalloc byte[14 + 124 + 16];
-                head.Clear();
-                int at = 0;
-                if (fileHeader)
-                {
-                    head[0] = (byte)'B';
-                    head[1] = (byte)'M';
-                    BinaryPrimitives.WriteUInt32LittleEndian(head.Slice(2), (uint)(14 + offset + dataLength));
-                    BinaryPrimitives.WriteUInt32LittleEndian(head.Slice(10), (uint)(14 + offset));
-                    at = 14;
-                }
-                Span<byte> h = head.Slice(at);
-                BinaryPrimitives.WriteInt32LittleEndian(h, headerSize);
-                if (version == BmpHeader.Core)
-                {
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(4), (ushort)width);
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(6), (ushort)height);
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(8), 1);
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(10), (ushort)bits);
-                }
-                else
-                {
-                    BinaryPrimitives.WriteInt32LittleEndian(h.Slice(4), width);
-                    BinaryPrimitives.WriteInt32LittleEndian(h.Slice(8), icon ? height * 2 : settings.TopDown ? -height : height);
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(12), 1);
-                    BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(14), (ushort)bits);
-                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(16), compression);
-                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(20), (uint)dataLength);
-                    BinaryPrimitives.WriteInt32LittleEndian(h.Slice(24), PixelsPerMetre);
-                    BinaryPrimitives.WriteInt32LittleEndian(h.Slice(28), PixelsPerMetre);
-                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(32), (uint)colours);
-                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(36), (uint)colours);
-                    if (version != BmpHeader.Info || masksAfter > 0)
-                    {
-                        BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(40), rMask);
-                        BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(44), gMask);
-                        BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(48), bMask);
-                        BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(52), aMask);
-                    }
-                    if (version != BmpHeader.Info) BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(56), SrgbSpace);
-                    if (version == BmpHeader.V5) BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(108), ImagesIntent);
-                }
-                output.Write(head.Slice(0, at + headerSize + masksAfter));
-
-                if (colours > 0)
-                {
-                    Span<byte> entries = stackalloc byte[1024];
-                    for (int i = 0; i < colours; i++)
-                    {
-                        uint c = palette[i];
-                        entries[i * entryBytes] = (byte)(c >> 16);
-                        entries[i * entryBytes + 1] = (byte)(c >> 8);
-                        entries[i * entryBytes + 2] = (byte)c;
-                        if (entryBytes == 4) entries[i * entryBytes + 3] = 0;
-                    }
-                    output.Write(entries.Slice(0, colours * entryBytes));
-                }
-
-                if (rle)
-                {
-                    output.Write(encoded!, 0, (int)dataLength);
-                    return;
-                }
-                if (mask != null) Array.Clear(mask, 0, (int)maskStride * height);
-                Channel r = new Channel(rMask), g = new Channel(gMask), b = new Channel(bMask), a = new Channel(aMask);
-                bool direct = indices == null && !icon && (bits == 24 || bits == 32) && (layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8);
-                if (direct && !settings.TopDown) WriteBottomUp(pixels, width, height, pitch, layout, bits, aMask == 0, (int)stride, output);
-                else for (int row = 0; row < height; row++)
-                {
-                    int y = settings.TopDown ? row : height - 1 - row;
-                    Span<byte> dst = line.AsSpan(0, (int)stride);
-                    if (direct)
-                    {
-                        WriteDirect(pixels.Slice(y * pitch), dst, width, layout, bits, aMask == 0);
-                        output.Write(dst);
-                        continue;
-                    }
-                    dst.Clear();
-                    if (indices != null)
-                    {
-                        ReadOnlySpan<byte> index = indices.AsSpan(y * width, width);
-                        if (bits == 8) index.CopyTo(dst);
-                        else
-                            for (int x = 0; x < width; x++)
-                                dst[x * bits >> 3] |= (byte)(index[x] << (8 - bits - (x * bits & 7)));
-                    }
-                    if (indices == null || icon) PixelRows.ToRgba(pixels.Slice(y * pitch), rgba, width, layout);
-                    if (indices == null)
-                    {
-                        switch (bits)
-                        {
-                            case 24:
-                                for (int x = 0; x < width; x++)
-                                {
-                                    dst[x * 3] = rgba[x * 4 + 2];
-                                    dst[x * 3 + 1] = rgba[x * 4 + 1];
-                                    dst[x * 3 + 2] = rgba[x * 4];
-                                }
-                                break;
-                            case 32:
-                                ImageOps.CopySwizzled(rgba.AsSpan(0, width * 4), dst);
-                                if (aMask == 0)
-                                    for (int x = 0; x < width; x++) dst[x * 4 + 3] = 0;
-                                break;
-                            default:
-                                for (int x = 0; x < width; x++)
-                                {
-                                    uint v = r.Pack(rgba[x * 4]) | g.Pack(rgba[x * 4 + 1]) | b.Pack(rgba[x * 4 + 2]) | a.Pack(rgba[x * 4 + 3]);
-                                    BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(x * 2), (ushort)v);
-                                }
-                                break;
-                        }
-                    }
-                    if (mask != null)
-                    {
-                        Span<byte> bitsRow = mask.AsSpan(row * (int)maskStride, (int)maskStride);
-                        for (int x = 0; x < width; x++)
-                            if (rgba[x * 4 + 3] == 0) bitsRow[x >> 3] |= (byte)(0x80 >> (x & 7));
-                    }
-                    output.Write(dst);
-                }
-                if (mask != null) output.Write(mask, 0, (int)maskStride * height);
+                head[0] = (byte)'B';
+                head[1] = (byte)'M';
+                BinaryPrimitives.WriteUInt32LittleEndian(head.Slice(2), (uint)(14 + offset + dataLength));
+                BinaryPrimitives.WriteUInt32LittleEndian(head.Slice(10), (uint)(14 + offset));
+                at = 14;
             }
-            finally
+            Span<byte> h = head.Slice(at);
+            BinaryPrimitives.WriteInt32LittleEndian(h, headerSize);
+            if (settings.Header == BmpHeader.Core)
             {
-                if (indices != null) ArrayPool<byte>.Shared.Return(indices);
-                if (encoded != null) ArrayPool<byte>.Shared.Return(encoded);
-                if (mask != null) ArrayPool<byte>.Shared.Return(mask);
-                ArrayPool<byte>.Shared.Return(rgba);
-                ArrayPool<byte>.Shared.Return(line);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(4), (ushort)width);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(6), (ushort)height);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(8), 1);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(10), (ushort)bits);
             }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(h.Slice(4), width);
+                BinaryPrimitives.WriteInt32LittleEndian(h.Slice(8), height);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(12), 1);
+                BinaryPrimitives.WriteUInt16LittleEndian(h.Slice(14), (ushort)bits);
+                BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(16), compression);
+                BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(20), (uint)dataLength);
+                BinaryPrimitives.WriteInt32LittleEndian(h.Slice(24), PixelsPerMetre);
+                BinaryPrimitives.WriteInt32LittleEndian(h.Slice(28), PixelsPerMetre);
+                BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(32), (uint)colours);
+                BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(36), (uint)colours);
+                if (settings.Header != BmpHeader.Info || masksAfter > 0)
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(40), rMask);
+                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(44), gMask);
+                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(48), bMask);
+                    BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(52), aMask);
+                }
+                if (settings.Header != BmpHeader.Info) BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(56), SrgbSpace);
+                if (settings.Header == BmpHeader.V5) BinaryPrimitives.WriteUInt32LittleEndian(h.Slice(108), ImagesIntent);
+            }
+            output.Write(head.Slice(0, at + headerSize + masksAfter));
         }
 
-        // Direct rows bottom-up: each block of source rows is read top to bottom into mirrored slots, then written at once.
-        private static void WriteBottomUp(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, int bits, bool noAlpha, int stride, Stream output)
+        // The colour table: B,G,R and a zero byte, or B,G,R alone after a core header.
+        private static void WritePalette(Stream output, ReadOnlySpan<uint> palette, int entryBytes)
         {
-            int rows = Math.Max(1, BlockBytes / stride);
-            byte[] block = ArrayPool<byte>.Shared.Rent(rows * stride);
-            try
+            Span<byte> entries = stackalloc byte[1024];
+            for (int i = 0; i < palette.Length; i++)
             {
-                for (int end = height; end > 0; end -= rows)
-                {
-                    int n = Math.Min(rows, end);
-                    for (int j = 0; j < n; j++)
-                        WriteDirect(pixels.Slice((end - n + j) * pitch), block.AsSpan((n - 1 - j) * stride, stride), width, layout, bits, noAlpha);
-                    output.Write(block, 0, n * stride);
-                }
+                uint c = palette[i];
+                entries[i * entryBytes] = (byte)(c >> 16);
+                entries[i * entryBytes + 1] = (byte)(c >> 8);
+                entries[i * entryBytes + 2] = (byte)c;
+                if (entryBytes == 4) entries[i * entryBytes + 3] = 0;
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(block);
-            }
+            output.Write(entries.Slice(0, palette.Length * entryBytes));
         }
 
-        // One 24 or 32-bit row converted straight from an RGBA8 or BGRA8 source, padding cleared.
-        private static void WriteDirect(ReadOnlySpan<byte> src, Span<byte> dst, int width, PixelLayout layout, int bits, bool noAlpha)
+        // Two 4-bit indices a byte, the first in the high half; an odd last one is followed by 0.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PackNibbles(ReadOnlySpan<byte> index, Span<byte> dst)
         {
-            if (bits == 24)
+            int x = 0;
+            for (; x + 8 <= index.Length; x += 8)
             {
-                PixelRows.ToBgr(src, dst, width, layout);
-                dst.Slice(width * 3).Clear();
-                return;
+                ulong v = BinaryPrimitives.ReadUInt64LittleEndian(index.Slice(x));
+                v = (v << 4 | v >> 8) & 0x00FF00FF00FF00FF;
+                v = (v | v >> 8) & 0x0000FFFF0000FFFF;
+                BinaryPrimitives.WriteUInt32LittleEndian(dst.Slice(x >> 1), (uint)(v | v >> 16));
             }
-            if (layout == PixelLayout.BGRA8) src.Slice(0, width * 4).CopyTo(dst);
-            else ImageOps.CopySwizzled(src.Slice(0, width * 4), dst);
-            if (noAlpha)
-                for (int x = 0; x < width; x++) dst[x * 4 + 3] = 0;
+            for (; x < index.Length; x += 2) dst[x >> 1] = (byte)(index[x] << 4 | (x + 1 < index.Length ? index[x + 1] : 0));
+        }
+
+        // Eight 1-bit indices a byte, the first in the top bit.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void PackBits(ReadOnlySpan<byte> index, Span<byte> dst)
+        {
+            int x = 0;
+            for (; x + 8 <= index.Length; x += 8) dst[x >> 3] = (byte)(BinaryPrimitives.ReadUInt64LittleEndian(index.Slice(x)) * 0x8040201008040201 >> 56);
+            if (x == index.Length) return;
+            uint last = 0;
+            for (int i = x; i < index.Length; i++) last |= (uint)index[i] << 7 - (i & 7);
+            dst[x >> 3] = (byte)last;
         }
 
         // An exact palette of the image's colours in first-seen order, and each pixel's index; alpha is forced opaque
         // unless kept. Throws when the image has more colours than the palette holds.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int BuildPalette(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, bool keepAlpha, Span<uint> palette, Span<byte> indices)
         {
-            Span<short> table = stackalloc short[512];
-            table.Clear();
             uint opaque = keepAlpha ? 0u : 0xFF000000u;
             byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
+            byte[] table = ArrayPool<byte>.Shared.Rent(PaletteSlots * 8);
+            table.AsSpan(0, PaletteSlots * 8).Clear();
             try
             {
-                int count = 0, lastIndex = -1;
-                uint last = 0;
+                // a slot holds a colour in its high half and its index + 256 in the low, or 0
+                ref ulong t = ref Unsafe.As<byte, ulong>(ref MemoryMarshal.GetArrayDataReference(table));
+                int count = 0;
+                uint c = 0;
+                ulong index = 256;
                 for (int y = 0; y < height; y++)
                 {
                     ReadOnlySpan<byte> row = pixels.Slice(y * pitch);
@@ -278,86 +308,102 @@ namespace Arctis.Imaging
                         PixelRows.ToRgba(row, rgba, width, layout);
                         row = rgba;
                     }
-                    Span<byte> rowIndices = indices.Slice(y * width, width);
-                    for (int x = 0; x < width; x++)
+                    ref uint s = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(row.Slice(0, width * 4)));
+                    ref byte d = ref MemoryMarshal.GetReference(indices.Slice(y * width, width));
+                    int x = 0;
+                    while (x < width)
                     {
-                        uint c = BinaryPrimitives.ReadUInt32LittleEndian(row.Slice(x * 4)) | opaque;
-                        if (c != last || lastIndex < 0)
+                        int end = Math.Min(x + 8, width);
+                        if (Vector128.IsHardwareAccelerated && end - x == 8 && index < 256)
                         {
-                            int slot = (int)((c * 0x9E3779B1u) >> 23);
-                            while (true)
+                            Vector128<uint> alpha = Vector128.Create(opaque), last = Vector128.Create(c);
+                            if (((Vector128.LoadUnsafe(ref s, (nuint)x) | alpha) ^ last | (Vector128.LoadUnsafe(ref s, (nuint)x + 4) | alpha) ^ last) == Vector128<uint>.Zero)
                             {
-                                int entry = table[slot];
-                                if (entry == 0)
-                                {
-                                    if (count == palette.Length) throw new ArgumentException($"the image has more than {palette.Length} colours, the most an exact palette of this format holds");
-                                    palette[count] = c;
-                                    table[slot] = (short)++count;
-                                    lastIndex = count - 1;
-                                    break;
-                                }
-                                if (palette[entry - 1] == c)
-                                {
-                                    lastIndex = entry - 1;
-                                    break;
-                                }
-                                slot = (slot + 1) & 511;
+                                Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x), index * 0x0101010101010101);
+                                x = end;
+                                continue;
                             }
-                            last = c;
                         }
-                        rowIndices[x] = (byte)lastIndex;
+                        for (; x < end; x++)
+                        {
+                            c = Unsafe.Add(ref s, x) | opaque;
+                            ulong key = (ulong)c << 32 | 256;
+                            uint slot = c * 0x9E3779B1u >> PaletteShift;
+                            while ((index = Unsafe.Add(ref t, slot) - key) > 255)
+                            {
+                                if (Unsafe.Add(ref t, slot) != 0)
+                                {
+                                    slot = slot + 1 & PaletteSlots - 1;
+                                    continue;
+                                }
+                                if (count == palette.Length) throw new ArgumentException($"the image has more than {palette.Length} colours, the most an exact palette of this format holds");
+                                Unsafe.Add(ref t, slot) = key | (uint)count;
+                                palette[count++] = c;
+                            }
+                            Unsafe.Add(ref d, x) = (byte)index;
+                        }
                     }
                 }
                 return count;
             }
             finally
             {
+                ArrayPool<byte>.Shared.Return(table);
                 ArrayPool<byte>.Shared.Return(rgba);
             }
         }
 
         // RLE8 or RLE4 rows bottom-up: runs of 2 or more, literals of 3 or more, single pixels as runs of 1; an end of
         // line after every row and an end of bitmap.
-        private static int EncodeRle(ReadOnlySpan<byte> indices, int width, int height, bool four, Span<byte> dst)
+        private static int EncodeRle(ReadOnlySpan<byte> indices, int width, int height, bool four, Span<byte> repeats, Span<byte> dst)
         {
+            ref byte m = ref MemoryMarshal.GetReference(repeats);
             int at = 0;
             for (int row = 0; row < height; row++)
             {
                 ReadOnlySpan<byte> index = indices.Slice((height - 1 - row) * width, width);
+                TgaEncoder.FindRepeats<byte>(index, width, byte.MaxValue, repeats);
                 int x = 0;
                 while (x < width)
                 {
-                    int run = RunAt(index, x, 255);
-                    if (run >= 2)
+                    // a load at bit x holds at least 57 bits; a string of equal bits longer than that is counted load by load
+                    ulong bits = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref m, x >> 3)) >> (x & 7);
+                    uint v = index[x];
+                    if ((bits & 1) != 0)
                     {
-                        dst[at++] = (byte)run;
-                        dst[at++] = four ? (byte)(index[x] << 4 | index[x]) : index[x];
+                        int run = BitOperations.TrailingZeroCount(~bits | 1UL << 57);
+                        for (int more = run; more == 57 && run < 254; run += more)
+                            more = BitOperations.TrailingZeroCount(~(Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref m, x + run >> 3)) >> (x + run & 7)) | 1UL << 57);
+                        run = Math.Min(run, 254) + 1;
+                        BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(at), (ushort)((uint)run | (four ? v * 17 : v) << 8));
+                        at += 2;
                         x += run;
                         continue;
                     }
-                    int start = x;
-                    while (x < width && x - start < 255 && RunAt(index, x, 3) < 3) x++;
-                    int n = x - start;
+
+                    // literals end where two equal pairs in a row start a run of 3
+                    int n = BitOperations.TrailingZeroCount(bits & bits >> 1 | 1UL << 56);
+                    for (int more = n; more == 56 && n < 255; n += more)
+                    {
+                        bits = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref m, x + n >> 3)) >> (x + n & 7);
+                        more = BitOperations.TrailingZeroCount(bits & bits >> 1 | 1UL << 56);
+                    }
+                    n = Math.Min(n, Math.Min(255, width - x));
                     if (n < 3)
                     {
-                        for (int i = start; i < x; i++)
-                        {
-                            dst[at++] = 1;
-                            dst[at++] = four ? (byte)(index[i] << 4) : index[i];
-                        }
+                        for (int i = 0; i < n; i++, at += 2)
+                            BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(at), (ushort)(1 | (uint)index[x + i] << (four ? 12 : 8)));
+                        x += n;
                         continue;
                     }
-                    dst[at++] = 0;
-                    dst[at++] = (byte)n;
+                    BinaryPrimitives.WriteUInt16LittleEndian(dst.Slice(at), (ushort)(n << 8));
+                    at += 2;
                     int bytes = four ? (n + 1) / 2 : n;
-                    if (four)
-                    {
-                        for (int i = 0; i < bytes; i++)
-                            dst[at + i] = (byte)(index[start + i * 2] << 4 | (i * 2 + 1 < n ? index[start + i * 2 + 1] : 0));
-                    }
-                    else index.Slice(start, n).CopyTo(dst.Slice(at));
+                    if (four) PackNibbles(index.Slice(x, n), dst.Slice(at));
+                    else index.Slice(x, n).CopyTo(dst.Slice(at));
                     at += bytes;
                     if ((bytes & 1) != 0) dst[at++] = 0;
+                    x += n;
                 }
                 dst[at++] = 0;
                 dst[at++] = 0;
@@ -365,14 +411,6 @@ namespace Arctis.Imaging
             dst[at++] = 0;
             dst[at++] = 1;
             return at;
-        }
-
-        // Pixels equal to index[x] from x on, at most cap.
-        private static int RunAt(ReadOnlySpan<byte> index, int x, int cap)
-        {
-            int n = 1;
-            while (x + n < index.Length && n < cap && index[x + n] == index[x]) n++;
-            return n;
         }
 
         private static void Masks(BmpPixelFormat format, out uint r, out uint g, out uint b, out uint a)
@@ -388,21 +426,6 @@ namespace Arctis.Imaging
                 case BmpPixelFormat.Argb32: r = 0x00FF0000; g = 0x0000FF00; b = 0x000000FF; a = 0xFF000000; break;
                 default: r = g = b = 0; break;
             }
-        }
-
-        // One 8-bit channel rounded to a bit field.
-        private readonly struct Channel
-        {
-            private readonly int shift;
-            private readonly int max;
-
-            public Channel(uint mask)
-            {
-                shift = mask == 0 ? 0 : BitOperations.TrailingZeroCount(mask);
-                max = (int)(mask >> shift);
-            }
-
-            public uint Pack(byte c) => (uint)((c * max + 127) / 255) << shift;
         }
     }
 }

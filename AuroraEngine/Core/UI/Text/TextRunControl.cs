@@ -930,7 +930,7 @@ namespace ArctisAurora.Core.UI.Text
                         float effectStart = started + (index - run.charStart) * stagger;
                         if (run.space != 0f || run.fill)
                         {
-                            UIEngine.recorder?.Glyph(font, run.face, ' ', run.fontSize, pen, baselineY, paint, clip);
+                            UIEngine.recorder?.Glyph(font, run.face, ' ', run.fontSize, pen, baselineY, paint, alpha, clip);
                             float advance = run.fill ? Stretch(line, index, run) : run.space;
                             if (run.fill && spans[segment.runIndex].leader != null)
                                 WriteLeaders(quads, spans[segment.runIndex], run, font, paint, alpha, pen, pen + advance, baselineY, z, clip, gradientRect);
@@ -1046,7 +1046,7 @@ namespace ArctisAurora.Core.UI.Text
             if (width <= 0f || height <= 0f) return;
             if (UIEngine.recorder != null)
             {
-                UIEngine.recorder.Rect(x, y, width, height, paint, clip);
+                UIEngine.recorder.Rect(x, y, width, height, paint, alpha, clip);
                 return;
             }
 
@@ -1072,7 +1072,7 @@ namespace ArctisAurora.Core.UI.Text
             if (picture == null || size.X <= 0f || size.Y <= 0f) return;
             if (UIEngine.recorder != null)
             {
-                UIEngine.recorder.Image(source, box, size, rotation, clip);
+                UIEngine.recorder.Image(source, box, size, rotation, alpha, clip);
                 return;
             }
 
@@ -1137,7 +1137,7 @@ namespace ArctisAurora.Core.UI.Text
             GlyphMetrics m = atlas.Metrics(glyph, face);
             if (UIEngine.recorder != null)
             {
-                UIEngine.recorder.Glyph(font, face, atlas.chars[index], size, penX, baselineY, paint, clip);
+                UIEngine.recorder.Glyph(font, face, atlas.chars[index], size, penX, baselineY, paint, alpha, clip);
                 return m.advanceWidth * size;
             }
 

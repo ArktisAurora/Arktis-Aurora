@@ -84,7 +84,7 @@ namespace ArctisAurora.Core.UI.Controls
             PaintRow(ref row);
             LayoutRect r = a.arranged;
             float w = r.width / cellScale, h = r.height / cellScale;
-            UIEngine.recorder.Icon(iconName, new LayoutRect(r.x + (r.width - w) * 0.5f, r.y + (r.height - h) * 0.5f, w, h), row.paint,
+            UIEngine.recorder.Icon(iconName, new LayoutRect(r.x + (r.width - w) * 0.5f, r.y + (r.height - h) * 0.5f, w, h), row.paint, row.alpha,
                 new Vector4(a.clip.x, a.clip.y, a.clip.Right, a.clip.Bottom));
         }
 

@@ -2,8 +2,10 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Arctis.Imaging
 {
@@ -12,6 +14,8 @@ namespace Arctis.Imaging
     {
         private const int Mapped = 1, TrueColour = 2, Grey = 3, RunLength = 8;
         private const int BlockBytes = 1 << 18;
+        // bytes past the end that a 64-byte copy or an 8-byte load may touch
+        internal const int Slack = 64;
 
         internal static void Encode(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in TgaSettings settings)
         {
@@ -35,15 +39,26 @@ namespace Arctis.Imaging
             bool rightToLeft = settings.Origin == TgaOrigin.BottomRight || settings.Origin == TgaOrigin.TopRight;
             bool topDown = settings.Origin == TgaOrigin.TopLeft || settings.Origin == TgaOrigin.TopRight;
 
+            // a direct row converts straight from the source, any other goes through RGBA8
+            bool colour = layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8;
+            bool direct = !indexed && !rightToLeft && (format switch
+            {
+                TgaPixelFormat.Grey8 => layout == PixelLayout.R8 || layout == PixelLayout.RGBA8,
+                TgaPixelFormat.GreyAlpha16 => layout == PixelLayout.RG8 || layout == PixelLayout.RGBA8,
+                _ => colour
+            });
+
             Span<uint> palette = stackalloc uint[256];
-            int colours = 0;
+            int colours = 0, rowBytes = width * bpp;
+            int blockRows = settings.Rle || topDown ? 1 : Math.Min(height, Math.Max(1, BlockBytes / rowBytes));
             byte[]? indices = indexed ? ArrayPool<byte>.Shared.Rent(checked(width * height)) : null;
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
-            uint[] values = ArrayPool<uint>.Shared.Rent(width);
-            byte[] line = ArrayPool<byte>.Shared.Rent(width * (bpp + 1) + 1);
+            byte[]? rgba = direct || indexed ? null : ArrayPool<byte>.Shared.Rent(width * 4);
+            byte[] block = ArrayPool<byte>.Shared.Rent(blockRows * rowBytes + Slack);
+            byte[]? packets = settings.Rle ? ArrayPool<byte>.Shared.Rent(rowBytes + width + Slack) : null;
+            byte[]? repeats = settings.Rle ? ArrayPool<byte>.Shared.Rent(width / 8 + Slack) : null;
             try
             {
-                if (indexed) colours = BmpEncoder.BuildPalette(pixels, width, height, pitch, layout, format == TgaPixelFormat.IndexedAlpha8, palette, indices);
+                if (indexed) colours = BuildPalette(pixels, width, height, pitch, layout, format == TgaPixelFormat.IndexedAlpha8, palette, indices);
                 int entryBytes = format == TgaPixelFormat.IndexedAlpha8 ? 4 : 3;
 
                 Span<byte> header = stackalloc byte[18];
@@ -71,52 +86,34 @@ namespace Arctis.Imaging
                     output.Write(map.Slice(0, colours * entryBytes));
                 }
 
-                bool colour = layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8;
-                bool direct = !indexed && !settings.Rle && !rightToLeft && (format switch
+                // each block of source rows is read top to bottom; bottom-up files mirror the rows inside it
+                for (int stored = 0; stored < height; stored += blockRows)
                 {
-                    TgaPixelFormat.Argb32 or TgaPixelFormat.Rgb24 => colour,
-                    TgaPixelFormat.Grey8 => colour || layout == PixelLayout.R8,
-                    TgaPixelFormat.GreyAlpha16 => layout == PixelLayout.RG8,
-                    _ => false
-                });
-                bool rleRow = settings.Rle && !indexed && !rightToLeft && (format == TgaPixelFormat.Argb32 || format == TgaPixelFormat.Rgb24 ? colour : format == TgaPixelFormat.Grey8 && layout == PixelLayout.R8);
-                Span<uint> row = values.AsSpan(0, width);
-                if (direct && !topDown) WriteBottomUp(pixels, width, height, pitch, layout, format, bpp, output);
-                else for (int stored = 0; stored < height; stored++)
-                {
-                    int y = topDown ? stored : height - 1 - stored;
-                    if (direct)
+                    int rows = Math.Min(blockRows, height - stored), top = topDown ? stored : height - stored - rows;
+                    for (int j = 0; j < rows; j++)
                     {
-                        WriteDirect(pixels.Slice(y * pitch), line, width, layout, format);
-                        output.Write(line, 0, width * bpp);
-                        continue;
-                    }
-                    if (rleRow)
-                    {
-                        output.Write(line, 0, WriteRunLength(RleRow(pixels.Slice(y * pitch), row, layout), bpp, line));
-                        continue;
-                    }
-                    if (!indexed) PixelRows.ToRgba(pixels.Slice(y * pitch), rgba, width, layout);
-                    for (int x = 0; x < width; x++)
-                    {
-                        int at = rightToLeft ? width - 1 - x : x;
-                        if (indices != null)
+                        int y = top + j;
+                        Span<byte> row = block.AsSpan((rows - 1 - j) * rowBytes);
+                        if (direct) Convert(pixels.Slice(y * pitch), row.Slice(0, rowBytes), width, layout, format);
+                        else if (indices != null)
                         {
-                            row[at] = indices[y * width + x];
-                            continue;
+                            indices.AsSpan(y * width, width).CopyTo(row);
+                            if (rightToLeft) row.Slice(0, width).Reverse();
                         }
-                        int r = rgba[x * 4], g = rgba[x * 4 + 1], b = rgba[x * 4 + 2], a = rgba[x * 4 + 3];
-                        row[at] = format switch
+                        else
                         {
-                            TgaPixelFormat.Grey8 => PixelRows.Luma(r, g, b),
-                            TgaPixelFormat.GreyAlpha16 => PixelRows.Luma(r, g, b) | (uint)a << 8,
-                            TgaPixelFormat.Rgb24 => (uint)(b | g << 8 | r << 16),
-                            TgaPixelFormat.Argb32 => (uint)(b | g << 8 | r << 16 | a << 24),
-                            _ => (uint)(Five(r) << 10 | Five(g) << 5 | Five(b) | (format == TgaPixelFormat.Argb1555 && a >= 128 ? 0x8000 : 0))
-                        };
+                            PixelRows.ToRgba(pixels.Slice(y * pitch), rgba, width, layout);
+                            if (rightToLeft) MemoryMarshal.Cast<byte, uint>(rgba.AsSpan(0, width * 4)).Reverse();
+                            Convert(rgba, row.Slice(0, rowBytes), width, PixelLayout.RGBA8, format);
+                        }
+                        if (packets == null) continue;
+                        if (bpp == 1) FindRepeats<byte>(row, width, byte.MaxValue, repeats);
+                        else if (bpp == 2) FindRepeats<ushort>(row, width, ushort.MaxValue, repeats);
+                        else if (bpp == 4) FindRepeats<uint>(row, width, uint.MaxValue, repeats);
+                        else FindRepeats<uint>(direct ? pixels.Slice(y * pitch) : rgba, width, 0xFFFFFF, repeats);
+                        output.Write(packets, 0, WritePackets(row, repeats, width, bpp, packets));
                     }
-                    int length = settings.Rle ? WriteRunLength(row, bpp, line) : WriteRaw(row, bpp, line);
-                    output.Write(line, 0, length);
+                    if (packets == null) output.Write(block, 0, rows * rowBytes);
                 }
 
                 if (!settings.OmitFooter)
@@ -130,122 +127,116 @@ namespace Arctis.Imaging
             finally
             {
                 if (indices != null) ArrayPool<byte>.Shared.Return(indices);
-                ArrayPool<byte>.Shared.Return(rgba);
-                ArrayPool<uint>.Shared.Return(values);
-                ArrayPool<byte>.Shared.Return(line);
-            }
-        }
-
-        private static int Five(int c) => (c * 31 + 127) / 255;
-
-        // Direct rows bottom-up: each block of source rows is read top to bottom into mirrored slots, then written at once.
-        private static void WriteBottomUp(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, TgaPixelFormat format, int bpp, Stream output)
-        {
-            int rowBytes = width * bpp, rows = Math.Max(1, BlockBytes / rowBytes);
-            byte[] block = ArrayPool<byte>.Shared.Rent(rows * rowBytes);
-            try
-            {
-                for (int end = height; end > 0; end -= rows)
-                {
-                    int n = Math.Min(rows, end);
-                    for (int j = 0; j < n; j++)
-                        WriteDirect(pixels.Slice((end - n + j) * pitch), block.AsSpan((n - 1 - j) * rowBytes, rowBytes), width, layout, format);
-                    output.Write(block, 0, n * rowBytes);
-                }
-            }
-            finally
-            {
+                if (rgba != null) ArrayPool<byte>.Shared.Return(rgba);
                 ArrayPool<byte>.Shared.Return(block);
+                if (packets != null) ArrayPool<byte>.Shared.Return(packets);
+                if (repeats != null) ArrayPool<byte>.Shared.Return(repeats);
             }
         }
 
-        // One left-to-right raw row converted straight from the source.
-        private static void WriteDirect(ReadOnlySpan<byte> src, Span<byte> line, int width, PixelLayout layout, TgaPixelFormat format)
+        // One left-to-right row in the file's pixel format, from a layout Encode reads directly.
+        private static void Convert(ReadOnlySpan<byte> src, Span<byte> row, int width, PixelLayout layout, TgaPixelFormat format)
         {
             switch (format)
             {
                 case TgaPixelFormat.Argb32:
-                    if (layout == PixelLayout.BGRA8) src.Slice(0, width * 4).CopyTo(line);
-                    else ImageOps.CopySwizzled(src.Slice(0, width * 4), line);
+                    if (layout == PixelLayout.BGRA8) src.Slice(0, width * 4).CopyTo(row);
+                    else ImageOps.CopySwizzled(src.Slice(0, width * 4), row);
                     break;
                 case TgaPixelFormat.Rgb24:
-                    PixelRows.ToBgr(src, line, width, layout);
+                    PixelRows.ToBgr(src, row, width, layout);
                     break;
+                case TgaPixelFormat.Grey8:
                 case TgaPixelFormat.GreyAlpha16:
-                    src.Slice(0, width * 2).CopyTo(line);
+                    if (layout != PixelLayout.RGBA8) src.Slice(0, row.Length).CopyTo(row);
+                    else PixelRows.FromRgba(src, row, width, format == TgaPixelFormat.Grey8 ? PixelLayout.R8 : PixelLayout.RG8);
                     break;
                 default:
-                    if (layout == PixelLayout.R8)
-                    {
-                        src.Slice(0, width).CopyTo(line);
-                        break;
-                    }
-                    int first = layout == PixelLayout.RGBA8 ? 0 : 2, last = 2 - first;
-                    for (int x = 0; x < width; x++) line[x] = PixelRows.Luma(src[x * 4 + first], src[x * 4 + 1], src[x * 4 + last]);
+                    PixelRows.ToBitFields(src, row, width, layout, 0x7C00, 0x03E0, 0x001F, format == TgaPixelFormat.Argb1555 ? 0x8000u : 0);
                     break;
             }
         }
 
-        // One row's pixels as the values RLE compares, read in place when the source is BGRA8.
-        private static ReadOnlySpan<uint> RleRow(ReadOnlySpan<byte> src, Span<uint> values, PixelLayout layout)
-        {
-            if (layout == PixelLayout.BGRA8) return MemoryMarshal.Cast<byte, uint>(src.Slice(0, values.Length * 4));
-            if (layout == PixelLayout.RGBA8) ImageOps.CopySwizzled(src.Slice(0, values.Length * 4), MemoryMarshal.AsBytes(values));
-            else for (int x = 0; x < values.Length; x++) values[x] = src[x];
-            return values;
-        }
+        // The shared palette pass, compiled apart from Encode.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int BuildPalette(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, bool keepAlpha, Span<uint> palette, Span<byte> indices) =>
+            BmpEncoder.BuildPalette(pixels, width, height, pitch, layout, keepAlpha, palette, indices);
 
-        private static int WriteRaw(ReadOnlySpan<uint> row, int bpp, Span<byte> line)
+        // One bit a pixel, set where a pixel equals the next in the masked bits, and a set bit after the last pixel.
+        internal static void FindRepeats<T>(ReadOnlySpan<byte> row, int width, T mask, Span<byte> repeats) where T : unmanaged, IBinaryInteger<T>
         {
-            if (line.Length < row.Length * bpp + 1) throw new ArgumentException("line is shorter than the row");
-            ref byte d = ref MemoryMarshal.GetReference(line);
-            int at = 0;
-            for (int x = 0; x < row.Length; x++) at = Put(row[x], bpp, ref d, at);
-            return at;
+            if (row.Length < width * Unsafe.SizeOf<T>() || repeats.Length < width / 8 + Slack) throw new ArgumentException("row or repeats is too short");
+            ref T p = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(row));
+            ref byte d = ref MemoryMarshal.GetReference(repeats);
+            int x = 0;
+            uint bits = 0;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<T> m = Vector256.Create(mask);
+                while (x + Vector256<T>.Count < width)
+                {
+                    Vector256<T> differ = (Vector256.LoadUnsafe(ref p, (nuint)x) ^ Vector256.LoadUnsafe(ref p, (nuint)x + 1)) & m;
+                    bits |= Vector256.Equals(differ, Vector256<T>.Zero).ExtractMostSignificantBits() << x;
+                    x += Vector256<T>.Count;
+                    if ((x & 31) != 0) continue;
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x / 8 - 4), bits);
+                    bits = 0;
+                }
+            }
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<T> m = Vector128.Create(mask);
+                while (x + Vector128<T>.Count < width)
+                {
+                    Vector128<T> differ = (Vector128.LoadUnsafe(ref p, (nuint)x) ^ Vector128.LoadUnsafe(ref p, (nuint)x + 1)) & m;
+                    bits |= Vector128.Equals(differ, Vector128<T>.Zero).ExtractMostSignificantBits() << x;
+                    x += Vector128<T>.Count;
+                    if ((x & 31) != 0) continue;
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x / 8 - 4), bits);
+                    bits = 0;
+                }
+            }
+            while (x <= width)
+            {
+                if (x == width || x + 1 < width && ((Unsafe.Add(ref p, x) ^ Unsafe.Add(ref p, x + 1)) & mask) == T.Zero) bits |= 1u << x;
+                if ((++x & 31) != 0) continue;
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x / 8 - 4), bits);
+                bits = 0;
+            }
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x / 32 * 4), bits);
         }
 
         // Run packets for 2 or more equal pixels, raw packets up to the next equal pair; at most 128 pixels a packet.
-        // Only the low bpp bytes of a value are compared and written.
-        private static int WriteRunLength(ReadOnlySpan<uint> row, int bpp, Span<byte> line)
+        private static int WritePackets(ReadOnlySpan<byte> row, ReadOnlySpan<byte> repeats, int width, int bpp, Span<byte> line)
         {
-            int width = row.Length;
-            if (line.Length < width * (bpp + 1) + 1) throw new ArgumentException("line is shorter than the worst-case packets");
-            uint mask = bpp == 4 ? uint.MaxValue : (1u << bpp * 8) - 1;
-            ref uint p = ref MemoryMarshal.GetReference(row);
+            if (row.Length < width * bpp + Slack || line.Length < width * (bpp + 1) + Slack) throw new ArgumentException("row or line is shorter than the worst case");
+            ref byte p = ref MemoryMarshal.GetReference(row);
+            ref byte m = ref MemoryMarshal.GetReference(repeats);
             ref byte d = ref MemoryMarshal.GetReference(line);
             int at = 0, x = 0;
             while (x < width)
             {
-                uint v = Unsafe.Add(ref p, x);
-                int run = 1;
-                while (x + run < width && run < 128 && ((Unsafe.Add(ref p, x + run) ^ v) & mask) == 0) run++;
-                if (run >= 2)
+                // a load at bit x holds at least 57 bits; a string of equal bits longer than that is counted load by load
+                ulong bits = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref m, x >> 3)) >> (x & 7);
+                int run = (int)bits & 1, n = BitOperations.TrailingZeroCount(bits ^ (ulong)-run);
+                if (n >= 57)
                 {
-                    Unsafe.Add(ref d, at++) = (byte)(0x80 | (run - 1));
-                    at = Put(v, bpp, ref d, at);
-                    x += run;
-                    continue;
+                    int more = n = 57;
+                    while (more == 57 && n < 128)
+                    {
+                        bits = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref m, x + n >> 3)) >> (x + n & 7);
+                        more = Math.Min(BitOperations.TrailingZeroCount(bits ^ (ulong)-run), 57);
+                        n += more;
+                    }
+                    n = Math.Min(n, 128 - run);
                 }
-                int start = x++;
-                while (x < width && x - start < 128 && !(x + 1 < width && ((Unsafe.Add(ref p, x) ^ Unsafe.Add(ref p, x + 1)) & mask) == 0)) x++;
-                Unsafe.Add(ref d, at++) = (byte)(x - start - 1);
-                if (bpp == 4)
-                {
-                    MemoryMarshal.AsBytes(row.Slice(start, x - start)).CopyTo(line.Slice(at));
-                    at += (x - start) * 4;
-                }
-                else for (int i = start; i < x; i++) at = Put(Unsafe.Add(ref p, i), bpp, ref d, at);
+                Unsafe.Add(ref d, at++) = (byte)(run << 7 | n + run - 1);
+                int bytes = (1 + (n - 1 & run - 1)) * bpp;
+                for (int i = 0; i < bytes; i += 64) Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref d, at + i), ref Unsafe.Add(ref p, x * bpp + i), 64);
+                at += bytes;
+                x += n + run;
             }
             return at;
-        }
-
-        // Stores the low bpp bytes of v; a 3-byte pixel is stored as 4, so line has a byte of slack past the end.
-        private static int Put(uint v, int bpp, ref byte d, int at)
-        {
-            if (bpp >= 3) Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, at), v);
-            else if (bpp == 2) Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, at), (ushort)v);
-            else Unsafe.Add(ref d, at) = (byte)v;
-            return at + bpp;
         }
     }
 }

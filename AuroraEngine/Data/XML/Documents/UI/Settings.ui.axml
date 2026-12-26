@@ -1,138 +1,158 @@
 <?xml version="1.0" encoding="utf-8"?>
-<WindowRoot Width="720" Height="480" WindowingMode="WindowSize" Autoscaling="false" ScalingAxis="Vertical" ColorHex="#252525">
+<WindowRoot Width="720" Height="480" WindowingMode="WindowSize" Autoscaling="false" ScalingAxis="Vertical">
 
-	<WindowFrame ColorHex="#252525">
-	<StackPanel Orientation="Vertical" ColorHex="#252525">
+	<WindowFrame Role="Surface">
+	<StackPanel Orientation="Vertical">
 
-		<TitleBar Orientation="Horizontal" Height="32" ColorHex="#141414">
-			<Label Text="Settings" FontSize="14" Width="120" Height="32" ColorHex="#9D9D9D"/>
-			<Panel WidthStar="1" Height="32" ColorHex="#141414"/>
-			<Button Width="46" Height="32" ColorHex="#141414" HoverColorHex="#2A2A2A" PressColorHex="#3A3A3A" onRelease="Window.Minimize">
-				<Icon Set="default" Icon="minimize" Width="14" Height="14" ColorHex="#CCCCCC"/>
+		<TitleBar Orientation="Horizontal" Height="32">
+			<Label Text="Settings" FontSize="14" Width="120" Height="32" Role="MutedInk"/>
+			<Panel WidthStar="1" Height="32"/>
+			<Button Width="46" Height="32" Alpha="0" PlaysParts="true" onRelease="Window.Minimize">
+				<Overlay Width="46" Height="32" HitTestable="false">
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+					<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+						<Icon Icon="minimize" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+					</Overlay>
+				</Overlay>
 			</Button>
-			<Button Width="46" Height="32" ColorHex="#141414" HoverColorHex="#2A2A2A" PressColorHex="#3A3A3A" onRelease="Window.MaximizeRestore">
-				<Icon Set="default" Icon="maximize" Width="18" Height="18" ColorHex="#CCCCCC"/>
+			<Button Width="46" Height="32" Alpha="0" PlaysParts="true" onRelease="Window.MaximizeRestore">
+				<Overlay Width="46" Height="32" HitTestable="false">
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+					<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+						<Icon Icon="maximize" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+					</Overlay>
+				</Overlay>
 			</Button>
-			<Button Width="46" Height="32" ColorHex="#141414" HoverColorHex="#C42B1E" PressColorHex="#A82318" onRelease="Window.Close">
-				<Icon Set="default" Icon="close" Width="14" Height="14" ColorHex="#CCCCCC"/>
+			<Button Width="46" Height="32" Alpha="0" PlaysParts="true" onRelease="Window.Close">
+				<Overlay Width="46" Height="32" HitTestable="false">
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+					<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+						<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+					</Overlay>
+				</Overlay>
 			</Button>
 		</TitleBar>
 
-		<StackPanel Orientation="Horizontal" HeightStar="1" ColorHex="#252525">
+		<StackPanel Orientation="Horizontal" HeightStar="1">
 
 			<!-- filled with SettingsCategory -->
-			<StackPanel Name="Categories" Orientation="Vertical" Width="160" ColorHex="#1E1E1E" Padding="8" Spacing="4">
+			<StackPanel Name="Categories" Orientation="Vertical" Width="160" Role="Surface" EdgeThickness="0,1,0,0" EdgeRole="Line" Padding="8,1,8,0">
+				<Template When="isShown">
+					<Button Height="30" Padding="0,8,0,12" Role="SubField" AccentRole="Row" onRelease="Settings.ShowCategory">
+						<Label Bind="Text=name" FontSize="13" HorizontalPos="0" Role="Ink"/>
+					</Button>
+				</Template>
 				<Template>
-					<Button Width="144" Height="26" HorizontalPos="0" Role="Chrome" CornerRole="Control" onRelease="Settings.ShowCategory">
-						<Label Bind="Text=name" FontSize="14" Role="MutedInk"/>
+					<Button Height="30" Padding="0,8,0,12" Role="Surface" onRelease="Settings.ShowCategory">
+						<Label Bind="Text=name" FontSize="13" HorizontalPos="0" Role="MutedInk"/>
 					</Button>
 				</Template>
 			</StackPanel>
 
-			<StackPanel Orientation="Vertical" WidthStar="1" ColorHex="#252525" Padding="12" Spacing="8">
-				<Scrollable HeightStar="1" ColorHex="#252525">
+			<StackPanel Orientation="Vertical" WidthStar="1" Role="Ground" Padding="16,12" Spacing="8">
+				<Label Name="Heading" FontSize="16" Height="24" HorizontalPos="0" Role="Ink"/>
+				<Scrollable HeightStar="1">
 					<!-- filled with SettingRow: a caption, then the editor its kind asks for, named Editor; the same
 						 templates are in Thorium's Settings.ui.axml -->
-					<StackPanel Name="Rows" Orientation="Vertical" Spacing="6" ColorHex="#252525">
+					<StackPanel Name="Rows" Orientation="Vertical" Role="Ground">
 						<Template When="isCheck">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<CheckBox Name="Editor" Bind="Checked=isChecked" Role="SubField"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<CheckBox Name="Editor" Bind="Checked=isChecked" VerticalAlignment="Center" Role="Field" EdgeRole="Line" EdgeThickness="1"/>
 							</StackPanel>
 						</Template>
 						<Template When="isSwitch">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<Switch Name="Editor" Bind="Options=options, Selected=selected"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<Switch Name="Editor" Bind="Options=options, Selected=selected" VerticalAlignment="Center"/>
 							</StackPanel>
 						</Template>
 						<Template When="isPick">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<Dropdown Name="Editor" Bind="Options=options, Selected=text" Width="220" Height="26" Role="SubField" CornerRole="Control"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<Dropdown Name="Editor" Bind="Options=options, Selected=text" Width="220" Height="26" VerticalAlignment="Center" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
 							</StackPanel>
 						</Template>
 						<Template When="isKeys">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<KeyCapture Name="Editor" Width="220" Height="26" Role="SubField" CornerRole="Control"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<KeyCapture Name="Editor" Width="220" Height="26" VerticalAlignment="Center" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
 							</StackPanel>
 						</Template>
 						<Template When="isLocked">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<Label Bind="Text=text" FontSize="14" Role="MutedInk" Width="220" HorizontalPos="0"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<Label Bind="Text=text" FontSize="13" Width="220" Height="40" MaxLines="1" Role="MutedInk"/>
 							</StackPanel>
 						</Template>
 						<Template When="isClaimed">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<StackPanel Orientation="Horizontal" Spacing="10">
-									<Button Name="Editor" Enabled="false" Width="150" Height="26" Role="Chrome" CornerRole="Control">
-										<Label Bind="Text=text" FontSize="14" Role="MutedInk"/>
-									</Button>
-									<Label Text="Default" FontSize="14" Role="MutedInk"/>
-								</StackPanel>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<Label Name="Editor" Text="Default" FontSize="13" Width="150" Height="40" Role="MutedInk"/>
 							</StackPanel>
 						</Template>
 						<Template When="isClaim">
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<StackPanel Orientation="Horizontal" Spacing="10">
-									<Button Name="Editor" Width="150" Height="26" Role="Chrome" CornerRole="Control">
-										<Label Bind="Text=text" FontSize="14" Role="MutedInk"/>
-									</Button>
-								</StackPanel>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<Button Name="Editor" Width="150" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+									<Label Bind="Text=text" FontSize="13" Role="Ink"/>
+								</Button>
 							</StackPanel>
 						</Template>
 						<Template When="isSignIn">
-							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
-								<Button Name="Editor" Width="190" Height="40" ColorHex="#FFFFFF" EdgeColorHex="#747775" EdgeThickness="1" CornerRole="Control">
+							<StackPanel Orientation="Horizontal" Height="56" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" Height="56" HorizontalPos="0" Role="Ink"/>
+								<Label Bind="Text=text" FontSize="12" WidthStar="1" Height="56" HorizontalPos="1" Role="MutedInk"/>
+								<Button Name="Editor" Width="190" Height="40" VerticalAlignment="Center" ColorHex="#FFFFFF" EdgeColorHex="#747775" EdgeThickness="1" CornerRole="Control">
 									<StackPanel Orientation="Horizontal" Alpha="0" Spacing="10" HitTestable="false">
 										<Image Source="XML/Documents/UI/google-g.png" Width="18" Height="18" VerticalAlignment="Center"/>
 										<Label Text="Sign in with Google" FontSize="14" Height="20" ColorHex="#1F1F1F"/>
 									</StackPanel>
 								</Button>
-								<Label Bind="Text=text" FontSize="13" Height="40" Role="MutedInk"/>
 							</StackPanel>
 						</Template>
 						<Template When="isSigningIn">
-							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
-								<Label Bind="Text=text" FontSize="14" Width="220" Height="40" HorizontalPos="0" Role="MutedInk"/>
-								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control">
-									<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
+							<StackPanel Orientation="Horizontal" Height="56" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" Height="56" HorizontalPos="0" Role="Ink"/>
+								<Label Bind="Text=text" FontSize="13" WidthStar="1" Height="56" HorizontalPos="1" Role="MutedInk"/>
+								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+									<Label Text="Cancel" FontSize="13" Role="Ink"/>
 								</Button>
 							</StackPanel>
 						</Template>
 						<Template When="isSignedIn">
-							<StackPanel Orientation="Horizontal" Height="40" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" Height="40" HorizontalPos="0"/>
-								<Label Bind="Text=text" FontSize="14" Width="220" Height="40" HorizontalPos="0" Role="Ink"/>
-								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control">
-									<Label Text="Sign out" FontSize="14" Role="MutedInk"/>
+							<StackPanel Orientation="Horizontal" Height="56" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" Height="56" HorizontalPos="0" Role="Ink"/>
+								<Label Bind="Text=text" FontSize="13" WidthStar="1" Height="56" HorizontalPos="1" Role="MutedInk"/>
+								<Button Name="Editor" Width="90" Height="26" VerticalAlignment="Center" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+									<Label Text="Sign out" FontSize="13" Role="Ink"/>
 								</Button>
 							</StackPanel>
 						</Template>
 						<Template>
-							<StackPanel Orientation="Horizontal" Height="26" Spacing="10">
-								<Label Bind="Text=caption" FontSize="14" Width="170" HorizontalPos="0"/>
-								<TextBox Name="Editor" Bind="Text=text" Width="220" Height="26" Role="SubField" FontSize="14" Padding="0,6,0,8"/>
+							<StackPanel Orientation="Horizontal" Height="40" Padding="0,12,0,0" Spacing="12" Role="Ground" EdgeThickness="0,0,1,0" EdgeRole="Line">
+								<Label Bind="Text=caption" FontSize="13" WidthStar="1" Height="40" MaxLines="1" HorizontalPos="0" Role="Ink"/>
+								<TextBox Name="Editor" Bind="Text=text" Hint="Not set" Width="220" Height="26" VerticalAlignment="Center" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
 							</StackPanel>
 						</Template>
 					</StackPanel>
 				</Scrollable>
 
-				<StackPanel Orientation="Horizontal" Height="30" ColorHex="#252525" Spacing="8">
-					<Panel WidthStar="1" Height="30" ColorHex="#252525"/>
-					<Button Width="90" Height="30" ColorHex="#3A3A3A" HoverColorHex="#4A4A4A" PressColorHex="#2A2A2A"
-								CornerRadius="4" onRelease="Settings.Save">
-						<Label Text="Save" FontSize="14" ColorHex="#CCCCCC"/>
+				<!-- Apply, and what stands in its place while there is nothing to apply -->
+				<StackPanel Orientation="Horizontal" Alpha="0" Height="30" Spacing="8">
+					<Panel WidthStar="1" Height="30"/>
+					<Button Name="Apply" Width="90" Height="30" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" onRelease="Settings.Apply">
+						<Label Text="Apply" FontSize="13" Role="Ink"/>
 					</Button>
-					<Button Name="Apply" Width="90" Height="30" ColorHex="#3A3A3A" HoverColorHex="#4A4A4A" PressColorHex="#2A2A2A"
-								CornerRadius="4" onRelease="Settings.Apply">
-						<Label Text="Apply" FontSize="14" ColorHex="#CCCCCC"/>
+					<Overlay Name="ApplyShut" Width="90" Height="30" Explanation="Cannot be used: nothing has changed">
+						<Label Text="Apply" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained"/>
+						<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" HitTestable="false"/>
+					</Overlay>
+					<Button Width="90" Height="30" Role="Accent" CornerRole="Control" onRelease="Settings.Save">
+						<Label Text="Save" FontSize="13" Role="Ink"/>
 					</Button>
 				</StackPanel>
 			</StackPanel>

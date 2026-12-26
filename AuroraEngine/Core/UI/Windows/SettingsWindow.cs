@@ -19,10 +19,15 @@ namespace ArctisAurora.Core.UI.Windows
     public readonly struct SettingsCategory : IListItem
     {
         public readonly string name;
+        public readonly bool isShown;
 
         public object Key => name;
 
-        public SettingsCategory(string name) => this.name = name;
+        public SettingsCategory(string name, bool isShown)
+        {
+            this.name = name;
+            this.isShown = isShown;
+        }
     }
 
     // Which editor a settings row shows.
@@ -98,12 +103,16 @@ namespace ArctisAurora.Core.UI.Windows
         // Adds the app's account rows; the category shows only when it is set.
         public static Action<List<SettingRow>>? collectAccounts;
 
+        private static StackPanelControl? _categories;
+        private static LabelControl? _heading;
         private static StackPanelControl? _rows;
         private static string _category = "";
-        private static ButtonControl? _apply;
+        private static Control? _apply;
+        private static Control? _applyShut;
         private static bool _keybindsMoved;
 
-        // the rows of the category shown, and a bind's modifier keys
+        // the categories, the rows of the one shown, and a bind's modifier keys
+        private static readonly List<SettingsCategory> named = new List<SettingsCategory>(16);
         private static readonly List<SettingRow> shown = new List<SettingRow>(64);
         private static readonly List<Keys> modifierKeys = new List<Keys>(4);
 
@@ -130,17 +139,12 @@ namespace ArctisAurora.Core.UI.Windows
             window.ui.uiRoot = root;
             Diagnostics.Profiling.Zone.End("Settings.CreateWindow");
 
-            StackPanelControl categories = (StackPanelControl)root.FindByName("Categories");
+            _categories = (StackPanelControl)root.FindByName("Categories");
+            _heading = (LabelControl)root.FindByName("Heading");
             _rows = (StackPanelControl)root.FindByName("Rows");
-            _apply = root.FindByName("Apply") as ButtonControl;
+            _apply = root.FindByName("Apply");
+            _applyShut = root.FindByName("ApplyShut");
             RefreshApply();
-
-            Diagnostics.Profiling.Zone.Start("Settings.Categories");
-            List<SettingsCategory> named = new List<SettingsCategory>(16);
-            foreach (string category in Categories())
-                named.Add(new SettingsCategory(category));
-            categories.Fill<SettingsCategory>(CollectionsMarshal.AsSpan(named));
-            Diagnostics.Profiling.Zone.End("Settings.Categories");
 
             root.FitTo(window.os.windowSize);
 
@@ -188,10 +192,20 @@ namespace ArctisAurora.Core.UI.Windows
             RefreshApply();
         }
 
-        // Greys Apply when nothing moved since the last commit.
+        // Shuts Apply when nothing moved since the last commit.
         private static void RefreshApply()
         {
-            if (_apply != null) _apply.enabled = _keybindsMoved || SettingsRegistry.Pending();
+            if (_apply == null || _applyShut == null) return;
+            if (_keybindsMoved || SettingsRegistry.Pending())
+            {
+                _applyShut.Hide();
+                _apply.Show();
+            }
+            else
+            {
+                _apply.Hide();
+                _applyShut.Show();
+            }
         }
 
         #region ---- rows ----
@@ -222,6 +236,9 @@ namespace ArctisAurora.Core.UI.Windows
         internal static void ShowCategory(string category)
         {
             _category = category;
+            _heading!.text = category;
+            FillCategories();
+
             shown.Clear();
             if (category == keybindsCategory) CollectKeybinds();
             else if (category == fileTypesCategory) CollectFileTypes();
@@ -234,6 +251,16 @@ namespace ArctisAurora.Core.UI.Windows
             List<Entity> rows = _rows.children;
             for (int i = 0; i < items.Length; i++)
                 Wire(((Control)rows[i]).FindByName("Editor"), in items[i]);
+        }
+
+        private static void FillCategories()
+        {
+            Diagnostics.Profiling.Zone.Start("Settings.Categories");
+            named.Clear();
+            foreach (string category in Categories())
+                named.Add(new SettingsCategory(category, category == _category));
+            _categories!.Fill<SettingsCategory>(CollectionsMarshal.AsSpan(named));
+            Diagnostics.Profiling.Zone.End("Settings.Categories");
         }
 
         // An App-scoped setting is the build's decision, so it is not shown at all rather than shown

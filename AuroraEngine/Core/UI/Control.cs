@@ -854,7 +854,7 @@ namespace ArctisAurora.Core.UI
                 VulkanControl panel = visual;
                 PaintRow(ref panel);
                 if (panel.type == VulkanControlType.PanelControl && panel.paint != 0 && panel.alpha > 0f && gradientWord == 0)
-                    UIEngine.recorder.Rect(r.x, r.y, r.width, r.height, panel.paint, new Vector4(c.x, c.y, c.Right, c.Bottom));
+                    UIEngine.recorder.Rect(r.x, r.y, r.width, r.height, panel.paint, panel.alpha, new Vector4(c.x, c.y, c.Right, c.Bottom));
                 return;
             }
 

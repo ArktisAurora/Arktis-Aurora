@@ -66,6 +66,7 @@ namespace ArctisAurora.Core.UI.Document
                     case "Float": blocks.AddRange(ReadInsert(element)); break;
                     case "Sealed": blocks.Add(new NoteSealed(new XElement(element))); break;
                     case "Toc": blocks.Add(new NoteToc { depth = Math.Clamp((int?)element.Attribute("Depth") ?? 6, 1, 6) }); break;
+                    case "Figure": blocks.Add(ReadFigure(element)); break;
                     default: throw new Exception($"Unknown document element '{element.Name.LocalName}'.");
                 }
 
@@ -94,6 +95,104 @@ namespace ArctisAurora.Core.UI.Document
                         break;
                 }
         }
+
+        #region ---- figure ----
+        // A <Figure> of <Matrix>es of <Case>s, <Caption>s and <Arrow>s.
+        internal static NoteFigure ReadFigure(XElement element)
+        {
+            string[] options = ((string?)element.Attribute("Options") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (options.Length > 32) throw new Exception($"A figure takes 32 options at most, this one has {options.Length}.");
+
+            NoteFigure figure = new NoteFigure(new XElement(element))
+            {
+                options = options,
+                selected = Math.Clamp((int?)element.Attribute("Selected") ?? 0, 0, Math.Max(0, options.Length - 1)),
+                group = (string?)element.Attribute("Group"),
+                height = (float?)element.Attribute("Height") ?? 0f,
+                spaceBefore = (float?)element.Attribute("SpaceBefore"),
+                pageBreak = ReadPageBreak(element)
+            };
+            Dictionary<char, string> colors = ReadFigureColors(element);
+
+            List<FigureCell> cells = new List<FigureCell>(256);
+            List<FigureGrid> grids = new List<FigureGrid>(8);
+            List<FigureCaption> captions = new List<FigureCaption>(32);
+            List<FigureArrow> arrows = new List<FigureArrow>(8);
+            foreach (XElement child in element.Elements())
+            {
+                float x = (float?)child.Attribute("X") ?? 0f;
+                float y = (float?)child.Attribute("Y") ?? 0f;
+                switch (child.Name.LocalName)
+                {
+                    case "Matrix": grids.Add(ReadMatrix(child, x, y, options, colors, cells)); break;
+                    case "Caption":
+                        TextAlignment alignment = Enum.TryParse((string?)child.Attribute("Align"), true, out TextAlignment align) ? align : TextAlignment.Left;
+                        captions.Add(new FigureCaption(x, y, (string?)child.Attribute("Text") ?? "", alignment, (bool?)child.Attribute("Bold") ?? false, ReadOptions(child, options)));
+                        break;
+                    case "Arrow": arrows.Add(new FigureArrow(x, y, (float?)child.Attribute("Width") ?? 0f, ReadOptions(child, options))); break;
+                    default: throw new Exception($"Unknown figure element '{child.Name.LocalName}'.");
+                }
+            }
+
+            figure.cells = cells.ToArray();
+            figure.grids = grids.ToArray();
+            figure.captions = captions.ToArray();
+            figure.arrows = arrows.ToArray();
+            return figure;
+        }
+
+        // Adds the cells of a matrix's cases; its rows are as many as the longest case fills.
+        private static FigureGrid ReadMatrix(XElement matrix, float x, float y, string[] options, Dictionary<char, string> colors, List<FigureCell> cells)
+        {
+            int columns = Math.Max(1, (int?)matrix.Attribute("Columns") ?? 1);
+            float side = (float?)matrix.Attribute("Cell") ?? 16f;
+            int most = 0;
+            foreach (XElement shown in matrix.Elements())
+            {
+                uint mask = ReadOptions(shown, options);
+                string[] codes = shown.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                most = Math.Max(most, codes.Length);
+                for (int i = 0; i < codes.Length; i++)
+                {
+                    string code = codes[i];
+                    if (!colors.TryGetValue(code[0], out string? color) || !int.TryParse(code.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int percent))
+                        throw new Exception($"Figure cell '{code}' is not one of its colours and an opacity.");
+                    cells.Add(new FigureCell(x + i % columns * side, y + i / columns * side, side, color, Math.Min(percent, 100) / 100f, mask));
+                }
+            }
+            return new FigureGrid(x, y, side, columns, (most + columns - 1) / columns);
+        }
+
+        // "p:#7F77DD,g:#878787": a letter for each colour the cells use.
+        private static Dictionary<char, string> ReadFigureColors(XElement element)
+        {
+            string[] pairs = ((string?)element.Attribute("Colors") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            Dictionary<char, string> colors = new Dictionary<char, string>(pairs.Length);
+            for (int i = 0; i < pairs.Length; i++)
+            {
+                if (pairs[i].Length < 3 || pairs[i][1] != ':') throw new Exception($"Figure colour '{pairs[i]}' is not a letter, a colon and a colour.");
+                colors[pairs[i][0]] = pairs[i][2..];
+            }
+            return colors;
+        }
+
+        // A bit for each option a mark is shown in; every bit when it names none.
+        private static uint ReadOptions(XElement mark, string[] options)
+        {
+            string? named = (string?)mark.Attribute("Option");
+            if (named == null) return uint.MaxValue;
+
+            uint mask = 0;
+            string[] names = named.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < names.Length; i++)
+            {
+                int option = Array.IndexOf(options, names[i]);
+                if (option < 0) throw new Exception($"'{names[i]}' is not an option of its figure.");
+                mask |= 1u << option;
+            }
+            return mask;
+        }
+        #endregion
 
         private static void ReadLayout(XElement element, DocumentLayout layout)
         {
@@ -418,6 +517,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             NoteTable table => WriteTable(ns, table),
             NoteSealed locked => new XElement(locked.element),
+            NoteFigure figure => new XElement(figure.element),
             NoteToc toc => toc.depth < 6 ? new XElement(ns + "Toc", new XAttribute("Depth", toc.depth)) : new XElement(ns + "Toc"),
             _ => WriteBlock(ns, (NoteBlock)node)
         };

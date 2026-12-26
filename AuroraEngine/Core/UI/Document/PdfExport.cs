@@ -104,6 +104,13 @@ namespace ArctisAurora.Core.UI.Document
                     else contents.Destroy();
                     continue;
                 }
+                if (entry is NoteFigure figure)
+                {
+                    FigureControl drawn = new FigureControl(figure);
+                    drawn.HideOptions();
+                    view.AddChild(drawn);
+                    continue;
+                }
                 BlockControl block = new BlockControl((NoteBlock)entry);
                 block.StartEffects();
                 block.ApplyLayout(document.layout);
@@ -134,6 +141,10 @@ namespace ArctisAurora.Core.UI.Document
             private readonly Dictionary<string, int> pictures = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             private readonly HashSet<int> fonts = new HashSet<int>();
 
+            // the opacities the pages set, in thousandths
+            private const int opaque = 1000;
+            private readonly HashSet<int> opacities = new HashSet<int>();
+
             public Writer(PdfDocument pdf) => this.pdf = pdf;
 
             // One page's content stream, items in painter order.
@@ -145,6 +156,7 @@ namespace ArctisAurora.Core.UI.Document
                 int font = -1;
                 float size = -1f;
                 Vector3 color = new Vector3(-1f);
+                int opacity = opaque;
 
                 foreach (DrawItem item in items)
                 {
@@ -170,6 +182,7 @@ namespace ArctisAurora.Core.UI.Document
                         inText = false;
                         font = -1;
                         color = new Vector3(-1f);
+                        opacity = opaque;
                     }
 
                     if (item.kind != DrawKind.Glyph && inText)
@@ -181,6 +194,13 @@ namespace ArctisAurora.Core.UI.Document
                     {
                         s.Append($"{N(item.color.X)} {N(item.color.Y)} {N(item.color.Z)} rg\n");
                         color = item.color;
+                    }
+                    int shown = (int)MathF.Round(Math.Clamp(item.alpha, 0f, 1f) * opaque);
+                    if (shown != opacity)
+                    {
+                        s.Append($"/A{shown} gs\n");
+                        opacity = shown;
+                        opacities.Add(shown);
                     }
 
                     switch (item.kind)
@@ -228,7 +248,14 @@ namespace ArctisAurora.Core.UI.Document
                 foreach (int id in fonts) r.Append($"/F{id} {id} 0 R ");
                 r.Append(">> /XObject << ");
                 foreach (int id in pictures.Values.Where(id => id != 0)) r.Append($"/Im{id} {id} 0 R ");
-                return r.Append(">> >>").ToString();
+                r.Append(">> ");
+                if (opacities.Count > 0)
+                {
+                    r.Append("/ExtGState << ");
+                    foreach (int opacity in opacities) r.Append($"/A{opacity} << /ca {N(opacity / (float)opaque)} >> ");
+                    r.Append(">> ");
+                }
+                return r.Append(">>").ToString();
             }
 
             // The source file of one atlas face, the stamp's faces in block order, or null when it cannot be found.
@@ -334,7 +361,7 @@ namespace ArctisAurora.Core.UI.Document
                 return $"{N(a)} {N(b)} {N(c)} {N(d)} {N(cx - 0.5f * (a + c))} {N(cy - 0.5f * (b + d))}";
             }
 
-            // A bullet icon as a filled path, from the default set's bullet-*.svg geometry in its 24-unit box; null for any other icon.
+            // A bullet or an arrow's head as a filled path, from the default set's svg geometry in its 24-unit box; null for any other icon.
             private static string? IconPath(DrawItem item, LayoutRect page)
             {
                 float u = item.width / 24f, v = item.height / 24f;
@@ -362,6 +389,7 @@ namespace ArctisAurora.Core.UI.Document
                     "bullet-square-outline" => Polygon(3f, 3f, 21f, 3f, 21f, 21f, 3f, 21f) + Polygon(7.5f, 7.5f, 16.5f, 7.5f, 16.5f, 16.5f, 7.5f, 16.5f) + "f*\n",
                     "bullet-triangle" => Polygon(12f, 2f, 22.4f, 20f, 1.6f, 20f) + "f\n",
                     "bullet-triangle-outline" => Polygon(12f, 2f, 22.4f, 20f, 1.6f, 20f) + Polygon(12f, 9.5f, 16.2f, 16.5f, 7.8f, 16.5f) + "f*\n",
+                    "chevron-right" => Polygon(9f, 5f, 16f, 12f, 9f, 19f, 7f, 17f, 12f, 12f, 7f, 7f) + "f\n",
                     _ => null
                 };
             }

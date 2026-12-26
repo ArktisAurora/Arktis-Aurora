@@ -275,6 +275,7 @@ namespace ArctisAurora.Core.UI.Document
                     contents.Rebuild(document.Blocks());
                     added = contents;
                 }
+                else if (node is NoteFigure figure) added = new FigureControl(figure);
                 else
                 {
                     BlockControl block = new BlockControl((NoteBlock)node);
@@ -300,6 +301,7 @@ namespace ArctisAurora.Core.UI.Document
             BlockControl block => block.note,
             SealedControl locked => locked.note,
             TocControl contents => contents.note,
+            FigureControl figure => figure.note,
             _ => TableIn(child)?.model
         };
 
@@ -314,6 +316,7 @@ namespace ArctisAurora.Core.UI.Document
                 if (child is BlockControl block && block.note == node) return block;
                 if (child is SealedControl locked && locked.note == node) return locked;
                 if (child is TocControl contents && contents.note == node) return contents;
+                if (child is FigureControl figure && figure.note == node) return figure;
                 if (TableIn(child) is TableControl table && table.model == node) return table;
             }
 

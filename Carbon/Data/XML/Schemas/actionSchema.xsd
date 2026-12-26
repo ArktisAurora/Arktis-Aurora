@@ -268,6 +268,7 @@
           <xs:enumeration value="Input.PressSlidesOntoPart" />
           <xs:enumeration value="Input.SourceSubmenu" />
           <xs:enumeration value="Input.DropToggles" />
+          <xs:enumeration value="Input.MenuHoldsItem" />
           <xs:enumeration value="ItemList.FillsTheRightChild" />
           <xs:enumeration value="ItemList.KeepsWhatStays" />
           <xs:enumeration value="ItemList.WhenPicksTemplate" />

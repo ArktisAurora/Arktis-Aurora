@@ -117,21 +117,22 @@ namespace Arctis.Imaging
 
             Span<long> offsets = stackalloc long[32];
             Span<long> lengths = stackalloc long[32];
-            MemoryStream payload = new MemoryStream();
-            for (int p = count - 1; p >= 0; p--)
-            {
-                while (payload.Length % align != 0) payload.WriteByte(0);
-                offsets[p] = dataStart + payload.Length;
-                Image level = levels[p];
-                ReadOnlySpan<byte> pixels = level.Pixels.AsSpan(0, level.Width * level.Height * bpp);
-                if (compress) Deflater.Deflate(pixels, payload, deflate);
-                else payload.Write(pixels);
-                lengths[p] = dataStart + payload.Length - offsets[p];
-            }
-
-            byte[] head = ArrayPool<byte>.Shared.Rent(dataStart);
+            byte[] head = ArrayPool<byte>.Shared.Rent(dataStart), packed = compress ? RentPacked(levels, bpp) : Array.Empty<byte>();
             try
             {
+                MemoryStream payload = compress && packed.Length == 0 ? new MemoryStream() : new MemoryStream(packed, 0, packed.Length, true, true);
+                payload.SetLength(0);
+                long end = dataStart;
+                for (int p = count - 1; p >= 0; p--)
+                {
+                    Image level = levels[p];
+                    int size = level.Width * level.Height * bpp;
+                    offsets[p] = (end + align - 1) & -align;
+                    if (compress) Deflater.Deflate(level.Pixels.AsSpan(0, size), payload, deflate);
+                    end = compress ? dataStart + payload.Length : offsets[p] + size;
+                    lengths[p] = end - offsets[p];
+                }
+
                 Span<byte> h = head.AsSpan(0, dataStart);
                 h.Clear();
                 Identifier.CopyTo(h);
@@ -157,12 +158,33 @@ namespace Arctis.Imaging
                 Put(h, kvdOffset, (uint)Writer.Length);
                 Writer.CopyTo(h.Slice(kvdOffset + 4));
                 output.Write(h);
+                if (compress) output.Write(payload.GetBuffer(), 0, (int)payload.Length);
+                else WritePlain(levels, offsets, lengths, dataStart, output);
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(head);
+                if (packed.Length > 0) ArrayPool<byte>.Shared.Return(packed);
             }
-            output.Write(payload.GetBuffer(), 0, (int)payload.Length);
+        }
+
+        private static void WritePlain(ReadOnlySpan<Image> levels, ReadOnlySpan<long> offsets, ReadOnlySpan<long> lengths, long end, Stream output)
+        {
+            ReadOnlySpan<byte> padding = new byte[] { 0, 0, 0 };
+            for (int p = levels.Length - 1; p >= 0; p--)
+            {
+                if (offsets[p] > end) output.Write(padding.Slice(0, (int)(offsets[p] - end)));
+                output.Write(levels[p].Pixels, 0, (int)lengths[p]);
+                end = offsets[p] + lengths[p];
+            }
+        }
+
+        // Room for every level compressed; empty when no array is that long.
+        private static byte[] RentPacked(ReadOnlySpan<Image> levels, int bpp)
+        {
+            long most = 0;
+            for (int p = 0; p < levels.Length; p++) most += Deflater.MostBytes(levels[p].Width * levels[p].Height * bpp);
+            return most <= Array.MaxLength ? ArrayPool<byte>.Shared.Rent((int)most) : Array.Empty<byte>();
         }
 
         // One basic descriptor block: RGBSDA, BT.709 primaries, straight alpha, one 8-bit sample per channel.

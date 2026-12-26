@@ -8,13 +8,22 @@ namespace Arctis.Imaging
     // Windows icons and cursors: a directory, then each entry as an RGBA8 PNG or a DIB with an AND mask, in order.
     internal static class IcoEncoder
     {
+        private const int MaxInitialBody = 1 << 24;
+
         internal static void Encode(ReadOnlySpan<IconEntry> entries, bool cursor, Stream output, in DeflateSettings deflate)
         {
             int directorySize = 6 + entries.Length * 16;
             byte[] directory = new byte[directorySize];
             directory[2] = cursor ? (byte)2 : (byte)1;
             BinaryPrimitives.WriteUInt16LittleEndian(directory.AsSpan(4), (ushort)entries.Length);
-            MemoryStream body = new MemoryStream();
+            long bmpBytes = 0;
+            for (int i = 0; i < entries.Length; i++)
+            {
+                if (entries[i].Encoding == IconEncoding.Png) continue;
+                int bits = Bits(entries[i].BmpFormat), width = entries[i].Image.Width;
+                bmpBytes += 40 + (bits <= 8 ? 4 << bits : 0) + ((width * bits + 31) / 32 + (width + 31) / 32) * 4 * entries[i].Image.Height;
+            }
+            MemoryStream body = new MemoryStream((int)Math.Min(bmpBytes, MaxInitialBody));
             for (int i = 0; i < entries.Length; i++)
             {
                 IconEntry entry = entries[i];
@@ -25,15 +34,7 @@ namespace Arctis.Imaging
                 else
                 {
                     BmpPixelFormat format = entry.BmpFormat == BmpPixelFormat.Auto ? BmpPixelFormat.Argb32 : entry.BmpFormat;
-                    bits = format switch
-                    {
-                        BmpPixelFormat.Indexed1 => 1,
-                        BmpPixelFormat.Indexed4 => 4,
-                        BmpPixelFormat.Indexed8 => 8,
-                        BmpPixelFormat.Rgb555 => 16,
-                        BmpPixelFormat.Rgb24 => 24,
-                        _ => 32
-                    };
+                    bits = Bits(format);
                     if (bits < 8) colours = 1 << bits;
                     BmpEncoder.EncodeIconEntry(image, format, body);
                 }
@@ -50,6 +51,16 @@ namespace Arctis.Imaging
             output.Write(directory);
             output.Write(body.GetBuffer(), 0, (int)body.Length);
         }
+
+        private static int Bits(BmpPixelFormat format) => format switch
+        {
+            BmpPixelFormat.Indexed1 => 1,
+            BmpPixelFormat.Indexed4 => 4,
+            BmpPixelFormat.Indexed8 => 8,
+            BmpPixelFormat.Rgb555 => 16,
+            BmpPixelFormat.Rgb24 => 24,
+            _ => 32
+        };
 
         private static void WritePng(Image image, Stream output, in DeflateSettings deflate)
         {

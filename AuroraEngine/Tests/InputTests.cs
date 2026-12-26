@@ -218,6 +218,75 @@ namespace ArctisAurora.Tests
             ContextMenus.Close();
         }
 
+        [A_XSDActionDependency("Input.MenuHoldsItem", "Test")]
+        private static IEnumerator<int> MenuHoldsItem(TestContext t)
+        {
+            const int settle = 45;
+            PanelControl part = new PanelControl { preferredWidth = 16f, preferredHeight = 16f, alpha = 0f, pressClip = "close-darken" };
+            ButtonControl first = HoldButton();
+            ButtonControl second = HoldButton();
+            first.playsParts = true;
+            first.AddChild(part);
+
+            ContextMenu menu = new ContextMenu();
+            menu.entries.Add(new ContextMenuButton("Remove", first.Destroy));
+            ContextMenus.Register("test-hold", menu);
+
+            StackPanelControl ground = new StackPanelControl();
+            ground.AddChild(first);
+            ground.AddChild(second);
+            t.Show(ground);
+            yield return 2;
+
+            yield return t.Click(first, Keys.MouseRight);
+            yield return 3;
+            yield return t.MoveTo(Rows(ground)[0]);
+            yield return settle;
+            t.Check(IsAt(first, 2f) && part.alpha > 0f, "a right-clicked button stays pressed with the pointer on its menu");
+
+            yield return t.MoveTo(Engine.primary, new Vector2(600f, 400f));
+            yield return settle;
+            t.Check(IsAt(first, 2f), "and with the pointer beside both");
+
+            ContextMenus.Close();
+            yield return settle;
+            t.Check(IsAt(first, 0f) && part.alpha < 0.01f, "it goes to rest when the menu closes with the pointer elsewhere");
+
+            yield return t.Click(first, Keys.MouseRight);
+            yield return t.MoveTo(Engine.primary, CornerOf(first));
+            yield return settle;
+            t.Check(IsAt(first, 2f), "it stays pressed with the pointer back on it");
+            ContextMenus.Close();
+            yield return settle;
+            t.Check(IsAt(first, 1f), "and goes to hovered when the menu closes under the pointer");
+
+            yield return t.Click(first, Keys.MouseRight);
+            yield return t.Click(second, CornerOf(second), Keys.MouseRight);
+            yield return settle;
+            t.Check(IsAt(first, 0f) && IsAt(second, 2f), "right-clicking another button moves the hold to it");
+            ContextMenus.Close();
+
+            yield return t.Click(first, Keys.MouseRight);
+            yield return 3;
+            yield return t.Click(Rows(ground)[0]);
+            yield return settle;
+            t.Check(first.destroyed && ContextMenus.held == null, "a button its own menu destroys is let go");
+
+            yield return t.MoveTo(Engine.primary, new Vector2(600f, 400f));
+        }
+
+        private static ButtonControl HoldButton() => new ButtonControl
+        {
+            preferredWidth = 200f,
+            preferredHeight = 60f,
+            horizontalAlignment = HorizontalAlignment.Left,
+            contextMenu = "test-hold"
+        };
+
+        private static bool IsAt(ButtonControl button, float state) => MathF.Abs(button.state - state) < 0.02f;
+
+        private static Vector2 CornerOf(Control control) => new Vector2(control.arrangedRect.x + 8f, control.arrangedRect.y + 8f);
+
         // Menu rows open in the control's window.
         private static List<ContextMenuControl.Row> Rows(Control within)
         {

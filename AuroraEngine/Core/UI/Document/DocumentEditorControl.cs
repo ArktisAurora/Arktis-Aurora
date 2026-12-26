@@ -284,6 +284,11 @@ namespace ArctisAurora.Core.UI.Document
                     content.AddChild(contents);
                     continue;
                 }
+                if (entry is NoteFigure figure)
+                {
+                    content.AddChild(new FigureControl(figure));
+                    continue;
+                }
 
                 BlockControl block = new BlockControl((NoteBlock)entry);
                 block.StartEffects();

@@ -14,13 +14,16 @@ namespace Arctis.Imaging.Tests
         [Theory]
         [InlineData(ImageFormat.Adf, 3420660767u)]
         [InlineData(ImageFormat.Bmp, 2291991053u)]
+        [InlineData(ImageFormat.Farbfeld, 1252320848u)]
         [InlineData(ImageFormat.Gif, 4127734868u)]
         [InlineData(ImageFormat.Jpeg, 941514159u)]
         [InlineData(ImageFormat.Pcx, 3904888136u)]
         [InlineData(ImageFormat.Pnm, 2949522886u)]
+        [InlineData(ImageFormat.Qoi, 672876569u)]
         [InlineData(ImageFormat.Tga, 2018820069u)]
         [InlineData(ImageFormat.Tiff, 4017085275u)]
         [InlineData(ImageFormat.Xbm, 56273768u)]
+        [InlineData(ImageFormat.Xpm, 1702373499u)]
         public void OutputIsUnchanged(ImageFormat format, uint expected)
         {
             Random random = new Random(1);
@@ -38,11 +41,38 @@ namespace Arctis.Imaging.Tests
             Assert.Equal(expected, crc);
         }
 
+        // The lossy WebP fixtures, each intact and then in copies cut short or with bytes changed.
+        [Fact]
+        public void LossyWebpIsUnchanged()
+        {
+            string[] names =
+            {
+                "LossyQ75", "LossyQ5", "LossyQ100", "LossyM0", "LossyM6", "LossyOneSegment", "LossySimpleFilter", "LossyNoFilter", "LossySharp", "LossyLarge", "LossyFlat",
+                "LossyTiny", "LossySingle", "LossyAlpha", "LossyAlphaRaw", "LossyAlphaHorizontal", "LossyAlphaVertical", "LossyAlphaGradient", "LossyAlphaQ50", "Animated"
+            };
+            Random random = new Random(1);
+            uint crc = 0;
+            foreach (string name in names)
+            {
+                byte[] file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name + ".webp"));
+                crc = Digest(crc, file, ImageFormat.Webp, 2 * MaxPixels);
+                for (int i = 0; i < 60; i++)
+                {
+                    byte[] copy = file.AsSpan().ToArray();
+                    if (i % 3 == 0) copy = file.AsSpan(0, random.Next(file.Length)).ToArray();
+                    else
+                        for (int k = random.Next(1, 4); k > 0; k--) copy[random.Next(12, copy.Length)] = (byte)random.Next(256);
+                    crc = Digest(crc, copy, ImageFormat.Webp, 2 * MaxPixels);
+                }
+            }
+            Assert.Equal(340334541u, crc);
+        }
+
         // Folds the file's pixels in every layout, or its error, into the checksum.
-        private static uint Digest(uint crc, ReadOnlySpan<byte> file, ImageFormat format)
+        private static uint Digest(uint crc, ReadOnlySpan<byte> file, ImageFormat format, int maxPixels = MaxPixels)
         {
             if (!ImageCodec.TryIdentify(file, out ImageHeader header, format)) return Crc32.Update(crc, "refused"u8);
-            if (header.Width <= 0 || header.Height <= 0 || (long)header.Width * header.Height > MaxPixels) return crc;
+            if (header.Width <= 0 || header.Height <= 0 || (long)header.Width * header.Height > maxPixels) return crc;
             for (PixelLayout layout = 0; layout <= PixelLayout.RG8; layout++)
             {
                 DecodeOptions options = new DecodeOptions(layout, header.Width * ImageCodec.BytesPerPixel(layout) + 3);
@@ -67,12 +97,15 @@ namespace Arctis.Imaging.Tests
             {
                 ImageFormat.Adf => Adf(random, width, height),
                 ImageFormat.Bmp => Bmp(random, width, height),
+                ImageFormat.Farbfeld => Farbfeld(random, width, height),
                 ImageFormat.Gif => Gif(random, width, height),
                 ImageFormat.Jpeg => Jpeg(random, width, height),
                 ImageFormat.Pcx => Pcx(random, width, height),
                 ImageFormat.Pnm => Pnm(random, width, height),
+                ImageFormat.Qoi => Qoi(random, width, height),
                 ImageFormat.Tga => Tga(random, width, height),
                 ImageFormat.Tiff => Tiff(random, width, height),
+                ImageFormat.Xpm => Xpm(random, width, height),
                 _ => Xbm(random, width, height)
             };
         }
@@ -172,6 +205,15 @@ namespace Arctis.Imaging.Tests
             Put(file, 0x0100, 2);
         }
 
+        private static byte[] Farbfeld(Random random, int width, int height)
+        {
+            List<byte> file = new List<byte>(4096);
+            file.AddRange("farbfeld"u8.ToArray());
+            file.AddRange(new byte[] { 0, 0, (byte)(width >> 8), (byte)width, 0, 0, 0, (byte)height });
+            Noise(random, file, width * height * 8);
+            return file.ToArray();
+        }
+
         private static byte[] Gif(Random random, int width, int height)
         {
             int left = random.Next(3) == 0 ? random.Next(5) : 0, top = random.Next(3) == 0 ? random.Next(5) : 0;
@@ -242,6 +284,44 @@ namespace Arctis.Imaging.Tests
             Emit(clear + 1);
             output.Add((byte)buffer);
             return output.ToArray();
+        }
+
+        // Every chunk kind in any order, the last run often past the last pixel, some files a few bytes short.
+        private static byte[] Qoi(Random random, int width, int height)
+        {
+            List<byte> file = new List<byte>(4096);
+            file.AddRange("qoif"u8);
+            file.AddRange(new byte[] { 0, 0, (byte)(width >> 8), (byte)width, 0, 0, (byte)(height >> 8), (byte)height, (byte)random.Next(3, 5), (byte)random.Next(2) });
+            int kinds = Pick(random, 6, 6, 5, 4, 3), longest = Pick(random, 2, 8, 62);
+            for (int left = width * height; left > 0; left--)
+            {
+                switch (random.Next(kinds))
+                {
+                    case 0: file.Add((byte)random.Next(64)); break;
+                    case 1: file.Add((byte)(0x40 | random.Next(64))); break;
+                    case 2:
+                        file.Add((byte)(0x80 | random.Next(64)));
+                        Noise(random, file, 1);
+                        break;
+                    case 3:
+                        int run = random.Next(longest);
+                        file.Add((byte)(0xC0 | run));
+                        left -= run;
+                        break;
+                    case 4:
+                        file.Add(0xFE);
+                        Noise(random, file, 3);
+                        break;
+                    default:
+                        file.Add(0xFF);
+                        Noise(random, file, 4);
+                        break;
+                }
+            }
+            if (random.Next(6) == 0) file.RemoveRange(file.Count - 1, 1);
+            Put(file, 0, 7);
+            file.Add(1);
+            return file.ToArray();
         }
 
         private static byte[] Tga(Random random, int width, int height)
@@ -339,6 +419,52 @@ namespace Arctis.Imaging.Tests
                 text.Append(i == count - 1 ? "};" : i % 12 == 11 ? "," + end : ", ");
             }
             return Encoding.ASCII.GetBytes(text.ToString());
+        }
+
+        private static byte[] Xpm(Random random, int width, int height)
+        {
+            const string Symbols = " .XoO+@#$%&*=-;:>,<1234567890qwertyuipasdfghjklzxcvbnm";
+            int size = random.Next(1, 9), colours = random.Next(3) == 0 ? random.Next(100, 900) : random.Next(1, 40);
+            StringBuilder text = new StringBuilder(4096);
+            text.Append("/* XPM */\nstatic char *a[] = {\n/* \"size\" */\n\"").Append(width).Append(' ').Append(height).Append('\t').Append(colours).Append("  ").Append(size);
+            text.Append(random.Next(4) == 0 ? " 1 2\",\n" : "\",\n");
+
+            string[] keys = new string[colours];
+            for (int i = 0; i < colours; i++)
+            {
+                char[] key = new char[size];
+                for (int k = 0; k < size; k++) key[k] = Symbols[random.Next(Symbols.Length)];
+                keys[i] = i > 0 && random.Next(20) == 0 ? keys[random.Next(i)] : new string(key);
+                text.Append('"').Append(keys[i]);
+                for (int left = random.Next(3) == 0 ? random.Next(2, 5) : 1; left > 0; left--)
+                {
+                    string kind = left == 1 ? "c" : Pick(random, "c", "g", "g4", "m", "s");
+                    text.Append(Pick(random, " ", " ", "\t", "  ")).Append(kind).Append(random.Next(3000) == 0 ? '\t' : ' ');
+                    if (kind == "s" || random.Next(3000) == 0) text.Append("dark red");
+                    else if (random.Next(20) == 0) text.Append(Pick(random, "None", "none"));
+                    else
+                    {
+                        text.Append('#');
+                        int digits = random.Next(3000) == 0 ? 7 : random.Next(2) == 0 ? 6 : random.Next(1, 5) * 3;
+                        for (int d = 0; d < digits; d++) text.Append("0123456789abcdefABCDEF"[random.Next(22)]);
+                    }
+                }
+                text.Append(random.Next(20) == 0 ? " \",\n" : "\",\n");
+            }
+
+            for (int y = 0; y < height; y++)
+            {
+                if (random.Next(10) == 0) text.Append("/* row \" */");
+                text.Append('"');
+                string key = keys[0];
+                for (int x = random.Next(400) == 0 ? 1 : 0; x < width; x++)
+                {
+                    if (random.Next(3) != 0) key = random.Next(50) == 0 ? new string('~', size) : keys[random.Next(colours)];
+                    text.Append(key);
+                }
+                text.Append(random.Next(10) == 0 ? "ab\",\n" : "\",\n");
+            }
+            return Encoding.ASCII.GetBytes(text.Append("};\n").ToString());
         }
 
         private static byte[] Tiff(Random random, int width, int height)

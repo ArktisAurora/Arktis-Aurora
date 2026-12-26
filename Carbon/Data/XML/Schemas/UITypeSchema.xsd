@@ -640,6 +640,16 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:ViewSwitch.Attributes" />
   </xs:complexType>
+  <xs:attributeGroup name="Figure.Attributes">
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+    <xs:attribute name="OptionsGap" type="xs:float" />
+    <xs:attribute name="LineWidth" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="Figure" type="types:Figure" />
+  <xs:complexType name="Figure">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Figure.Attributes" />
+  </xs:complexType>
   <xs:element name="LinksPanel" type="types:LinksPanel" />
   <xs:complexType name="LinksPanel">
     <xs:sequence />

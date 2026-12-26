@@ -126,6 +126,7 @@
       <xs:enumeration value="PlannerBoard" />
       <xs:enumeration value="PlannerEditor" />
       <xs:enumeration value="ViewSwitch" />
+      <xs:enumeration value="Figure" />
       <xs:enumeration value="LinksPanel" />
       <xs:enumeration value="LockedFile" />
       <xs:enumeration value="PropertyChoices" />

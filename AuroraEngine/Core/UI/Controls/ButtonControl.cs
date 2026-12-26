@@ -50,6 +50,19 @@ namespace ArctisAurora.Core.UI.Controls
             }
         } = true;
 
+        // Shows the button pressed while its context menu is open.
+        internal bool held
+        {
+            get => field;
+            set
+            {
+                if (field == value) return;
+                field = value;
+                Signal();
+                if (playsParts) PlayPressAll(value);
+            }
+        }
+
         protected internal override bool canBeUsed => enabled;
 
         // The authored colour, not the shown one — the state picks which of the three is painted.
@@ -152,7 +165,7 @@ namespace ArctisAurora.Core.UI.Controls
         private void Signal()
         {
             EnsureSpring();
-            Signals.Set(_stateSignal, new Vector4(pressed ? 2f : hovered ? 1f : 0f, 0f, 0f, 0f));
+            Signals.Set(_stateSignal, new Vector4(pressed || held ? 2f : hovered ? 1f : 0f, 0f, 0f, 0f));
         }
 
         private void EnsureSpring()

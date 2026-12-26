@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -218,24 +219,10 @@ namespace Arctis.Imaging
                     ImageOps.CopySwizzled(row.Slice(0, width * 4), rgba);
                     break;
                 case PixelLayout.R8:
-                    for (int x = 0; x < width; x++)
-                    {
-                        byte v = row[x];
-                        rgba[x * 4] = v;
-                        rgba[x * 4 + 1] = v;
-                        rgba[x * 4 + 2] = v;
-                        rgba[x * 4 + 3] = 255;
-                    }
+                    FromGrey(row, rgba, width);
                     break;
                 case PixelLayout.RG8:
-                    for (int x = 0; x < width; x++)
-                    {
-                        byte v = row[x * 2];
-                        rgba[x * 4] = v;
-                        rgba[x * 4 + 1] = v;
-                        rgba[x * 4 + 2] = v;
-                        rgba[x * 4 + 3] = row[x * 2 + 1];
-                    }
+                    FromGreyAlpha(row, rgba, width, false);
                     break;
             }
         }
@@ -295,6 +282,67 @@ namespace Arctis.Imaging
                 Unsafe.Add(ref d, x * 3 + 1) = Unsafe.Add(ref s, x * 4 + 1);
                 Unsafe.Add(ref d, x * 3 + 2) = Unsafe.Add(ref s, x * 4 + last);
             }
+        }
+
+        // RGBA8 or BGRA8 pixels as 16-bit pixels of the given bit fields, each channel rounded; a field is up to 6 bits or empty.
+        internal static void ToBitFields(ReadOnlySpan<byte> src, Span<byte> dst, int width, PixelLayout layout, uint r, uint g, uint b, uint a)
+        {
+            if (src.Length < width * 4 || dst.Length < width * 2) throw new ArgumentException("src or dst is shorter than width pixels");
+            ref uint s = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(src));
+            ref ushort d = ref Unsafe.As<byte, ushort>(ref MemoryMarshal.GetReference(dst));
+            if (layout == PixelLayout.BGRA8) (r, b) = (b, r);
+            BitField f0 = new BitField(r), f1 = new BitField(g), f2 = new BitField(b), f3 = new BitField(a);
+            nuint w = (nuint)width, x = 0;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<uint> low = Vector256.Create(0x00FF00FFu), m0 = Vector256.Create(r), m1 = Vector256.Create(g), m2 = Vector256.Create(b), m3 = Vector256.Create(a);
+                Vector256<ushort> scale02 = Vector256.Create(f0.scale | f2.scale << 16).AsUInt16(), half02 = Vector256.Create(f0.half | f2.half << 16).AsUInt16();
+                Vector256<ushort> scale13 = Vector256.Create(f1.scale | f3.scale << 16).AsUInt16(), half13 = Vector256.Create(f1.half | f3.half << 16).AsUInt16();
+                for (; x + 16 <= w; x += 16)
+                {
+                    Vector256<uint> p = Vector256.LoadUnsafe(ref s, x), q = Vector256.LoadUnsafe(ref s, x + 8);
+                    Vector256<uint> p02 = ((p & low).AsUInt16() * scale02 + half02).AsUInt32(), p13 = ((p >>> 8 & low).AsUInt16() * scale13 + half13).AsUInt32();
+                    Vector256<uint> q02 = ((q & low).AsUInt16() * scale02 + half02).AsUInt32(), q13 = ((q >>> 8 & low).AsUInt16() * scale13 + half13).AsUInt32();
+                    p = p02 >>> f0.shift & m0 | p13 >>> f1.shift & m1 | p02 >>> f2.shift + 16 & m2 | p13 >>> f3.shift + 16 & m3;
+                    q = q02 >>> f0.shift & m0 | q13 >>> f1.shift & m1 | q02 >>> f2.shift + 16 & m2 | q13 >>> f3.shift + 16 & m3;
+                    Vector256.Narrow(p, q).StoreUnsafe(ref d, x);
+                }
+            }
+            for (; x < w; x++)
+            {
+                uint p = Unsafe.Add(ref s, x);
+                Unsafe.Add(ref d, x) = (ushort)(f0.Pack(p & 255) & r | f1.Pack(p >> 8 & 255) & g | f2.Pack(p >> 16 & 255) & b | f3.Pack(p >> 24) & a);
+            }
+        }
+
+        // c * max / 255 to nearest, exact for every byte in fields of 1, 4, 5 and 6 bits, made in the top bits of 16.
+        private readonly struct BitField
+        {
+            public readonly uint scale, half;
+            public readonly int shift;
+
+            public BitField(uint mask)
+            {
+                int bits = BitOperations.PopCount(mask);
+                scale = (((1u << bits) - 1 << 16 - bits) + 254) / 255;
+                half = (1u << 15 - bits) - 4;
+                shift = BitOperations.LeadingZeroCount(mask) - 16;
+            }
+
+            public uint Pack(uint c) => c * scale + half >> shift;
+        }
+
+        // Sets the alpha byte of width 32-bit pixels to 0.
+        internal static void ClearAlpha(Span<byte> row, int width)
+        {
+            if (row.Length < width * 4) throw new ArgumentException("row is shorter than width pixels");
+            ref uint p = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(row));
+            nuint x = 0, w = (nuint)width;
+            if (Vector256.IsHardwareAccelerated)
+                for (Vector256<uint> a = Vector256.Create(0x00FFFFFFu); x + 8 <= w; x += 8) (Vector256.LoadUnsafe(ref p, x) & a).StoreUnsafe(ref p, x);
+            if (Vector128.IsHardwareAccelerated)
+                for (Vector128<uint> a = Vector128.Create(0x00FFFFFFu); x + 4 <= w; x += 4) (Vector128.LoadUnsafe(ref p, x) & a).StoreUnsafe(ref p, x);
+            for (; x < w; x++) Unsafe.Add(ref p, x) &= 0x00FFFFFFu;
         }
 
         // Expands width grey bytes into opaque RGBA8, which is also BGRA8.

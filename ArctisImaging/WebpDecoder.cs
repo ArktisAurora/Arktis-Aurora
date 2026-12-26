@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
@@ -90,38 +91,33 @@ namespace Arctis.Imaging
         {
             if (!TryReadContainer(data, out Container c)) throw new ImageFormatException("WebP container is invalid");
             ReadOnlySpan<byte> stream = data.Slice(c.payloadAt, c.payloadLength);
-            int fw = c.frameWidth, fh = c.frameHeight;
-            bool whole = fw == c.width && fh == c.height;
-            if (c.kind == Lossless && whole)
+            int fw = c.frameWidth, fh = c.frameHeight, size = ImageCodec.BytesPerPixel(layout);
+            Span<byte> frame = destination.Slice(c.frameY * pitch + c.frameX * size);
+            if (c.kind == Lossless) DecodeLossless(stream, fw, fh, frame, pitch, layout);
+            else if (c.alphaLength == 0) Vp8Decoder.Decode(stream, fw, fh, default, frame, pitch, layout);
+            else
             {
-                DecodeLossless(stream, fw, fh, destination, pitch, layout);
-                return;
-            }
-            if (c.kind == Lossy && whole && layout == PixelLayout.RGBA8)
-            {
-                Vp8Decoder.Decode(stream, fw, fh, destination, pitch);
-                if (c.alphaLength > 0) DecodeAlpha(data.Slice(c.alphaAt, c.alphaLength), fw, fh, destination, pitch);
-                return;
-            }
-
-            byte[] frame = ArrayPool<byte>.Shared.Rent(fw * fh * 4);
-            try
-            {
-                Span<byte> rgba = frame.AsSpan(0, fw * fh * 4);
-                if (c.kind == Lossless) DecodeLossless(stream, fw, fh, rgba, fw * 4, PixelLayout.RGBA8);
-                else
+                byte[] plane = ArrayPool<byte>.Shared.Rent(fw * fh);
+                try
                 {
-                    Vp8Decoder.Decode(stream, fw, fh, rgba, fw * 4);
-                    if (c.alphaLength > 0) DecodeAlpha(data.Slice(c.alphaAt, c.alphaLength), fw, fh, rgba, fw * 4);
+                    try
+                    {
+                        DecodeAlpha(data.Slice(c.alphaAt, c.alphaLength), fw, fh, plane);
+                    }
+                    catch
+                    {
+                        // damage in the picture itself is reported first
+                        Vp8Decoder.Decode(stream, fw, fh, default, frame, pitch, layout);
+                        throw;
+                    }
+                    Vp8Decoder.Decode(stream, fw, fh, plane.AsSpan(0, fw * fh), frame, pitch, layout);
                 }
-                if (whole)
-                    for (int y = 0; y < fh; y++) PixelRows.FromRgba(rgba.Slice(y * fw * 4), destination.Slice(y * pitch), fw, layout);
-                else Place(rgba, c, destination, pitch, layout);
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(plane);
+                }
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(frame);
-            }
+            if (fw != c.width || fh != c.height) ClearAround(c, destination, pitch, size);
         }
 
         private static void DecodeLossless(ReadOnlySpan<byte> stream, int width, int height, Span<byte> destination, int pitch, PixelLayout layout)
@@ -139,60 +135,39 @@ namespace Arctis.Imaging
             return new Bits { data = stream.Slice(5) };
         }
 
-        // Writes a frame onto a transparent canvas the size of the destination.
-        private static void Place(ReadOnlySpan<byte> frame, in Container c, Span<byte> destination, int pitch, PixelLayout layout)
+        // Makes the canvas around a smaller frame transparent, which is zero in every layout.
+        private static void ClearAround(in Container c, Span<byte> destination, int pitch, int size)
         {
-            int rowBytes = c.width * 4, frameBytes = c.frameWidth * 4;
-            byte[] row = ArrayPool<byte>.Shared.Rent(rowBytes);
-            try
+            for (int y = 0; y < c.height; y++)
             {
-                Span<byte> canvas = row.AsSpan(0, rowBytes);
-                for (int y = 0; y < c.height; y++)
+                Span<byte> row = destination.Slice(y * pitch, c.width * size);
+                if (y < c.frameY || y >= c.frameY + c.frameHeight) row.Clear();
+                else
                 {
-                    canvas.Clear();
-                    int fy = y - c.frameY;
-                    if (fy >= 0 && fy < c.frameHeight) frame.Slice(fy * frameBytes, frameBytes).CopyTo(canvas.Slice(c.frameX * 4));
-                    PixelRows.FromRgba(canvas, destination.Slice(y * pitch), c.width, layout);
+                    row.Slice(0, c.frameX * size).Clear();
+                    row.Slice((c.frameX + c.frameWidth) * size).Clear();
                 }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(row);
             }
         }
 
         #region alpha
-        // Decodes an ALPH chunk, raw or VP8L-coded and then unfiltered, into the alpha bytes of RGBA8 rows.
-        private static void DecodeAlpha(ReadOnlySpan<byte> chunk, int width, int height, Span<byte> rgba, int pitch)
+        // Decodes an ALPH chunk, raw or VP8L-coded and then unfiltered, into a plane.
+        private static void DecodeAlpha(ReadOnlySpan<byte> chunk, int width, int height, byte[] plane)
         {
             int method = chunk[0] & 3, filter = chunk[0] >> 2 & 3;
             if (method > 1 || (chunk[0] >> 4 & 3) > 1 || chunk[0] >> 6 != 0) throw new ImageFormatException($"WebP alpha header 0x{chunk[0]:X2} is invalid");
             int count = width * height;
-            byte[] plane = ArrayPool<byte>.Shared.Rent(count);
-            try
+            if (method == 0)
             {
-                if (method == 0)
-                {
-                    if (chunk.Length - 1 < count) throw new ImageFormatException("WebP alpha plane is truncated");
-                    chunk.Slice(1, count).CopyTo(plane);
-                }
-                else
-                {
-                    Bits br = new Bits { data = chunk.Slice(1) };
-                    DecodeImage(ref br, width, height, plane, width, PixelLayout.R8, true);
-                }
-                for (int y = 0; y < height; y++)
-                {
-                    Span<byte> row = plane.AsSpan(y * width, width);
-                    Unfilter(filter, y > 0 ? plane.AsSpan((y - 1) * width, width) : default, row);
-                    int at = y * pitch + 3;
-                    for (int x = 0; x < row.Length; x++) rgba[at + x * 4] = row[x];
-                }
+                if (chunk.Length - 1 < count) throw new ImageFormatException("WebP alpha plane is truncated");
+                chunk.Slice(1, count).CopyTo(plane);
             }
-            finally
+            else
             {
-                ArrayPool<byte>.Shared.Return(plane);
+                Bits br = new Bits { data = chunk.Slice(1) };
+                DecodeImage(ref br, width, height, plane, width, PixelLayout.R8, true);
             }
+            for (int y = 0; y < height; y++) Unfilter(filter, y > 0 ? plane.AsSpan((y - 1) * width, width) : default, plane.AsSpan(y * width, width));
         }
 
         // Undoes one row's horizontal, vertical or gradient prediction in place; above is the unfiltered row before it,
@@ -202,15 +177,34 @@ namespace Arctis.Imaging
             if (filter == 0) return;
             if (above.IsEmpty || filter == 1)
             {
-                int pred = above.IsEmpty ? 0 : above[0];
-                for (int i = 0; i < row.Length; i++) pred = row[i] = (byte)(pred + row[i]);
+                int pred = above.IsEmpty ? 0 : above[0], x = 0;
+                for (; x + 16 <= row.Length; x += 16)
+                {
+                    // running sums over 2, 4, 8 and then 16 samples
+                    Vector128<byte> v = Vector128.Create<byte>(row.Slice(x));
+                    v += Vector128.Shuffle(v, Vector128.Create((byte)255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14));
+                    v += Vector128.Shuffle(v, Vector128.Create((byte)255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13));
+                    v += Vector128.Shuffle(v, Vector128.Create((byte)255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11));
+                    v += Vector128.Shuffle(v, Vector128.Create((byte)255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7));
+                    v += Vector128.Create((byte)pred);
+                    v.CopyTo(row.Slice(x));
+                    pred = row[x + 15];
+                }
+                for (; x < row.Length; x++) pred = row[x] = (byte)(pred + row[x]);
                 return;
             }
             if (filter == 2)
             {
-                for (int i = 0; i < row.Length; i++) row[i] = (byte)(above[i] + row[i]);
+                int x = 0;
+                for (; x + Vector<byte>.Count <= row.Length; x += Vector<byte>.Count) (new Vector<byte>(above.Slice(x)) + new Vector<byte>(row.Slice(x))).CopyTo(row.Slice(x));
+                for (; x < row.Length; x++) row[x] = (byte)(above[x] + row[x]);
                 return;
             }
+            UndoGradient(above, row);
+        }
+
+        private static void UndoGradient(ReadOnlySpan<byte> above, Span<byte> row)
+        {
             int left = above[0], topLeft = above[0];
             for (int i = 0; i < row.Length; i++)
             {

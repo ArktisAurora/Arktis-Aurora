@@ -48,6 +48,104 @@ namespace ArctisAurora.Core.UI.Notes
         public int depth = 6;
     }
 
+    // One square of a figure's matrix, in the options its mask has a bit for.
+    public readonly struct FigureCell
+    {
+        public readonly float x;
+        public readonly float y;
+        public readonly float side;
+        public readonly string color;
+        public readonly float alpha;
+        public readonly uint options;
+
+        public FigureCell(float x, float y, float side, string color, float alpha, uint options)
+        {
+            this.x = x;
+            this.y = y;
+            this.side = side;
+            this.color = color;
+            this.alpha = alpha;
+            this.options = options;
+        }
+    }
+
+    // A figure's matrix without its cells: where its grid lines go.
+    public readonly struct FigureGrid
+    {
+        public readonly float x;
+        public readonly float y;
+        public readonly float side;
+        public readonly int columns;
+        public readonly int rows;
+
+        public FigureGrid(float x, float y, float side, int columns, int rows)
+        {
+            this.x = x;
+            this.y = y;
+            this.side = side;
+            this.columns = columns;
+            this.rows = rows;
+        }
+    }
+
+    // One line of text in a figure; y is its middle, x its start, middle or end by the alignment.
+    public readonly struct FigureCaption
+    {
+        public readonly float x;
+        public readonly float y;
+        public readonly string text;
+        public readonly TextAlignment alignment;
+        public readonly bool isBold;
+        public readonly uint options;
+
+        public FigureCaption(float x, float y, string text, TextAlignment alignment, bool isBold, uint options)
+        {
+            this.x = x;
+            this.y = y;
+            this.text = text;
+            this.alignment = alignment;
+            this.isBold = isBold;
+            this.options = options;
+        }
+    }
+
+    // An arrow pointing right in a figure, from x along y.
+    public readonly struct FigureArrow
+    {
+        public readonly float x;
+        public readonly float y;
+        public readonly float width;
+        public readonly uint options;
+
+        public FigureArrow(float x, float y, float width, uint options)
+        {
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.options = options;
+        }
+    }
+
+    // A drawn figure whose marks change with the option picked: its <Figure> element, written back unchanged, and what it holds.
+    public sealed class NoteFigure : NoteNode
+    {
+        public readonly XElement element;
+
+        // the options, the one it opens on, and the name figures that switch together share
+        public string[] options = Array.Empty<string>();
+        public int selected;
+        public string? group;
+
+        // height of the drawing in design pixels, and what is drawn in it
+        public float height;
+        public FigureCell[] cells = Array.Empty<FigureCell>();
+        public FigureGrid[] grids = Array.Empty<FigureGrid>();
+        public FigureCaption[] captions = Array.Empty<FigureCaption>();
+        public FigureArrow[] arrows = Array.Empty<FigureArrow>();
+
+        public NoteFigure(XElement element) => this.element = element;
+    }
+
     // One block of a note as data: its string, spans and block properties.
     public sealed class NoteBlock : NoteNode
     {

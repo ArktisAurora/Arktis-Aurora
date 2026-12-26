@@ -135,6 +135,13 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         [A_XSDElementProperty("Ribbon", "Settings", "The ribbon category picked in the window.")]
         public string ribbon { get; set; } = "Format";
 
+        // 0 when not recorded
+        [A_XSDElementProperty("PanesWidth", "Settings", "Width of the area its panes filled; 0 when not recorded.")]
+        public float panesWidth { get; set; }
+
+        [A_XSDElementProperty("PanesHeight", "Settings", "Height of the area its panes filled; 0 when not recorded.")]
+        public float panesHeight { get; set; }
+
         [A_XSDElementProperty("SessionRoot", "Settings")]
         public List<SessionRoot> roots = new List<SessionRoot>();
 
@@ -178,6 +185,9 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         // How the host turns a saved path into a tab. The engine can build the editor but not what
         // the host binds to it, so restoring tabs needs this set.
         public static Func<string, bool, TabItemControl> tabFactory;
+
+        // Runs at the end of every capture, for what the host records beside the windows.
+        public static Action? onCapture;
 
         // secondary windows are renamed on restore, so a later tear-off cannot collide with one
         private const string restoredWindow = "session-";
@@ -320,7 +330,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
             TabViewControl seed = workspace.LoadPane();
             workspace.ribbonCategory = record.ribbon;
-            if (seed != null) Build(panes[0], seed);
+            if (seed != null) Build(panes[0], seed, tabFactory);
         }
 
         private static List<SessionPane> ShownPanes(List<SessionWorkspace> workspaces)
@@ -333,9 +343,9 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
 
         // The arrangement replayed as the splits that would have produced it, so all of
         // SplitViewControl's grip and sizing rules are the ones that apply.
-        private static void Build(SessionPane record, TabViewControl into)
+        private static void Build(SessionPane record, TabViewControl into, Func<string, bool, TabItemControl> factory)
         {
-            if (record.panes.Count == 0) { FillTabs(record, into); return; }
+            if (record.panes.Count == 0) { FillTabs(record, into, factory); return; }
 
             bool vertical = record.orientation == StackPanelControl.Orientation.Vertical;
             SplitViewControl.SplitEdge edge = vertical
@@ -366,15 +376,15 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                     else panes[i].preferredWidth = child.size;
                 }
 
-                Build(child, panes[i]);
+                Build(child, panes[i], factory);
             }
         }
 
         // A note that is no longer on disk is dropped rather than reopened, so the active index is
         // resolved against the tabs that were actually built.
-        private static void FillTabs(SessionPane record, TabViewControl view)
+        private static void FillTabs(SessionPane record, TabViewControl view, Func<string, bool, TabItemControl> factory)
         {
-            if (tabFactory == null)
+            if (factory == null)
             {
                 Log.Warn($"no tab factory — {record.tabs.Count} tab(s) not reopened.");
                 return;
@@ -391,7 +401,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
                     continue;
                 }
 
-                TabItemControl tab = tabFactory(path, record.tabs[i].asXml);
+                TabItemControl tab = factory(path, record.tabs[i].asXml);
                 if (tab == null) continue;
 
                 TabViewControl.FileEditorOf(tab)?.RestoreView(record.tabs[i]);
@@ -417,6 +427,7 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         public static bool Capture()
         {
             SettingsRegistry.Get<SessionLayout>().Record();
+            onCapture?.Invoke();
             return true;
         }
 
@@ -533,6 +544,166 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             SessionScope fresh = new SessionScope { key = key };
             scopes.Add(fresh);
             return fresh;
+        }
+        #endregion
+
+        #region ---- one window's panes ----
+        // Records a window's panes under key with only the tabs keep accepts; with none, the earlier record stays.
+        public static void RecordPanes(string key, RenderWindow window, Func<string, bool> keep)
+        {
+            WorkspaceControl workspace = WorkspaceControl.In(window.ui?.uiRoot);
+            if (workspace?.content is not Control content || PaneOf(content) is not SessionPane all || Kept(all, keep) is not SessionPane panes) return;
+
+            SessionWindow record = new SessionWindow
+            {
+                document = window.uiDocument,
+                ribbon = workspace.ribbonCategory,
+                panesWidth = workspace.arrangedRect.width,
+                panesHeight = workspace.arrangedRect.height
+            };
+            record.panes.Add(panes);
+            SettingsRegistry.Get<SessionLayout>().ScopeFor(key).windows = new List<SessionWindow>(1) { record };
+        }
+
+        // Puts the panes recorded under key in place of the window's own, sized to the room they have now.
+        // A tab the factory answers null for is left out. False when nothing is recorded.
+        public static bool RestorePanes(string key, RenderWindow window, Func<string, bool, TabItemControl> factory)
+        {
+            SessionScope? recorded = SettingsRegistry.Get<SessionLayout>().Recorded(key);
+            if (recorded == null || recorded.windows.Count == 0 || recorded.windows[0].panes.Count == 0) return false;
+            if (WorkspaceControl.In(window.ui?.uiRoot) is not WorkspaceControl workspace) return false;
+
+            SessionWindow record = recorded.windows[0];
+            for (int i = workspace.children.Count - 1; i >= 0; i--) workspace.children[i].Destroy();
+            TabViewControl seed = workspace.LoadPane();
+            if (seed == null) return false;
+
+            workspace.ribbonCategory = record.ribbon;
+            Build(record.panes[0], seed, factory);
+            CollapseEmpty(workspace);
+            if (record.panesWidth > 0f && record.panesHeight > 0f) new PaneFit(workspace, record.panesWidth, record.panesHeight);
+            Log.Info($"restored the panes of '{key}'");
+            return true;
+        }
+
+        // A copy holding only the tabs keep accepts, a split left with one side becoming that side; null when none stay.
+        private static SessionPane? Kept(SessionPane pane, Func<string, bool> keep)
+        {
+            SessionPane kept = new SessionPane { orientation = pane.orientation, size = pane.size };
+            for (int i = 0; i < pane.tabs.Count; i++)
+            {
+                if (!keep(pane.tabs[i].path)) continue;
+
+                if (i == pane.active) kept.active = kept.tabs.Count;
+                kept.tabs.Add(pane.tabs[i]);
+            }
+            for (int i = 0; i < pane.panes.Count; i++)
+                if (Kept(pane.panes[i], keep) is SessionPane child) kept.panes.Add(child);
+
+            if (kept.panes.Count == 1)
+            {
+                kept.panes[0].size = pane.size;
+                return kept.panes[0];
+            }
+            return kept.tabs.Count + kept.panes.Count > 0 ? kept : null;
+        }
+
+        // Closes every pane of a split that got no tab.
+        private static void CollapseEmpty(WorkspaceControl workspace)
+        {
+            List<TabViewControl> views = new List<TabViewControl>(8);
+            foreach (TabViewControl view in TabViewControl.TabViews(workspace)) views.Add(view);
+            for (int i = 0; i < views.Count; i++)
+                if (views[i].ItemCount == 0 && views[i].parent is SplitViewControl split) SplitViewControl.Collapse(split, views[i]);
+        }
+
+        // Keeps restored panes in proportion to their workspace until the panels sliding beside it have settled.
+        private sealed class PaneFit : Entity
+        {
+            // ticks the room has to hold still for, so a bar that starts late is waited for
+            private const int settledTicks = 10;
+
+            private readonly WorkspaceControl workspace;
+            private readonly float panesWidth;
+            private readonly float panesHeight;
+
+            // the fixed panes and the sizes they were recorded at
+            private readonly List<Control> panes = new List<Control>(8);
+            private readonly List<float> sizes = new List<float>(8);
+
+            private float fittedWidth;
+            private float fittedHeight;
+            private int settled;
+
+            public PaneFit(WorkspaceControl workspace, float panesWidth, float panesHeight)
+            {
+                this.workspace = workspace;
+                this.panesWidth = panesWidth;
+                this.panesHeight = panesHeight;
+                if (workspace.content is Control content) Collect(content);
+                Fit();
+                SetTicking(true);
+            }
+
+            private void Collect(Control node)
+            {
+                if (node is not SplitViewControl split) return;
+
+                for (int i = 0; i < split.children.Count; i++)
+                {
+                    if (split.children[i] is not Control pane || pane is SplitterControl) continue;
+
+                    float size = IsVertical(split) ? pane.preferredHeight : pane.preferredWidth;
+                    if (size > 0f)
+                    {
+                        panes.Add(pane);
+                        sizes.Add(size);
+                    }
+                    Collect(pane);
+                }
+            }
+
+            public override void OnTick()
+            {
+                base.OnTick();
+                if (workspace.destroyed) { Destroy(); return; }
+
+                bool isStill = !Fit() && !IsSliding() && fittedWidth > 0f;
+                settled = isStill ? settled + 1 : 0;
+                if (settled >= settledTicks) Destroy();
+            }
+
+            // True when the room changed since the last fit.
+            private bool Fit()
+            {
+                float width = workspace.arrangedRect.width;
+                float height = workspace.arrangedRect.height;
+                if (width <= 0f || height <= 0f || width == fittedWidth && height == fittedHeight) return false;
+
+                fittedWidth = width;
+                fittedHeight = height;
+                for (int i = 0; i < panes.Count; i++)
+                {
+                    Control pane = panes[i];
+                    if (pane.destroyed || pane.parent is not SplitViewControl split) continue;
+
+                    if (IsVertical(split)) pane.preferredHeight = MathF.Max(pane.minHeight, sizes[i] * height / panesHeight);
+                    else pane.preferredWidth = MathF.Max(pane.minWidth, sizes[i] * width / panesWidth);
+                }
+                return true;
+            }
+
+            // Whether a panel beside the workspace is still sliding.
+            private bool IsSliding()
+            {
+                for (Control c = workspace; c.parent is Control up; c = up)
+                    for (int i = 0; i < up.children.Count; i++)
+                        if (up.children[i] is RevealControl panel && panel.reveal != (panel.isOpen ? 1f : 0f)) return true;
+
+                return false;
+            }
+
+            private static bool IsVertical(SplitViewControl split) => split.orientation == StackPanelControl.Orientation.Vertical;
         }
         #endregion
     }
