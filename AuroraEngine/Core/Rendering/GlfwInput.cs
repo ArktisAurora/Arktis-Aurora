@@ -1,5 +1,6 @@
 using Silk.NET.GLFW;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.EngineWork.Rendering
 {
@@ -16,7 +17,37 @@ namespace ArctisAurora.EngineWork.Rendering
             window.os.SetScrollCallback(ScrollWheel);
             window.os.SetFocusCallback(window.FocusChanged);
             window.FocusChanged(window.os.handle, AGlfwWindow._glfw.GetWindowAttrib(window.os.handle, WindowAttributeGetter.Focused));
+            if (OperatingSystem.IsWindows()) FileDropTarget.Register(window);
+            else window.os.SetDropCallback(DropFiles);
         }
+
+        // Files dropped where no drag was seen before; Wayland does not say where.
+        private static void DropFiles(WindowHandle* window, int count, nint paths)
+        {
+            RenderWindow target = Engine.WindowFor(window);
+            if (target == null) return;
+
+            string[] files = new string[count];
+            for (int i = 0; i < count; i++) files[i] = Marshal.PtrToStringUTF8(((nint*)paths)[i])!;
+            AGlfwWindow._glfw.GetCursorPos(window, out double x, out double y);
+
+            InputHandler.Post(new RawInputEvent
+            {
+                kind = InputEventKind.FileDrop,
+                paths = files,
+                aim = IsWayland() ? FileDropAim.Unknown : FileDropAim.Unseen,
+                position = new Vector2((float)x, (float)y),
+                window = target,
+                timestamp = Engine.totalTime
+            });
+        }
+
+        // GLFW_PLATFORM_WAYLAND
+        private const int waylandPlatform = 0x00060003;
+
+        private static bool IsWayland() =>
+            AGlfwWindow._glfw.Context.TryGetProcAddress("glfwGetPlatform", out nint platform)
+            && ((delegate* unmanaged<int>)platform)() == waylandPlatform;
 
         private static void CharInput(WindowHandle* window, uint codepoint) =>
             InputHandler.Post(new RawInputEvent { kind = InputEventKind.Text, codepoint = codepoint, window = Engine.WindowFor(window), timestamp = Engine.totalTime });

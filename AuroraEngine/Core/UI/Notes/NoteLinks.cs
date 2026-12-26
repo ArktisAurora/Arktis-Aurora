@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Sheets;
 using System.Text.RegularExpressions;
@@ -16,8 +17,14 @@ namespace ArctisAurora.Core.UI.Notes
         private static readonly Regex xmlAttribute = new Regex(@"(\s(Link|Text)="")([^""]*)("")");
         private static readonly Regex mdLink = new Regex(@"(?<!!)\[\[([^\[\]|]+)((?:\|[^\[\]]*)?)\]\]");
 
-        // Links naming the note by its old name or path name it by its new one.
-        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes)
+        // a picture in a file: a <Run> tag's Image, and in Markdown ![](path) or an <img> tag's src
+        private static readonly Regex xmlPicture = new Regex(@"(<Run\b[^>]*?\sImage="")([^""]*)("")");
+        private static readonly Regex mdPicture = new Regex(@"(!\[[^\[\]]*\]\()(<[^<>]*>|[^()\s]*)(\))");
+        private static readonly Regex htmlPicture = new Regex(@"(<img\b[^>]*?\ssrc="")([^""]*)("")", RegexOptions.IgnoreCase);
+
+        // Links naming the note by its old name or path name it by its new one. A moved file's links take what follow
+        // answers for a file and a name part written in it instead.
+        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes, Func<string, string, string?>? follow = null)
         {
             string oldFull = Path.GetFullPath(oldPath).Replace('\\', '/');
             string newName = Path.GetFileNameWithoutExtension(newPath);
@@ -26,7 +33,9 @@ namespace ArctisAurora.Core.UI.Notes
             {
                 int hash = target.IndexOf('#');
                 string name = hash < 0 ? target : target[..hash];
-                if (name.Trim().Length == 0 || !Names(name, oldFull)) return null;
+                if (name.Trim().Length == 0) return null;
+                if (follow != null) return follow(note, name) is string followed ? followed + (hash < 0 ? string.Empty : target[hash..]) : null;
+                if (!Names(name, oldFull)) return null;
 
                 int slash = name.LastIndexOf('/');
                 return (slash < 0 ? newName : name[..(slash + 1)] + newName) + (hash < 0 ? string.Empty : target[hash..]);
@@ -54,8 +63,52 @@ namespace ArctisAurora.Core.UI.Notes
             });
         }
 
+        // Points a note's pictures, written from the folder it was in, at the same files from the folder it is in now.
+        public static void MovePictures(string note, string oldFolder)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(note))!;
+            if (TabViewControl.FindOpenDocument(note, out _) is TabItemControl item
+                && TabViewControl.EditorOf(item)?.session?.document.encryption is PasswordKey key)
+            {
+                if (EncryptedFile.TryRead(note, key, out byte[] plain) && SheetLinks.Rewritten(plain, false, Moved) is byte[] changed)
+                    EncryptedFile.Write(note, key, changed);
+                return;
+            }
+            SheetLinks.RewriteFile(note, "Update pictures in", Moved);
+
+            string? Moved(string text, bool markdown)
+            {
+                string moved = markdown
+                    ? htmlPicture.Replace(mdPicture.Replace(text, match => MovedMarkdown(match, oldFolder, folder)), match => MovedMarkdown(match, oldFolder, folder))
+                    : xmlPicture.Replace(text, match =>
+                    {
+                        string source = XElement.Parse($"<a v=\"{match.Groups[2].Value}\"/>").Attribute("v")!.Value;
+                        return match.Groups[1].Value + SheetLinks.Escaped(MovedPicture(source, oldFolder, folder)) + match.Groups[3].Value;
+                    });
+                return moved == text ? null : moved;
+            }
+        }
+
+        private static string MovedMarkdown(Match match, string from, string to)
+        {
+            string written = match.Groups[2].Value;
+            bool isBracketed = written.StartsWith('<');
+            string source = isBracketed ? written[1..^1] : Uri.UnescapeDataString(written);
+            string moved = MovedPicture(source, from, to);
+            if (moved == source) return match.Value;
+
+            moved = isBracketed ? "<" + moved + ">"
+                : moved.Replace("%", "%25").Replace(" ", "%20").Replace("(", "%28").Replace(")", "%29");
+            return match.Groups[1].Value + moved + match.Groups[3].Value;
+        }
+
+        // A web or absolute path stays as it is.
+        private static string MovedPicture(string source, string from, string to) =>
+            source.Length == 0 || source.Contains("://") || source.StartsWith("data:") || Path.IsPathRooted(source) ? source
+                : Path.GetRelativePath(to, Path.GetFullPath(Path.Combine(from, source))).Replace('\\', '/');
+
         // Whether a link's name part points at the note at full: its bare name, or a path ending with or without the extension.
-        private static bool Names(string name, string full)
+        public static bool Names(string name, string full)
         {
             string n = name.Trim().Replace('\\', '/');
             string bare = full[..^Path.GetExtension(full).Length];

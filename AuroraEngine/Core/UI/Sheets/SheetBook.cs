@@ -259,7 +259,8 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // Rekeys the file and rewrites every reference to it, loaded or on disk; a CSV renamed to a CSV renames its page too.
-        public static void Renamed(string oldPath, string newPath, IEnumerable<string> vaultSheets)
+        // follow answers for a moved file's references as in NoteLinks.Renamed.
+        public static void Renamed(string oldPath, string newPath, IEnumerable<string> vaultSheets, Func<string, string, string?>? follow = null)
         {
             oldPath = Path.GetFullPath(oldPath);
             newPath = Path.GetFullPath(newPath);
@@ -278,7 +279,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
             string NewPage(string page) => pageFollows && page.Equals(oldName, StringComparison.OrdinalIgnoreCase) ? newName : page;
             Func<string, string> RenameIn(SheetDocument owner, string ownerPath) => raw => SheetFormula.RenamePrefix(raw, (file, page) =>
-                file != null ? (Points(ownerPath, file, oldPath) ? (Renamed(file, oldPath, newPath), NewPage(page)) : null)
+                file != null && follow != null ? (follow(ownerPath, file) is string followed ? (followed, NewPage(page)) : null)
+                : file != null ? (Points(ownerPath, file, oldPath) ? (Renamed(file, oldPath, newPath), NewPage(page)) : null)
                 : ReferenceEquals(owner, moved) ? (null, NewPage(page)) : null);
 
             foreach ((string path, SheetDocument document) in documents)
@@ -367,7 +369,7 @@ namespace ArctisAurora.Core.UI.Sheets
         public static string FilePart(string? destination, string source) => (filePrefix?.Invoke(destination, source) ?? "") + FileName(source);
 
         // A file part names a path when it is the file's name or the end of its path, as vault links resolve.
-        internal static bool Names(string file, string path)
+        public static bool Names(string file, string path)
         {
             string name = file.Trim().Replace('\\', '/');
             string target = path.Replace('\\', '/');

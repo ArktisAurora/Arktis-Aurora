@@ -1,6 +1,7 @@
 ﻿using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Threading;
+using ArctisAurora.Core.UI;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
 using Silk.NET.Vulkan;
@@ -23,7 +24,18 @@ namespace ArctisAurora.EngineWork
         PointerMove,
         Scroll,
         ScrollContact,
-        Text
+        Text,
+        FileDragOver,
+        FileDragLeave,
+        FileDrop
+    }
+
+    // What was known of a file drop's place: shown under the drag before it, seen only at the drop, or not at all.
+    public enum FileDropAim
+    {
+        Shown,
+        Unseen,
+        Unknown
     }
 
     public enum PointerKind
@@ -50,6 +62,10 @@ namespace ArctisAurora.EngineWork
         // scroll offset, and a character's codepoint
         public Vector2 delta;
         public uint codepoint;
+
+        // files another program drags or drops
+        public string[] paths;
+        public FileDropAim aim;
     }
 
     public class KeyStateEntry
@@ -1064,6 +1080,15 @@ namespace ArctisAurora.EngineWork
                             charInputWriteQueue.Enqueue(c);
                             lastCharInput = c;
                         }
+                        break;
+                    case InputEventKind.FileDragOver:
+                        UIEngine.DragFiles(evt.window, evt.position, evt.paths);
+                        break;
+                    case InputEventKind.FileDragLeave:
+                        UIEngine.LeaveFiles();
+                        break;
+                    case InputEventKind.FileDrop:
+                        UIEngine.DropFiles(evt.window, evt.position, evt.paths, evt.aim);
                         break;
                 }
             }
