@@ -51,6 +51,7 @@
       <xs:element name="Threads" type="types:Threads" />
       <xs:element name="FrameCap" type="types:FrameCap" />
       <xs:element name="Idle" type="types:Idle" />
+      <xs:element name="UltraAdvanced" type="types:UltraAdvanced" />
       <xs:element name="ImageLimits" type="types:ImageLimits" />
       <xs:element name="LogConsole" type="types:LogConsole" />
       <xs:element name="LogFile" type="types:LogFile" />
@@ -66,6 +67,7 @@
   </xs:complexType>
   <xs:attributeGroup name="Bind.Attributes">
     <xs:attribute name="Action" type="xs:string" />
+    <xs:attribute name="Default" type="xs:string" />
     <xs:attribute name="Trigger" type="Input:Keys" />
     <xs:attribute name="Modifiers" type="xs:string" />
   </xs:attributeGroup>
@@ -537,6 +539,21 @@
       <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:Setting.Children" />
     </xs:sequence>
   </xs:complexType>
+  <xs:attributeGroup name="UltraAdvanced.Attributes">
+    <xs:attributeGroup ref="types:Setting.Attributes" />
+    <xs:attribute name="On" type="xs:boolean" />
+  </xs:attributeGroup>
+  <xs:element name="UltraAdvanced" type="types:UltraAdvanced" />
+  <xs:complexType name="UltraAdvanced">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:UltraAdvanced.Attributes" />
+  </xs:complexType>
+  <xs:element name="Advanced" type="types:Advanced" />
+  <xs:complexType name="Advanced">
+    <xs:sequence>
+      <xs:group minOccurs="0" maxOccurs="unbounded" ref="types:Setting.Children" />
+    </xs:sequence>
+  </xs:complexType>
   <xs:simpleType name="SettingScope">
     <xs:restriction base="xs:string">
       <xs:enumeration value="App" />
@@ -563,6 +580,7 @@
       <xs:element name="DocumentSettings" type="types:DocumentSettings" />
       <xs:element name="Session" type="types:Session" />
       <xs:element name="Threading" type="types:Threading" />
+      <xs:element name="Advanced" type="types:Advanced" />
       <xs:element name="Imaging" type="types:Imaging" />
       <xs:element name="Logging" type="types:Logging" />
       <xs:element name="Profiling" type="types:Profiling" />

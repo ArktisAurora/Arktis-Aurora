@@ -11,6 +11,7 @@ using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Search;
 using ArctisAurora.Core.UI.Text;
+using ArctisAurora.Core.UI.Windows;
 using Image = Arctis.Imaging.Image;
 using System.Numerics;
 using System.Text;
@@ -176,6 +177,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 anchorColumn = Math.Min(anchorColumn, sheet.page.columns - 1);
                 if (activeRow >= sheet.page.rows || activeColumn >= sheet.page.columns) Select(activeRow, activeColumn, true);
             }
+            if (!editing) KeepOnMerge();
             sheet.CellsChanged();
             strip.Sync();
             SyncFormula();
@@ -324,6 +326,7 @@ namespace ArctisAurora.Core.UI.Sheets
             bool clamped = sheet != null && document.fixedSize;
             activeRow = Math.Clamp(row, 0, clamped ? sheet!.page.rows - 1 : int.MaxValue);
             activeColumn = Math.Clamp(column, 0, clamped ? sheet!.page.columns - 1 : int.MaxValue);
+            KeepOnMerge();
             if (!extend)
             {
                 anchorRow = activeRow;
@@ -335,7 +338,22 @@ namespace ArctisAurora.Core.UI.Sheets
             SyncFormula();
         }
 
-        public void Move(int rows, int columns, bool extend) => Select(activeRow + rows, activeColumn + columns, extend);
+        // Steps from the active cell, from the far side of the merge it is.
+        public void Move(int rows, int columns, bool extend)
+        {
+            SheetRange from = Active();
+            Select((rows > 0 ? from.bottom : from.top) + rows, (columns > 0 ? from.right : from.left) + columns, extend);
+        }
+
+        // The active cell, or the merge it is.
+        internal SheetRange Active() => sheet != null && sheet.page.MergeAt(activeRow, activeColumn, out SheetRange merge)
+            ? merge : new SheetRange(activeRow, activeColumn, activeRow, activeColumn);
+
+        // Has a merge's top left cell active in place of one it covers.
+        private void KeepOnMerge()
+        {
+            if (sheet != null && sheet.page.MergeAt(activeRow, activeColumn, out SheetRange merge)) (activeRow, activeColumn) = (merge.top, merge.left);
+        }
 
         // Commits an open edit, then steps down (up with back).
         public void Enter(bool back)
@@ -358,15 +376,15 @@ namespace ArctisAurora.Core.UI.Sheets
             Select(Math.Max(0, rows - 1), Math.Max(0, columns - 1), true);
         }
 
-        public bool IsSelected(int row, int column)
-        {
-            (int top, int left, int bottom, int right) = Range();
-            return row >= top && row <= bottom && column >= left && column <= right;
-        }
+        public bool IsSelected(int row, int column) => Range().Contains(row, column);
 
-        private (int top, int left, int bottom, int right) Range() =>
-            (Math.Min(anchorRow, activeRow), Math.Min(anchorColumn, activeColumn),
-             Math.Max(anchorRow, activeRow), Math.Max(anchorColumn, activeColumn));
+        // The selected cells, every merge among them whole.
+        internal SheetRange Range()
+        {
+            SheetRange picked = new SheetRange(Math.Min(anchorRow, activeRow), Math.Min(anchorColumn, activeColumn),
+                Math.Max(anchorRow, activeRow), Math.Max(anchorColumn, activeColumn));
+            return sheet != null ? sheet.page.Whole(picked) : picked;
+        }
 
         internal void RequestScrollToActive()
         {
@@ -385,6 +403,9 @@ namespace ArctisAurora.Core.UI.Sheets
             (editRow, editColumn) = (activeRow, activeColumn);
 
             TextBoxControl field = sheet.field;
+            SheetFormat format = sheet.page.Format(editRow, editColumn);
+            field.fontName = format.font ?? "default";
+            field.fontSize = sheet.SizeOf(in format);
             field.text = keep ? Layer.Get(editRow, editColumn) ?? string.Empty : string.Empty;
             UIEngine.SetActiveControl(field);
             field.Focus();
@@ -562,15 +583,190 @@ namespace ArctisAurora.Core.UI.Sheets
                     SheetFormat after = change(before);
                     if (before != after) changed.Add((r, c, before, after));
                 }
+            Reformat(label, changed);
+        }
+
+        // One undo step changing cells' formats, with the height of each row not sized by hand following its largest text.
+        private void Reformat(string label, List<(int row, int column, SheetFormat before, SheetFormat after)> changed)
+        {
             if (changed.Count == 0) return;
 
-            SheetFormatEdit edit = new SheetFormatEdit(document, sheet.page, changed);
+            SheetPage shown = sheet!.page;
+            int first = int.MaxValue;
+            int last = -1;
+            for (int i = 0; i < changed.Count; i++)
+            {
+                if (changed[i].before.size == changed[i].after.size) continue;
+                first = Math.Min(first, changed[i].row);
+                last = Math.Max(last, changed[i].row);
+            }
+
             using (undo.Begin(label))
             {
-                edit.Redo();
-                undo.Push(edit);
+                int[] before = LargestSizes(shown, first, last);
+                Record(label, new SheetFormatEdit(document, shown, changed));
+                int[] after = LargestSizes(shown, first, last);
+                for (int i = 0; i < before.Length; i++)
+                {
+                    float? height = shown.rowHeights.TryGetValue(first + i, out float own) ? own : null;
+                    float? fitting = sheet.FittingHeight(after[i]);
+                    if (height != sheet.FittingHeight(before[i]) || height == fitting) continue;
+                    Record(label, new SheetBandEdit(document, shown, false, first + i, height, fitting));
+                }
             }
         }
+
+        // The largest text size set in each row from first to last, 0 for none; a merge over several rows counts for none of them.
+        private static int[] LargestSizes(SheetPage page, int first, int last)
+        {
+            if (last < first) return Array.Empty<int>();
+
+            int[] largest = new int[last - first + 1];
+            foreach ((long key, SheetFormat format) in page.formats)
+            {
+                int row = SheetDocument.RowOf(key);
+                if (row < first || row > last || format.size <= largest[row - first]) continue;
+                if (page.MergeAt(row, SheetDocument.ColumnOf(key), out SheetRange merge) && merge.top != merge.bottom) continue;
+                largest[row - first] = format.size;
+            }
+            return largest;
+        }
+
+        // The size a format's text is drawn at on the shown page.
+        internal int SizeOf(in SheetFormat format) => sheet!.SizeOf(in format);
+
+        public void SetFont(string asset) => Restyle("Font", format => format with { font = asset == "default" ? null : asset });
+
+        public void SetTextSize(int px) => Restyle("Text size", format => format with { size = px });
+
+        // Draws a line on those edges of the selection, or with None takes it off them, off the cells beside them too.
+        public void SetBorders(SheetEdges edges, SheetLine line)
+        {
+            if (editing || sheet == null) return;
+
+            SheetPage shown = sheet.page;
+            SheetRange range = Range();
+            bool isInside = (edges & SheetEdges.Inside) != 0;
+            bool isTop = (edges & SheetEdges.Top) != 0;
+            bool isRight = (edges & SheetEdges.Right) != 0;
+            bool isBottom = (edges & SheetEdges.Bottom) != 0;
+            bool isLeft = (edges & SheetEdges.Left) != 0;
+
+            List<(int, int, SheetFormat, SheetFormat)> changed = new List<(int, int, SheetFormat, SheetFormat)>();
+            void Put(int row, int column, SheetBorders borders)
+            {
+                SheetFormat before = shown.Format(row, column);
+                if (before.borders != borders) changed.Add((row, column, before, before with { borders = borders }));
+            }
+
+            for (int r = range.top; r <= range.bottom; r++)
+                for (int c = range.left; c <= range.right; c++)
+                {
+                    SheetBorders own = shown.Format(r, c).borders;
+                    Put(r, c, new SheetBorders(
+                        (r == range.top ? isTop : isInside) ? line : own.top,
+                        (c == range.right ? isRight : isInside) ? line : own.right,
+                        (r == range.bottom ? isBottom : isInside) ? line : own.bottom,
+                        (c == range.left ? isLeft : isInside) ? line : own.left));
+                }
+            for (int c = range.left; c <= range.right; c++)
+            {
+                if (isTop && range.top > 0) Put(range.top - 1, c, shown.Format(range.top - 1, c).borders with { bottom = SheetLine.None });
+                if (isBottom) Put(range.bottom + 1, c, shown.Format(range.bottom + 1, c).borders with { top = SheetLine.None });
+            }
+            for (int r = range.top; r <= range.bottom; r++)
+            {
+                if (isLeft && range.left > 0) Put(r, range.left - 1, shown.Format(r, range.left - 1).borders with { right = SheetLine.None });
+                if (isRight) Put(r, range.right + 1, shown.Format(r, range.right + 1).borders with { left = SheetLine.None });
+            }
+            Reformat("Borders", changed);
+        }
+
+        #region ---- merging ----
+        // Makes the selection one cell holding its first value, asking first when there are others to lose.
+        public void Merge()
+        {
+            if (editing || sheet == null || document.isCsv) return;
+
+            SheetPage shown = sheet.page;
+            SheetRange range = Range();
+            if (range.IsCell || range == Active()) return;
+            if (!HasSeveralValues(shown, in range)) Merge(shown, range);
+            else
+                ConfirmWindow.Ask(UIEngine.WindowOf(this), "Merging keeps only the first value in the selection and deletes the others.", null,
+                    ("Cancel", _ => { }),
+                    ("Merge", _ =>
+                    {
+                        if (!destroyed && ReferenceEquals(sheet?.page, shown)) Merge(shown, range);
+                    }));
+        }
+
+        // Whether a layer holds more than one value in a range.
+        private static bool HasSeveralValues(SheetPage page, in SheetRange range)
+        {
+            foreach (SheetLayer layer in page.layers)
+            {
+                int count = 0;
+                foreach (long key in layer.cells.Keys)
+                    if (range.Contains(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key)) && ++count > 1) return true;
+            }
+            return false;
+        }
+
+        private void Merge(SheetPage page, SheetRange range)
+        {
+            List<SheetRange> after = new List<SheetRange>(page.merges.Count + 1);
+            foreach (SheetRange merge in page.merges)
+                if (!merge.DoesIntersect(in range)) after.Add(merge);
+            after.Add(range);
+
+            long corner = SheetDocument.Key(range.top, range.left);
+            using (undo.Begin("Merge cells"))
+            {
+                foreach (SheetLayer layer in page.layers)
+                {
+                    long first = long.MaxValue;
+                    List<(int, int, string?, string?)> cells = new List<(int, int, string?, string?)>();
+                    foreach ((long key, SheetCell cell) in layer.cells)
+                    {
+                        int row = SheetDocument.RowOf(key);
+                        int column = SheetDocument.ColumnOf(key);
+                        if (!range.Contains(row, column)) continue;
+                        first = Math.Min(first, key);
+                        if (key != corner) cells.Add((row, column, cell.raw, null));
+                    }
+                    if (cells.Count == 0) continue;
+                    if (first != corner) cells.Add((range.top, range.left, null, layer.cells[first].raw));
+                    Record("Merge cells", new SheetCellEdit(document, page, layer, cells));
+                }
+                Record("Merge cells", new SheetMergeEdit(document, page, page.merges.ToArray(), after.ToArray()));
+            }
+            Select(range.top, range.left, false);
+        }
+
+        // Splits every merge in the selection into its cells again.
+        public void Split()
+        {
+            if (editing || sheet == null) return;
+
+            SheetPage shown = sheet.page;
+            SheetRange range = Range();
+            List<SheetRange> after = new List<SheetRange>(shown.merges.Count);
+            foreach (SheetRange merge in shown.merges)
+                if (!merge.DoesIntersect(in range)) after.Add(merge);
+            if (after.Count < shown.merges.Count) Record("Split cells", new SheetMergeEdit(document, shown, shown.merges.ToArray(), after.ToArray()));
+        }
+
+        // Whether writing a block from the active cell would reach into a merge; one value into a merge does not.
+        private bool IsCutByMerge(int rows, int columns)
+        {
+            if (rows == 1 && columns == 1) return false;
+            SheetRange block = new SheetRange(activeRow, activeColumn, activeRow + rows - 1, activeColumn + columns - 1);
+            foreach (SheetRange merge in sheet!.page.merges)
+                if (merge.DoesIntersect(in block)) return true;
+            return false;
+        }
+        #endregion
 
         // A header drag that already wrote its size, recorded as one undo step.
         internal void ResizeBand(bool column, int index, float? before, float? after)
@@ -644,15 +840,73 @@ namespace ArctisAurora.Core.UI.Sheets
             int count = column ? right - left + 1 : bottom - top + 1;
             Record(column ? "Insert columns" : "Insert rows", new SheetInsertEdit(document, sheet.page, column, at, count));
         }
+
+        // Deletes the rows (or columns) the selection spans, here and in every formula and note reading them, as one undo step.
+        public void Delete(bool column)
+        {
+            if (sheet == null) return;
+            if (editing) sheet.field.Commit();
+
+            (int top, int left, int bottom, int right) = Range();
+            int at = column ? left : top;
+            int count = column ? right - left + 1 : bottom - top + 1;
+            SheetPage shown = sheet.page;
+            string label = column ? "Delete columns" : "Delete rows";
+            SheetDeleteEdit edit = new SheetDeleteEdit(document, shown, column, at, count);
+            using (undo.Begin(label))
+            {
+                edit.Redo();
+                undo.Push(edit);
+                if (SheetBook.DeletedElsewhere(document, shown, column, at, count, label) is LinkedEdit others) undo.Push(others);
+            }
+            Select(column ? activeRow : at, column ? at : activeColumn, false);
+        }
+
+        // Copies the selection's first row over the ones under it, or its first column over the ones right of it: formulas with
+        // their parts not behind a $ moved along, and formats. Nothing when a merge is selected.
+        public void Fill(bool right)
+        {
+            if (editing || sheet == null) return;
+
+            SheetRange range = Range();
+            foreach (SheetRange merge in sheet.page.merges)
+                if (merge.DoesIntersect(in range)) return;
+
+            (int top, int left, int bottom, int last) = range;
+            int count = (bottom - top + 1) * (last - left + 1);
+            List<(int, int, string?)> cells = new List<(int, int, string?)>(count);
+            List<(int, int, SheetFormat, SheetFormat)> formats = new List<(int, int, SheetFormat, SheetFormat)>();
+            for (int r = right ? top : top + 1; r <= bottom; r++)
+                for (int c = right ? left + 1 : left; c <= last; c++)
+                {
+                    int fromRow = right ? r : top;
+                    int fromColumn = right ? left : c;
+                    string? raw = Layer.Get(fromRow, fromColumn);
+                    cells.Add((r, c, SheetFormula.IsFormula(raw) ? SheetFormula.MoveRelative(raw!, r - fromRow, c - fromColumn) : raw));
+
+                    SheetFormat before = sheet.page.Format(r, c);
+                    SheetFormat after = sheet.page.Format(fromRow, fromColumn);
+                    if (before != after) formats.Add((r, c, before, after));
+                }
+
+            string label = right ? "Fill right" : "Fill down";
+            using (undo.Begin(label))
+            {
+                Write(label, cells);
+                Reformat(label, formats);
+            }
+        }
         #endregion
 
         #region ---- clipboard ----
-        // The selection as tab-separated rows.
+        // The selection as tab-separated rows; a merge alone is one cell.
         public bool Copy()
         {
             if (editing || sheet == null) return false;
 
-            (int top, int left, int bottom, int right) = Range();
+            SheetRange range = Range();
+            if (range == Active()) range = new SheetRange(activeRow, activeColumn, activeRow, activeColumn);
+            (int top, int left, int bottom, int right) = range;
             StringBuilder text = new StringBuilder();
             for (int r = top; r <= bottom; r++)
             {
@@ -689,6 +943,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
             (SheetDocument source, string? sourcePath, SheetPage page, int top, int left, int bottom, int right) = copiedFrom;
             if (!ReferenceEquals(source, document) && document.isCsv) return Paste(text);
+            if (IsCutByMerge(bottom - top + 1, right - left + 1)) return true;
             string prefix = ReferenceEquals(page, sheet.page) ? ""
                 : ReferenceEquals(source, document) ? SheetFormula.Prefix(null, page.name) + "!"
                 : SheetFormula.Prefix(sourcePath != null ? SheetBook.FilePart(path, sourcePath) : source.name ?? "", page.name) + "!";
@@ -732,6 +987,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 for (int c = 0; c < values.Length; c++)
                     cells.Add((activeRow + r, activeColumn + c, values[c]));
             }
+            if (IsCutByMerge(count, width)) return true;
 
             int row = activeRow;
             int column = activeColumn;

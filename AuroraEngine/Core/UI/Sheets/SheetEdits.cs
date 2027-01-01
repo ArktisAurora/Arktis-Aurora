@@ -62,6 +62,34 @@ namespace ArctisAurora.Core.UI.Sheets
         }
     }
 
+    // A page's merges before and after one was made or split.
+    public sealed class SheetMergeEdit : IEditRecord
+    {
+        private readonly SheetDocument document;
+        private readonly SheetPage page;
+        private readonly SheetRange[] before;
+        private readonly SheetRange[] after;
+
+        public SheetMergeEdit(SheetDocument document, SheetPage page, SheetRange[] before, SheetRange[] after)
+        {
+            this.document = document;
+            this.page = page;
+            this.before = before;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(SheetRange[] merges)
+        {
+            page.merges.Clear();
+            page.merges.AddRange(merges);
+            SheetBook.Changed(document, page, []);
+        }
+    }
+
     // One column's width or row's height before and after a drag; null is the default size.
     public sealed class SheetBandEdit : IEditRecord
     {
@@ -256,6 +284,75 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             page.Shift(column, at, by);
             SheetBook.Shifted(document, page, column, at, by);
+        }
+    }
+
+    // Rows or columns deleted from an index on, with what they held, the page's merges and every formula of the document that read them.
+    public sealed class SheetDeleteEdit : IEditRecord
+    {
+        private readonly SheetDocument document;
+        private readonly SheetPage page;
+        private readonly bool column;
+        private readonly int at;
+        private readonly int count;
+
+        // what the last Redo took out or rewrote, each at its place before it
+        private readonly List<(SheetLayer layer, long key, string raw)> cells = new List<(SheetLayer, long, string)>();
+        private readonly List<(long key, SheetFormat format)> formats = new List<(long, SheetFormat)>();
+        private readonly List<(int index, float size)> bands = new List<(int, float)>();
+        private readonly List<SheetRange> merges = new List<SheetRange>();
+        private (int rows, int columns) size;
+
+        public SheetDeleteEdit(SheetDocument document, SheetPage page, bool column, int at, int count)
+        {
+            this.document = document;
+            this.page = page;
+            this.column = column;
+            this.at = at;
+            this.count = count;
+        }
+
+        public void Undo()
+        {
+            page.Shift(column, at, count);
+            (page.rows, page.columns) = size;
+            foreach ((SheetLayer layer, long key, string raw) in cells)
+                layer.Set(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key), raw);
+            foreach ((long key, SheetFormat format) in formats)
+                page.formats[key] = format;
+            foreach ((int index, float band) in bands)
+                (column ? page.columnWidths : page.rowHeights)[index] = band;
+            page.merges.Clear();
+            page.merges.AddRange(merges);
+            SheetBook.Restructured(document);
+        }
+
+        public void Redo()
+        {
+            cells.Clear();
+            formats.Clear();
+            bands.Clear();
+            merges.Clear();
+            merges.AddRange(page.merges);
+            size = (page.rows, page.columns);
+
+            foreach (SheetLayer layer in page.layers)
+                foreach ((long key, SheetCell cell) in layer.cells)
+                    if (IsDeleted(key)) cells.Add((layer, key, cell.raw));
+            SheetBook.RewriteDeleted(document, page, column, at, count, cells);
+            foreach ((long key, SheetFormat format) in page.formats)
+                if (IsDeleted(key)) formats.Add((key, format));
+            foreach ((int index, float band) in column ? page.columnWidths : page.rowHeights)
+                if (index >= at && index < at + count) bands.Add((index, band));
+
+            page.Shift(column, at, -count);
+            SheetBook.Restructured(document);
+        }
+
+        private bool IsDeleted(long key)
+        {
+            int index = column ? SheetDocument.ColumnOf(key) : SheetDocument.RowOf(key);
+            return index >= at && index < at + count;
         }
     }
 }

@@ -74,7 +74,14 @@ namespace ArctisAurora.Core.UI.Sheets
                                 (string?)child.Attribute("Bold") == "true",
                                 Fill(child),
                                 (string?)child.Attribute("Number"),
-                                (string?)child.Attribute("Findable") == "true"));
+                                (string?)child.Attribute("Findable") == "true",
+                                (string?)child.Attribute("Font"),
+                                Count(child, "Size") ?? 0,
+                                new SheetBorders(Line(child, "BorderTop"), Line(child, "BorderRight"), Line(child, "BorderBottom"), Line(child, "BorderLeft"))));
+                        else page.extra.Add(new XElement(child));
+                        break;
+                    case "Merge":
+                        if (TryRange((string?)child.Attribute("At") ?? "", out SheetRange merge) && !IsOverlapping(page, in merge)) page.merges.Add(merge);
                         else page.extra.Add(new XElement(child));
                         break;
                     case "Layer":
@@ -122,6 +129,31 @@ namespace ArctisAurora.Core.UI.Sheets
                 ? value
                 : null;
 
+        private static SheetLine Line(XElement element, string attribute) => (string?)element.Attribute(attribute) switch
+        {
+            "Thin" => SheetLine.Thin,
+            "Thick" => SheetLine.Thick,
+            _ => SheetLine.None
+        };
+
+        // "A1:B3" from its top left to its bottom right; a single cell is no range.
+        private static bool TryRange(string text, out SheetRange range)
+        {
+            range = default;
+            int colon = text.IndexOf(':');
+            if (colon < 0 || !SheetDocument.TryParseAddress(text[..colon], out int top, out int left)
+                || !SheetDocument.TryParseAddress(text[(colon + 1)..], out int bottom, out int right)) return false;
+            range = new SheetRange(top, left, bottom, right);
+            return top >= 0 && left >= 0 && bottom >= top && right >= left && !range.IsCell;
+        }
+
+        private static bool IsOverlapping(SheetPage page, in SheetRange range)
+        {
+            foreach (SheetRange merge in page.merges)
+                if (merge.DoesIntersect(in range)) return true;
+            return false;
+        }
+
         // A fill as #RRGGBB or RRGGBB; anything else is dropped.
         private static string? Fill(XElement element)
         {
@@ -167,8 +199,19 @@ namespace ArctisAurora.Core.UI.Sheets
                     formatElement.SetAttributeValue("Fill", format.Value.fill);
                     formatElement.SetAttributeValue("Number", format.Value.number);
                     if (format.Value.isFindable) formatElement.SetAttributeValue("Findable", "true");
+                    formatElement.SetAttributeValue("Font", format.Value.font);
+                    if (format.Value.size > 0) formatElement.SetAttributeValue("Size", format.Value.size.ToString(CultureInfo.InvariantCulture));
+                    SheetBorders borders = format.Value.borders;
+                    if (borders.top != SheetLine.None) formatElement.SetAttributeValue("BorderTop", borders.top.ToString());
+                    if (borders.right != SheetLine.None) formatElement.SetAttributeValue("BorderRight", borders.right.ToString());
+                    if (borders.bottom != SheetLine.None) formatElement.SetAttributeValue("BorderBottom", borders.bottom.ToString());
+                    if (borders.left != SheetLine.None) formatElement.SetAttributeValue("BorderLeft", borders.left.ToString());
                     pageElement.Add(formatElement);
                 }
+
+                foreach (SheetRange merge in page.merges)
+                    pageElement.Add(new XElement("Merge", new XAttribute("At",
+                        SheetDocument.Address(merge.top, merge.left) + ":" + SheetDocument.Address(merge.bottom, merge.right))));
 
                 foreach (SheetLayer layer in page.layers)
                 {

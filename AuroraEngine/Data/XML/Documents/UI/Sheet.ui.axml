@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- One page of a sheet. Each Parts is one kind of thing it draws, a later one over an earlier; the grid places them,
-	 and only what is in view has one. A fill is painted with its cell's colour, over the black written here. -->
-<SheetGrid HeaderWidth="48" HeaderHeight="20" LineWidth="1" OutlineWidth="2" GripSize="4" MinBandSize="8"
-		   GrowWidth="20" GrowGap="4" SpareRows="100" SpareColumns="26">
+	 and only what is in view has one. A fill is painted with its cell's colour, over the black written here; a cell's
+	 text takes its font, and its size over the TextSize written here. -->
+<SheetGrid HeaderWidth="48" HeaderHeight="20" TextSize="12" LineWidth="1" BorderWidth="1" ThickBorderWidth="2" OutlineWidth="2"
+		   GripSize="4" MinBandSize="8" GrowWidth="20" GrowGap="4" SpareRows="100" SpareColumns="26">
 
 	<Parts Name="SheetGrid.Fills">
 		<Template><Panel ColorHex="#000000" Bind="ColorHex=color"/></Template>
@@ -17,9 +18,13 @@
 	<Parts Name="SheetGrid.Lines">
 		<Template><Panel Role="Line"/></Template>
 	</Parts>
+	<!-- the lines the user drew round cells -->
+	<Parts Name="SheetGrid.Borders">
+		<Template><Panel Role="Ink"/></Template>
+	</Parts>
 	<Parts Name="SheetGrid.Cells">
-		<Template When="isBold"><Label FontSize="12" FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
-		<Template><Label FontSize="12" Margin="4,0" Role="Ink" Bind="Text=text"/></Template>
+		<Template When="isBold"><Label FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
+		<Template><Label Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
 	</Parts>
 	<!-- at the end of a cell that search finds by its result -->
 	<Parts Name="SheetGrid.Findable">

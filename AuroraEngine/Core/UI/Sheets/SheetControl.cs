@@ -26,10 +26,16 @@ namespace ArctisAurora.Core.UI.Sheets
         public float growGap;
         [A_XSDElementProperty("MinBandSize", "UI", "Smallest a column or row can be dragged, in pixels.")]
         public float minBandSize;
+        [A_XSDElementProperty("TextSize", "UI", "Size of the text of a cell given none of its own, in pixels.")]
+        public int textSize;
 
         // the same at every content zoom
         [A_XSDElementProperty("LineWidth", "UI", "Width of the grid's lines in pixels.")]
         public float lineWidth;
+        [A_XSDElementProperty("BorderWidth", "UI", "Width of a thin border in pixels.")]
+        public float borderWidth;
+        [A_XSDElementProperty("ThickBorderWidth", "UI", "Width of a thick border in pixels.")]
+        public float thickBorderWidth;
         [A_XSDElementProperty("OutlineWidth", "UI", "Width of the outline round the active cell in pixels.")]
         public float outlineWidth;
         [A_XSDElementProperty("GripSize", "UI", "How far from a header's edge a press still resizes it, in pixels.")]
@@ -52,6 +58,7 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly PartsControl found;
         private readonly PartsControl foundPicked;
         private readonly PartsControl lines;
+        private readonly PartsControl borders;
         private readonly PartsControl cells;
         private readonly PartsControl findable;
         private readonly Control selection;
@@ -67,6 +74,9 @@ namespace ArctisAurora.Core.UI.Sheets
         // used extent, rebuilt after an edit
         private bool usedStale = true;
         private (int rows, int columns) used;
+
+        // the merges the view touches, gathered each arrange
+        private readonly List<SheetRange> merges = new List<SheetRange>();
 
         // header edge drag
         private bool resizing;
@@ -93,6 +103,7 @@ namespace ArctisAurora.Core.UI.Sheets
             found = Parts("SheetGrid.Found");
             foundPicked = Parts("SheetGrid.FoundPicked");
             lines = Parts("SheetGrid.Lines");
+            borders = Parts("SheetGrid.Borders");
             cells = Parts("SheetGrid.Cells");
             findable = Parts("SheetGrid.Findable");
             selection = FindByName("SheetGrid.Selection");
@@ -146,12 +157,25 @@ namespace ArctisAurora.Core.UI.Sheets
         private LayoutRect Viewport() =>
             parent is ScrollableControl scroller ? scroller.arrangedRect.Shrink(scroller.padding) : arrangedRect;
 
-        public LayoutRect CellRect(int row, int column)
+        // Where a cell is, or the whole merge it is in.
+        public LayoutRect CellRect(int row, int column) =>
+            page.MergeAt(row, column, out SheetRange merge) ? RectOf(in merge) : RectOf(new SheetRange(row, column, row, column));
+
+        private LayoutRect RectOf(in SheetRange range)
         {
             Vector2 origin = Origin;
-            return new LayoutRect(origin.X + ColumnLeft(column), origin.Y + RowTop(row),
-                ColumnWidth(column), RowHeight(row));
+            float left = ColumnLeft(range.left);
+            float top = RowTop(range.top);
+            float width = range.left == range.right ? ColumnWidth(range.left) : ColumnLeft(range.right + 1) - left;
+            float height = range.top == range.bottom ? RowHeight(range.top) : RowTop(range.bottom + 1) - top;
+            return new LayoutRect(origin.X + left, origin.Y + top, width, height);
         }
+
+        // The size a format's text is drawn at.
+        internal int SizeOf(in SheetFormat format) => format.size > 0 ? format.size : textSize;
+
+        // The height of a row whose largest text has a size; null for the default height.
+        internal float? FittingHeight(int size) => size > textSize ? SheetPage.defaultRowHeight * size / textSize : null;
 
         // The cell under a point; false over the headers.
         public bool CellAt(Vector2 point, out int row, out int column)
@@ -183,13 +207,6 @@ namespace ArctisAurora.Core.UI.Sheets
                 if (r > 0 && MathF.Abs(y - RowTop(r)) <= gripSize) index = r - 1;
             }
             return index >= 0;
-        }
-
-        private LayoutRect RangeRect()
-        {
-            LayoutRect first = CellRect(Math.Min(editor.anchorRow, editor.activeRow), Math.Min(editor.anchorColumn, editor.activeColumn));
-            LayoutRect last = CellRect(Math.Max(editor.anchorRow, editor.activeRow), Math.Max(editor.anchorColumn, editor.activeColumn));
-            return new LayoutRect(first.x, first.y, last.Right - first.x, last.Bottom - first.y);
         }
         #endregion
 
@@ -289,37 +306,107 @@ namespace ArctisAurora.Core.UI.Sheets
             float lineHeight = fixedSize ? MathF.Min(view.Bottom, origin.Y + RowTop(page.rows)) - view.y : view.height;
             float lineLength = fixedSize ? MathF.Min(view.Right, origin.X + ColumnLeft(page.columns)) - view.x : view.width;
 
+            page.MergesIn(new SheetRange(firstRow, firstColumn, lastRow, lastColumn), merges);
             float hairline = UIScaling.Hairline(this, lineWidth);
             for (int c = firstColumn; c <= lastColumn; c++)
             {
                 float right = UIScaling.Snap(this, origin.X + ColumnLeft(c + 1));
-                lines.Next().Arrange(new LayoutRect(right - hairline, view.y, hairline, MathF.Max(0f, lineHeight)));
+                float top = view.y;
+                for (int r = firstRow; SheetRange.NextCrossing(merges, true, c, r, out int start, out int end); r = end + 1)
+                {
+                    PlaceLine(right - hairline, top, hairline, origin.Y + RowTop(start) - top);
+                    top = origin.Y + RowTop(end + 1);
+                }
+                PlaceLine(right - hairline, top, hairline, view.y + lineHeight - top);
             }
             for (int r = firstRow; r <= lastRow; r++)
             {
                 float bottom = UIScaling.Snap(this, origin.Y + RowTop(r + 1));
-                lines.Next().Arrange(new LayoutRect(view.x, bottom - hairline, MathF.Max(0f, lineLength), hairline));
+                float left = view.x;
+                for (int c = firstColumn; SheetRange.NextCrossing(merges, false, r, c, out int start, out int end); c = end + 1)
+                {
+                    PlaceLine(left, bottom - hairline, origin.X + ColumnLeft(start) - left, hairline);
+                    left = origin.X + ColumnLeft(end + 1);
+                }
+                PlaceLine(left, bottom - hairline, view.x + lineLength - left, hairline);
             }
 
+            for (int i = 0; i < merges.Count; i++)
+                ArrangeCell(merges[i].top, merges[i].left, RectOf(merges[i]));
             for (int r = firstRow; r <= lastRow; r++)
                 for (int c = firstColumn; c <= lastColumn; c++)
                 {
-                    SheetFormat format = page.Format(r, c);
-                    LayoutRect cell = CellRect(r, c);
-                    if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(cell);
-                    if (editor.IsFound(r, c, out bool isPicked)) (isPicked ? foundPicked : found).Next().Arrange(cell);
-
-                    if (editor.editing && r == editor.editRow && c == editor.editColumn) continue;
-                    if (format.isFindable && !editor.bare) cell.width -= PlaceAtEnd(findable.Next(), cell);
-
-                    SheetValue value = SheetBook.calc.Value(page, r, c);
-                    string? text = value.Display(format.number);
-                    if (string.IsNullOrEmpty(text)) continue;
-                    if (editor.bare && text == SheetFormula.reference) text = SheetFormula.skipped;
-
-                    PlaceCell(cells.Next(new TextPart(text, isBold: format.bold)), cell, value.kind == SheetValueKind.Number);
+                    SheetRange own = MergeInView(r, c);
+                    SheetBorders drawn = page.Format(r, c).borders;
+                    if (drawn != default) ArrangeBorders(in drawn, r, c, in own);
+                    if (own.IsCell) ArrangeCell(r, c, RectOf(in own));
                 }
         }
+
+        private void PlaceLine(float x, float y, float width, float height) =>
+            lines.Next().Arrange(new LayoutRect(x, y, MathF.Max(0f, width), MathF.Max(0f, height)));
+
+        // The merge a cell in view is in, or the cell alone.
+        private SheetRange MergeInView(int row, int column)
+        {
+            for (int i = 0; i < merges.Count; i++)
+                if (merges[i].Contains(row, column)) return merges[i];
+            return new SheetRange(row, column, row, column);
+        }
+
+        // A cell's fill, marks and text in the rect it is drawn in.
+        private void ArrangeCell(int r, int c, LayoutRect cell)
+        {
+            SheetFormat format = page.Format(r, c);
+            if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(cell);
+            if (editor.IsFound(r, c, out bool isPicked)) (isPicked ? foundPicked : found).Next().Arrange(cell);
+
+            if (editor.editing && r == editor.editRow && c == editor.editColumn) return;
+            if (format.isFindable && !editor.bare) cell.width -= PlaceAtEnd(findable.Next(), cell);
+
+            SheetValue value = SheetBook.calc.Value(page, r, c);
+            string? text = value.Display(format.number);
+            if (string.IsNullOrEmpty(text)) return;
+            if (editor.bare && text == SheetFormula.reference) text = SheetFormula.skipped;
+
+            TextPart part = new TextPart(text, isBold: format.bold, fontName: format.font ?? "default", fontSize: SizeOf(in format));
+            PlaceCell(cells.Next(in part), cell, value.kind == SheetValueKind.Number);
+        }
+
+        // The lines on a cell's sides, over the grid's own; none inside the merge it is in.
+        private void ArrangeBorders(in SheetBorders drawn, int r, int c, in SheetRange merge)
+        {
+            LayoutRect cell = RectOf(new SheetRange(r, c, r, c));
+            float left = UIScaling.Snap(this, cell.x);
+            float top = UIScaling.Snap(this, cell.y);
+            float right = UIScaling.Snap(this, cell.Right);
+            float bottom = UIScaling.Snap(this, cell.Bottom);
+
+            if (drawn.top != SheetLine.None && r == merge.top)
+            {
+                float width = WidthOf(drawn.top);
+                borders.Next().Arrange(new LayoutRect(left, r == 0 ? top : top - width, right - left, width));
+            }
+            if (drawn.bottom != SheetLine.None && r == merge.bottom)
+            {
+                float width = WidthOf(drawn.bottom);
+                borders.Next().Arrange(new LayoutRect(left, bottom - width, right - left, width));
+            }
+            if (drawn.left != SheetLine.None && c == merge.left)
+            {
+                float width = WidthOf(drawn.left);
+                float corner = drawn.top != SheetLine.None && r > 0 ? WidthOf(drawn.top) : 0f;
+                borders.Next().Arrange(new LayoutRect(c == 0 ? left : left - width, top - corner, width, bottom - top + corner));
+            }
+            if (drawn.right != SheetLine.None && c == merge.right)
+            {
+                float width = WidthOf(drawn.right);
+                float corner = drawn.top != SheetLine.None && r > 0 ? WidthOf(drawn.top) : 0f;
+                borders.Next().Arrange(new LayoutRect(right - width, top - corner, width, bottom - top + corner));
+            }
+        }
+
+        private float WidthOf(SheetLine line) => UIScaling.Hairline(this, line == SheetLine.Thick ? thickBorderWidth : borderWidth);
 
         // A mark at the end of a cell; what it takes of the cell's width.
         private static float PlaceAtEnd(Control mark, LayoutRect cell)
@@ -340,8 +427,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 return;
             }
 
-            bool range = editor.anchorRow != editor.activeRow || editor.anchorColumn != editor.activeColumn;
-            selection.Arrange(range ? RangeRect() : LayoutRect.Empty);
+            SheetRange range = editor.Range();
+            selection.Arrange(range != editor.Active() ? RectOf(in range) : LayoutRect.Empty);
 
             LayoutRect cellRect = CellRect(editor.activeRow, editor.activeColumn);
             float left = UIScaling.Snap(this, cellRect.x);
@@ -385,7 +472,7 @@ namespace ArctisAurora.Core.UI.Sheets
             }
         }
 
-        // A number at the end of its cell when it fits, anything else at the start.
+        // A number at the end of its cell when it fits, anything else at the start; text taller than the cell is cut to it.
         private static void PlaceCell(Control label, LayoutRect cell, bool isNumber)
         {
             label.Measure(unbounded);
@@ -393,7 +480,8 @@ namespace ArctisAurora.Core.UI.Sheets
             Thickness margin = label.margin;
             float room = MathF.Max(0f, cell.width - margin.totalHorizontal);
             float x = isNumber && size.X <= room ? cell.Right - margin.right - size.X : cell.x + margin.left;
-            label.Arrange(new LayoutRect(x, cell.y + (cell.height - size.Y) * 0.5f, MathF.Min(size.X, room), size.Y));
+            float height = MathF.Min(size.Y, cell.height);
+            label.Arrange(new LayoutRect(x, cell.y + (cell.height - height) * 0.5f, MathF.Min(size.X, room), height));
         }
         #endregion
 

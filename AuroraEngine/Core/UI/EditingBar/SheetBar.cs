@@ -2,6 +2,7 @@ using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
+using System.Globalization;
 
 namespace ArctisAurora.Core.UI.EditingBar
 {
@@ -17,6 +18,12 @@ namespace ArctisAurora.Core.UI.EditingBar
         private bool canStyle;
         private SheetFormat format;
 
+        // its font's and size's captions, and what they were made from
+        private string fontAsset = string.Empty;
+        private string fontText = string.Empty;
+        private int size;
+        private string sizeText = string.Empty;
+
         // what turns a CSV into a sheet in this bar's app
         private Action? convertCsv;
 
@@ -28,6 +35,20 @@ namespace ArctisAurora.Core.UI.EditingBar
             hasSheet = editor.document != null;
             canStyle = hasSheet && !editor.editing;
             format = canStyle ? editor.page.Format(editor.activeRow, editor.activeColumn) : default;
+            if (!canStyle) return;
+
+            string font = format.font ?? "default";
+            if (fontAsset != font)
+            {
+                fontAsset = font;
+                fontText = FontLibrary.FamilyOf(font);
+            }
+            int px = editor.SizeOf(in format);
+            if (size != px)
+            {
+                size = px;
+                sizeText = px.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         internal override SlotState StateOf(BarSlot slot)
@@ -38,6 +59,10 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Cut or BarSlot.Copy: return Use(hasSheet, SlotUse.One);
                 case BarSlot.Paste: return Use(hasSheet, canStyle ? SlotUse.Many : SlotUse.One);
 
+                case BarSlot.Font: return canStyle ? new SlotState(SlotUse.Many, false, fontText) : default;
+                case BarSlot.TextSize: return canStyle ? new SlotState(SlotUse.Many, false, sizeText) : default;
+                case BarSlot.Borders: return Use(canStyle, SlotUse.Many);
+                case BarSlot.MergeCells: return canStyle && !editor.document!.isCsv ? new SlotState(SlotUse.Many, !editor.Active().IsCell) : default;
                 case BarSlot.Bold: return canStyle ? new SlotState(SlotUse.One, format.bold) : default;
                 case BarSlot.Highlight: return canStyle ? new SlotState(SlotUse.Many, format.fill != null, null, BarMenus.lastHighlight) : default;
                 case BarSlot.NumberFormat: return canStyle ? new SlotState(SlotUse.Many, false, BarMenus.NumberCaption(format.number)) : default;
@@ -45,7 +70,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.RowAbove or BarSlot.ColumnLeft or BarSlot.ClearCells or BarSlot.Sum or BarSlot.Function: return Use(canStyle, SlotUse.One);
                 case BarSlot.SheetPage: return Use(hasSheet && !editor.document!.isCsv, SlotUse.One);
                 case BarSlot.Layer: return Use(hasSheet, SlotUse.Many);
-                case BarSlot.TableSize: return Use(canStyle, SlotUse.Many);
+                case BarSlot.TableSize or BarSlot.DeleteCells or BarSlot.FillCells: return Use(canStyle, SlotUse.Many);
                 case BarSlot.FindByResult: return canStyle ? new SlotState(SlotUse.One, format.isFindable) : default;
                 case BarSlot.Csv: return Use(hasSheet, editor.document?.isCsv == true && convertCsv == null ? SlotUse.One : SlotUse.Many);
 
@@ -70,6 +95,7 @@ namespace ArctisAurora.Core.UI.EditingBar
 
                 case BarSlot.RowAbove: editor.On(() => editor.Insert(false)); break;
                 case BarSlot.ColumnLeft: editor.On(() => editor.Insert(true)); break;
+                case BarSlot.MergeCells: editor.On(editor.Merge); break;
                 case BarSlot.ClearCells: editor.On(editor.Clear); break;
                 case BarSlot.Sum: editor.On(editor.AutoSum); break;
                 case BarSlot.Function: editor.FocusFormula(); break;
@@ -95,9 +121,30 @@ namespace ArctisAurora.Core.UI.EditingBar
                         new ContextMenuButton("Reference to each cell", () => editor.OnText(TextInputActions.Paste, SheetActions.PasteLink)),
                         new ContextMenuButton("Values only", () => editor.OnText(TextInputActions.Paste, TextInputActions.Paste))
                     };
+                case BarSlot.Font: return BarMenus.FontEntries(editor);
+                case BarSlot.TextSize: return BarMenus.TextSizeEntries(editor, sizeText);
+                case BarSlot.Borders: return BarMenus.BorderEntries(editor);
+                case BarSlot.MergeCells:
+                    return new List<ContextMenuEntry>(2)
+                    {
+                        new ContextMenuButton("Merge", () => editor.On(editor.Merge)),
+                        new ContextMenuButton("Split again", () => editor.On(editor.Split))
+                    };
                 case BarSlot.Highlight: return BarMenus.FillEntries(editor);
                 case BarSlot.NumberFormat: return BarMenus.NumberEntries(editor);
                 case BarSlot.TableSize: return BarMenus.BandSizeEntries(editor);
+                case BarSlot.DeleteCells:
+                    return new List<ContextMenuEntry>(2)
+                    {
+                        new ContextMenuButton("Rows", () => editor.On(() => editor.Delete(false))),
+                        new ContextMenuButton("Columns", () => editor.On(() => editor.Delete(true)))
+                    };
+                case BarSlot.FillCells:
+                    return new List<ContextMenuEntry>(2)
+                    {
+                        new ContextMenuButton("Down", () => editor.On(() => editor.Fill(false))),
+                        new ContextMenuButton("Right", () => editor.On(() => editor.Fill(true)))
+                    };
                 case BarSlot.Layer: return new List<ContextMenuEntry>(1) { new ContextMenuContent(new SheetLayersControl(editor)) };
                 case BarSlot.Csv:
                     List<ContextMenuEntry> entries = new List<ContextMenuEntry>(2);

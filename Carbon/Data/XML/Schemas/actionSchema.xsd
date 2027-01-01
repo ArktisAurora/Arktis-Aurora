@@ -4,10 +4,15 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="View.SplitRight" />
       <xs:enumeration value="View.SplitDown" />
+      <xs:enumeration value="View.CloseTab" />
+      <xs:enumeration value="View.NextTab" />
+      <xs:enumeration value="View.PreviousTab" />
+      <xs:enumeration value="View.ReopenTab" />
       <xs:enumeration value="Search.Open" />
       <xs:enumeration value="Search.OpenReplace" />
       <xs:enumeration value="Search.Next" />
       <xs:enumeration value="Search.Previous" />
+      <xs:enumeration value="CommandBox.Focus" />
     </xs:restriction>
   </xs:simpleType>
   <xs:simpleType name="UI">
@@ -36,6 +41,7 @@
           <xs:enumeration value="Settings.Save" />
           <xs:enumeration value="Settings.Apply" />
           <xs:enumeration value="Settings.ShowCategory" />
+          <xs:enumeration value="Settings.ResetKeys" />
           <xs:enumeration value="Search.ToggleReplace" />
           <xs:enumeration value="Search.Switch" />
           <xs:enumeration value="Search.Scope" />
@@ -73,6 +79,12 @@
       <xs:simpleType>
         <xs:restriction base="xs:string">
           <xs:enumeration value="ExitApplication" />
+          <xs:enumeration value="Walk.Up" />
+          <xs:enumeration value="Walk.Down" />
+          <xs:enumeration value="Walk.Left" />
+          <xs:enumeration value="Walk.Right" />
+          <xs:enumeration value="Walk.Take" />
+          <xs:enumeration value="Walk.Cancel" />
           <xs:enumeration value="UI.ZoomIn" />
           <xs:enumeration value="UI.ZoomOut" />
           <xs:enumeration value="UI.ZoomReset" />
@@ -182,6 +194,12 @@
           <xs:enumeration value="Sheet.Save" />
           <xs:enumeration value="Sheet.InsertRowsAbove" />
           <xs:enumeration value="Sheet.InsertColumnsLeft" />
+          <xs:enumeration value="Sheet.DeleteRows" />
+          <xs:enumeration value="Sheet.DeleteColumns" />
+          <xs:enumeration value="Sheet.FillDown" />
+          <xs:enumeration value="Sheet.FillRight" />
+          <xs:enumeration value="Sheet.Merge" />
+          <xs:enumeration value="Sheet.Split" />
           <xs:enumeration value="Sheet.Bold" />
           <xs:enumeration value="Sheet.FillNone" />
           <xs:enumeration value="Sheet.FillYellow" />
@@ -261,11 +279,25 @@
           <xs:enumeration value="Perf.ImageDecode.Atlases.Arctis" />
           <xs:enumeration value="Perf.ImageDecode.Atlases.Adf" />
           <xs:enumeration value="Input.ClickFiresRelease" />
+          <xs:enumeration value="Input.ContextHoldersMarked" />
           <xs:enumeration value="Input.KeyWithModifierFiresKeybind" />
           <xs:enumeration value="Input.DragMovesSplitter" />
           <xs:enumeration value="Input.RepeatJoinsUndoStep" />
           <xs:enumeration value="Input.DropdownInsidePopup" />
           <xs:enumeration value="Input.PressSlidesOntoPart" />
+          <xs:enumeration value="Input.RebindMovesOne" />
+          <xs:enumeration value="Input.CaptureCancels" />
+          <xs:enumeration value="Input.KeybindRows" />
+          <xs:enumeration value="Input.GraphicsChoices" />
+          <xs:enumeration value="Input.MenuKeys" />
+          <xs:enumeration value="Input.MenuPointer" />
+          <xs:enumeration value="Input.MenuShortcuts" />
+          <xs:enumeration value="Input.WalksControls" />
+          <xs:enumeration value="Input.WalksRows" />
+          <xs:enumeration value="Input.ConfirmKeys" />
+          <xs:enumeration value="Input.SettingsKeys" />
+          <xs:enumeration value="Input.UltraSettings" />
+          <xs:enumeration value="Input.MiddleClick" />
           <xs:enumeration value="Input.SourceSubmenu" />
           <xs:enumeration value="Input.DropToggles" />
           <xs:enumeration value="Input.MenuHoldsItem" />
@@ -276,6 +308,8 @@
           <xs:enumeration value="ItemList.WrongNamesThrow" />
           <xs:enumeration value="ItemList.PartsAreReused" />
           <xs:enumeration value="Layout.LeastWindowWidth" />
+          <xs:enumeration value="Layout.RequestedBounds" />
+          <xs:enumeration value="Layout.LongFrameDrag" />
           <xs:enumeration value="Layout.StackPanelArranges" />
           <xs:enumeration value="Layout.WrapPanelWraps" />
           <xs:enumeration value="Layout.StarChildCrossSize" />
@@ -284,6 +318,7 @@
           <xs:enumeration value="Layout.HiddenSubtreeChanges" />
           <xs:enumeration value="Layout.ExpanderOpensToContentHeight" />
           <xs:enumeration value="Layout.RewrapMatchesFresh" />
+          <xs:enumeration value="Layout.EditMatchesFresh" />
           <xs:enumeration value="Layout.LabelShortens" />
           <xs:enumeration value="Layout.TextBoxHint" />
           <xs:enumeration value="Math.SymbolsInCharset" />
@@ -315,8 +350,11 @@
           <xs:enumeration value="Notes.HeadingFolds" />
           <xs:enumeration value="Perf.RelayoutLabels" />
           <xs:enumeration value="Perf.TypeLargeNote" />
+          <xs:enumeration value="Perf.TypeShortLines" />
+          <xs:enumeration value="Perf.TypeLongParagraph" />
           <xs:enumeration value="Perf.RewrapLargeNote" />
           <xs:enumeration value="Perf.ResizeLargeNote" />
+          <xs:enumeration value="Perf.ResizeShortLines" />
           <xs:enumeration value="Perf.SaveLargeNote.InPlace" />
           <xs:enumeration value="Perf.SaveLargeNote.Shift" />
           <xs:enumeration value="Perf.ParseLargeNote" />

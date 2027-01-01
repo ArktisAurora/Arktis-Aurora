@@ -121,6 +121,10 @@ namespace ArctisAurora.Core.UI.Sheets
         public readonly Dictionary<int, float> columnWidths = new Dictionary<int, float>();
         public readonly Dictionary<int, float> rowHeights = new Dictionary<int, float>();
         public readonly Dictionary<long, SheetFormat> formats = new Dictionary<long, SheetFormat>();
+
+        // ranges drawn and edited as their top left cell; none overlap
+        public readonly List<SheetRange> merges = new List<SheetRange>();
+
         public readonly List<SheetLayer> layers = new List<SheetLayer>();
         public readonly List<XElement> extra = new List<XElement>();
 
@@ -184,6 +188,63 @@ namespace ArctisAurora.Core.UI.Sheets
             else formats[key] = format;
         }
 
+        #region ---- merges ----
+        // The merge a cell is in.
+        public bool MergeAt(int row, int column, out SheetRange merge)
+        {
+            for (int i = 0; i < merges.Count; i++)
+                if (merges[i].Contains(row, column))
+                {
+                    merge = merges[i];
+                    return true;
+                }
+            merge = default;
+            return false;
+        }
+
+        // A range grown until it cuts through no merge.
+        public SheetRange Whole(SheetRange range)
+        {
+            for (int i = 0; i < merges.Count; i++)
+            {
+                SheetRange merge = merges[i];
+                if (!merge.DoesIntersect(in range) || range.Contains(in merge)) continue;
+                range = range.Union(in merge);
+                i = -1;
+            }
+            return range;
+        }
+
+        // Fills into with the merges a range touches.
+        public void MergesIn(in SheetRange range, List<SheetRange> into)
+        {
+            into.Clear();
+            for (int i = 0; i < merges.Count; i++)
+                if (merges[i].DoesIntersect(in range)) into.Add(merges[i]);
+        }
+
+        private void ShiftMerges(bool column, int at, int count)
+        {
+            for (int i = merges.Count - 1; i >= 0; i--)
+            {
+                SheetRange merge = merges[i];
+                int first = column ? merge.left : merge.top;
+                int last = column ? merge.right : merge.bottom;
+                bool isKept = true;
+                if (count < 0) isKept = SheetFormula.DeleteBands(ref first, ref last, at, -count);
+                else
+                {
+                    if (first >= at) first += count;
+                    if (last >= at) last += count;
+                }
+
+                merge = column ? merge with { left = first, right = last } : merge with { top = first, bottom = last };
+                if (isKept && !merge.IsCell) merges[i] = merge;
+                else merges.RemoveAt(i);
+            }
+        }
+        #endregion
+
         // The text a cell shows: the topmost visible layer holding it.
         public string? Shown(int row, int column)
         {
@@ -221,6 +282,7 @@ namespace ArctisAurora.Core.UI.Sheets
             foreach (SheetLayer layer in layers)
                 Shift(layer.cells, column, at, count);
             Shift(formats, column, at, count);
+            ShiftMerges(column, at, count);
 
             Dictionary<int, float> bands = column ? columnWidths : rowHeights;
             List<KeyValuePair<int, float>> moved = bands.Where(b => b.Key >= at).ToList();
@@ -273,8 +335,53 @@ namespace ArctisAurora.Core.UI.Sheets
         public string raw = "";
     }
 
-    // How a cell draws, and whether search finds its formula by the result; number is a .NET numeric format, null for General.
-    public readonly record struct SheetFormat(bool bold, string? fill, string? number, bool isFindable = false);
+    // How a cell draws, and whether search finds its formula by the result; number is a .NET numeric format, null for General;
+    // font is a font asset's name and size in pixels, null and 0 for the sheet's own.
+    public readonly record struct SheetFormat(bool bold, string? fill, string? number, bool isFindable = false,
+        string? font = null, int size = 0, SheetBorders borders = default);
+
+    public enum SheetLine : byte { None, Thin, Thick }
+
+    // The line on each side of a cell.
+    public readonly record struct SheetBorders(SheetLine top, SheetLine right, SheetLine bottom, SheetLine left);
+
+    // The sides of a range, and the ones between its cells.
+    [Flags]
+    public enum SheetEdges : byte { Top = 1, Right = 2, Bottom = 4, Left = 8, Outside = 15, Inside = 16, All = 31 }
+
+    // A block of cells, both corners in it.
+    public readonly record struct SheetRange(int top, int left, int bottom, int right)
+    {
+        public bool IsCell => top == bottom && left == right;
+
+        public bool Contains(int row, int column) => row >= top && row <= bottom && column >= left && column <= right;
+
+        public bool Contains(in SheetRange other) => Contains(other.top, other.left) && Contains(other.bottom, other.right);
+
+        public bool DoesIntersect(in SheetRange other) =>
+            other.top <= bottom && other.bottom >= top && other.left <= right && other.right >= left;
+
+        public SheetRange Union(in SheetRange other) =>
+            new SheetRange(Math.Min(top, other.top), Math.Min(left, other.left), Math.Max(bottom, other.bottom), Math.Max(right, other.right));
+
+        // The first merge, at or after from, that the line past a column (or row) runs into; the rows (or columns) it hides the line for.
+        internal static bool NextCrossing(List<SheetRange> merges, bool column, int band, int from, out int start, out int end)
+        {
+            start = int.MaxValue;
+            end = -1;
+            for (int i = 0; i < merges.Count; i++)
+            {
+                SheetRange merge = merges[i];
+                if (column ? merge.left > band || merge.right <= band : merge.top > band || merge.bottom <= band) continue;
+                int last = column ? merge.bottom : merge.right;
+                int first = Math.Max(from, column ? merge.top : merge.left);
+                if (last < from || first >= start) continue;
+                start = first;
+                end = last;
+            }
+            return end >= 0;
+        }
+    }
 
     [A_XSDType("SheetGrow", "Settings")]
     public class SheetGrowSetting : Setting

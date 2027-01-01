@@ -92,6 +92,24 @@ namespace ArctisAurora.Core.UI.Sheets
 
         [A_XSDActionDependency("Sheet.InsertColumnsLeft", "Input", "Inserts as many empty columns as are selected, left of the selection")]
         public static void InsertColumnsLeft() => Editor()?.Insert(true);
+
+        [A_XSDActionDependency("Sheet.DeleteRows", "Input", "Deletes the selected rows; what read them alone shows #REF!")]
+        public static void DeleteRows() => Editor()?.Delete(false);
+
+        [A_XSDActionDependency("Sheet.DeleteColumns", "Input", "Deletes the selected columns; what read them alone shows #REF!")]
+        public static void DeleteColumns() => Editor()?.Delete(true);
+
+        [A_XSDActionDependency("Sheet.FillDown", "Input", "Copies the selection's first row over the rows under it")]
+        public static void FillDown() => Editor()?.Fill(false);
+
+        [A_XSDActionDependency("Sheet.FillRight", "Input", "Copies the selection's first column over the columns right of it")]
+        public static void FillRight() => Editor()?.Fill(true);
+
+        [A_XSDActionDependency("Sheet.Merge", "Input", "Makes the selected cells one, keeping the first value")]
+        public static void Merge() => Editor()?.Merge();
+
+        [A_XSDActionDependency("Sheet.Split", "Input", "Splits the selected merged cells again")]
+        public static void Split() => Editor()?.Split();
         #endregion
 
         #region ---- formatting ----
