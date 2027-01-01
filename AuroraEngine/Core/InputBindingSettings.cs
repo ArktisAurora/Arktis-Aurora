@@ -10,6 +10,9 @@ namespace ArctisAurora.EngineWork
         [A_XSDElementProperty("Action", "Settings", "Name of the action whose bind moved.")]
         public string action { get; set; } = "";
 
+        [A_XSDElementProperty("Default", "Settings", "Space-separated keys the bind shipped with, its trigger last.")]
+        public string shipped { get; set; } = "";
+
         [A_XSDElementProperty("Trigger", "Settings", "Key the action now fires on.")]
         public Keys trigger { get; set; }
 
@@ -23,20 +26,44 @@ namespace ArctisAurora.EngineWork
         [A_XSDElementProperty("Bind", "Settings")]
         public List<KeybindOverride> binds = new List<KeybindOverride>();
 
-        // Replaces the entry for an action, so a key rebound twice leaves one record behind.
-        public void Remember(string action, Keys trigger, List<KeybindModifier> modifiers)
+        private static readonly Core.Diagnostics.LogChannel Log = Core.Diagnostics.LogChannel.For("Input");
+
+        // Keeps where a bind is now: one entry per bind, none for one back on the combo it shipped with.
+        public void Remember(KeybindDefinition bind)
         {
-            KeybindOverride entry = binds.FirstOrDefault(
-                b => string.Equals(b.action, action, StringComparison.OrdinalIgnoreCase));
+            KeybindOverride? entry = null;
+            for (int i = 0; i < binds.Count && entry == null; i++)
+                if (binds[i].shipped == bind.shipped && string.Equals(binds[i].action, bind.actionName, StringComparison.OrdinalIgnoreCase))
+                    entry = binds[i];
+
+            if (!bind.isMoved)
+            {
+                if (entry != null) binds.Remove(entry);
+                return;
+            }
 
             if (entry == null)
             {
-                entry = new KeybindOverride { action = action };
+                entry = new KeybindOverride { action = bind.actionName, shipped = bind.shipped };
                 binds.Add(entry);
             }
 
-            entry.trigger = trigger;
-            entry.modifiers = string.Join(' ', modifiers.Select(m => m.key));
+            entry.trigger = bind.trigger;
+            entry.modifiers = "";
+            for (int i = 0; i < bind.modifiers.Count; i++)
+                entry.modifiers += (i == 0 ? "" : " ") + bind.modifiers[i].key;
+        }
+
+        // Moves every remembered bind the map still has.
+        public void ApplyTo(GestureMatcher matcher)
+        {
+            foreach (KeybindOverride entry in binds)
+            {
+                if (matcher.Find(entry.action, entry.shipped) is KeybindDefinition bind)
+                    matcher.Rebind(bind, entry.trigger, ParseModifiers(entry.modifiers));
+                else
+                    Log.Warn($"no bind for '{entry.action}' shipped on '{entry.shipped}' — not rebinding.");
+            }
         }
 
         public static List<KeybindModifier> ParseModifiers(string modifiers) =>

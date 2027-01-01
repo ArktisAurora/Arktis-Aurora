@@ -187,6 +187,15 @@ namespace ArctisAurora.Core.UI.Text
         public override void AddChild(Entity entity) =>
             throw new Exception("TextBoxControl takes no children.");
 
+        protected internal override bool takesKeys => true;
+
+        // Starts typing in it.
+        protected internal override void TakeByKey()
+        {
+            UIEngine.SetActiveControl(this);
+            Focus();
+        }
+
         public void Focus()
         {
             isEditing = true;

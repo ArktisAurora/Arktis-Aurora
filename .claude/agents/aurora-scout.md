@@ -17,14 +17,14 @@ Each rung is cheaper than the one below. Do not skip to a full-tree grep because
 
 | # | Question | Where | How |
 |---|---|---|---|
-| 1 | which decision settles this? | `Internal/DOCUMENTATION/ClaudeMemory/Decisions/INDEX.md` | **grep it**, 70 one-row entries, each names its Key symbols |
+| 1 | which decision settles this? | `Internal/DOCUMENTATION/ClaudeMemory/Decisions/INDEX.md` | **grep it**, one row per note, each names its Key symbols |
 | 2 | where does this concept live? | `Internal/DOCUMENTATION/ClaudeMemory/Context/where-things-live.md` | **grep it** |
 | 3 | which file holds this symbol? | `NAMESPACES.md` (Arktis root) and `Thorium/NAMESPACES.md` (paths relative to `Thorium/`) | **grep it**, namespace → path |
 | 4 | what methods does this class have? | the file | the method grep below |
 | 5 | what does this method do? | the file | `sed -n 'START,ENDp'` |
 
-**Rungs 1–3 are grep targets, never read targets.** `INDEX.md` is 13 KB, `where-things-live.md` is 20 KB,
-`NAMESPACES.md` is 19.5 KB. Reading any of them whole spends more than the answer is worth.
+**Rungs 1–3 are grep targets, never read targets.** They run from tens of KB to well over 100 KB
+and keep growing. Reading any of them whole spends more than the answer is worth.
 
 Method list for one class — ~40 lines out for a 1,000+ line file:
 
@@ -34,7 +34,7 @@ grep -nE '(public|private|internal|protected).*\(.*\)\s*$' path/to/File.cs
 
 ## Never read a file over ~500 lines whole
 
-225 `.cs` files, largest 1810 lines. Above ~500 lines: method-grep it, then `sed` the 40-line window you
+The largest `.cs` files run to thousands of lines. Above ~500 lines: method-grep it, then `sed` the 40-line window you
 actually need. Below that, reading it is fine.
 
 If a question genuinely needs three whole large files, that is a signal the question was too broad. Answer

@@ -78,6 +78,8 @@ namespace ArctisAurora.EngineWork.Rendering
         // read per message
         [A_XSDElementProperty("MinLevel", "Settings")]
         public LogLevel minLevel { get; set; } = LogLevel.Warn;
+
+        public override bool isUltraAdvanced => true;
     }
 
     [A_XSDType("Graphics", "Settings", AllowedChildren = typeof(Setting))]

@@ -221,6 +221,25 @@ namespace ArctisAurora.Core.Registry
             return !_previousHashes.TryGetValue(fileName, out string old) || old != hash;
         }
 
+        // what the schemas were last generated from, beside the exe
+        private static string StampPath => Path.Combine(AppContext.BaseDirectory, "Schemas.stamp");
+
+        // The build of each assembly the types come from, and the manifest as it stands.
+        private static string BuildStamp(Type[] allTypes)
+        {
+            System.Text.StringBuilder stamp = new System.Text.StringBuilder(256);
+            Module? last = null;
+            for (int i = 0; i < allTypes.Length; i++)
+            {
+                Module module = allTypes[i].Module;
+                if (module == last) continue;
+                last = module;
+                stamp.Append(module.ModuleVersionId).Append('|');
+            }
+            if (File.Exists(ManifestPath)) stamp.Append(ComputeHash(File.ReadAllText(ManifestPath)));
+            return stamp.ToString();
+        }
+
         #region ---- XSD FINGERPRINT ----
         private static string BuildCategoryFingerprint(string category,
             List<(Type Type, A_XSDTypeAttribute Attribute)> categoryTypes, Type[] allTypes)
@@ -322,9 +341,12 @@ namespace ArctisAurora.Core.Registry
         {
             if (Paths.packed) return;
             Type[] allTypes = EngineTypes.All;
+            if (File.Exists(StampPath) && File.ReadAllText(StampPath) == BuildStamp(allTypes)) return;
+
             LoadHashes();
             GenerateDependencyXSD(allTypes);
             SaveHashes();
+            File.WriteAllText(StampPath, BuildStamp(allTypes));
         }
 
         private static void GenerateDependencyXSD(Type[] allTypes)

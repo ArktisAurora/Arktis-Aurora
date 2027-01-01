@@ -170,6 +170,7 @@ namespace ArctisAurora.EngineWork.Registry
         {
             Dictionary<string, AVulkanMesh> dMeshes = GetRegistryByValueType<string, AVulkanMesh>(typeof(AVulkanMesh));
             dMeshes.Add("default", AVulkanMesh.LoadDefault());
+            dMeshes.Add("uidefault", AVulkanMesh.LoadQuad());
 
             SamplerAsset sampler = new SamplerAsset("default");
             sampler.LoadDefault();

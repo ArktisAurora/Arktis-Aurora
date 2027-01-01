@@ -14,7 +14,10 @@ namespace ArctisAurora.Core.Registry.Assets
         private static readonly Core.Diagnostics.LogChannel Log = Core.Diagnostics.LogChannel.For("Assets");
 
         public AtlasMetaData atlasMetaData = null!;
-        public TextureAsset textureAsset = null!;
+
+        // the atlas picture, loaded when a glyph is first drawn
+        private TextureAsset? atlas;
+        public TextureAsset textureAsset => atlas ??= LoadAtlas();
 
         // a math font's layout constants; null for a text font
         public MathConstants? mathConstants;
@@ -41,13 +44,17 @@ namespace ArctisAurora.Core.Registry.Assets
             if (atlasMetaData.pxRange != MTSDFGen.PxRange)
                 Log.Error($"font '{fontName}' was baked at pxRange {atlasMetaData.pxRange}, the shader expects {MTSDFGen.PxRange} — re-import it.");
 
-            textureAsset = new TextureAsset();
-            textureAsset.LoadFile(Paths.Font(fontName, fontName + "_atlas.adf"), Format.R8G8B8A8Unorm);
-
             string math = Paths.Font(fontName, fontName + ".math.axml");
             if (DataFiles.Exists(math)) mathConstants = MathConstants.Load(math);
 
             family = FamilyOf(fontName) ?? name;
+        }
+
+        private TextureAsset LoadAtlas()
+        {
+            TextureAsset texture = new TextureAsset();
+            texture.LoadFile(Paths.Font(folder, folder + "_atlas.adf"), Format.R8G8B8A8Unorm);
+            return texture;
         }
 
         // The stamp's family, else the installed source's own name.

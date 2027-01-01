@@ -415,6 +415,7 @@ FodyWeavers.xsd
 /.claude/*
 !/.claude/skills/
 !/.claude/agents/
+!/.claude/rules/
 
 # Font sources baked into committed atlases; downloaded per machine, never shipped
 _Build/FontSources/

@@ -1,12 +1,14 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
 using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Menus;
+using ArctisAurora.Core.UI.Text;
 
 namespace ArctisAurora.Core.UI
 {
-    // Splitting a view from the keyboard. The drag-to-edge path lives in TabViewControl; this is the
-    // same operation under a name XML can bind.
+    // Splitting a view and moving between its tabs from the keyboard. The drag-to-edge path lives in
+    // TabViewControl; splitting here is the same operation under a name XML can bind.
     public static class ViewActions
     {
         // The new stack's view: the first above the menu's target, the active control or the hovered
@@ -35,5 +37,65 @@ namespace ArctisAurora.Core.UI
             TabViewControl? next = Acting();
             next?.SplitOff(next.activeItem, nextEdge);
         }
+
+        #region ---- tabs ----
+        [A_XSDActionDependency("View.CloseTab", "Any", "Closes the active tab of the pane last worked in")]
+        public static void CloseTab()
+        {
+            WorkspaceControl? workspace = Workspace();
+            if (workspace?.FocusedView() is not TabViewControl { activeItem: { closable: true } item } view) return;
+
+            view.CloseTab(item);
+            if (!workspace.destroyed) FocusShown(workspace);
+        }
+
+        [A_XSDActionDependency("View.NextTab", "Any", "Shows the tab after the active one, the first after the last")]
+        public static void NextTab() => Step(1);
+
+        [A_XSDActionDependency("View.PreviousTab", "Any", "Shows the tab before the active one, the last before the first")]
+        public static void PreviousTab() => Step(-1);
+
+        [A_XSDActionDependency("View.ReopenTab", "Any", "Opens the file whose tab was closed last again, where its caret was")]
+        public static void ReopenTab()
+        {
+            WorkspaceControl? workspace = Workspace();
+            if (workspace?.FocusedView() is not TabViewControl view || !view.ReopenClosed()) return;
+
+            FocusShown(workspace);
+        }
+
+        private static void Step(int by)
+        {
+            WorkspaceControl? workspace = Workspace();
+            if (workspace?.FocusedView() is not TabViewControl { activeItem: TabItemControl active } view) return;
+
+            int count = view.ItemCount;
+            if (count < 2) return;
+
+            int at = 0;
+            foreach (TabItemControl item in view.Items)
+            {
+                if (ReferenceEquals(item, active)) break;
+                at++;
+            }
+
+            int wanted = (at + by + count) % count;
+            TabItemControl? next = null;
+            foreach (TabItemControl item in view.Items)
+                if (wanted-- == 0) { next = item; break; }
+
+            view.SetActive(next);
+            FocusShown(workspace);
+        }
+
+        private static WorkspaceControl? Workspace() => WorkspaceControl.In(UIActions.Invoking()?.ui?.uiRoot);
+
+        // Moves the keys to the tab now shown; its pane takes them when it holds no editor.
+        private static void FocusShown(WorkspaceControl workspace)
+        {
+            if (workspace.FocusEditor()) TextInputActions.Editor()?.EnsureCaret();
+            else if (workspace.FocusedView() is TabViewControl { activeItem: not null } view) UIEngine.SetActiveControl(view);
+        }
+        #endregion
     }
 }

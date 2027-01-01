@@ -35,8 +35,8 @@ namespace ArctisAurora.Core.UI.Controls
         {
             string held = "";
             for (int i = 0; i < modifiers.Length; i++)
-                held += $"{modifiers[i]} + ";
-            return $"{held}{trigger}";
+                held += ExplanationControl.NameOf(modifiers[i]) + "+";
+            return held + ExplanationControl.NameOf(trigger);
         }
 
         public override void OnDestroy()
@@ -56,6 +56,10 @@ namespace ArctisAurora.Core.UI.Controls
             {
                 SetCombo(trigger, CollectionsMarshal.AsSpan(modifiers));
                 onCaptured?.Invoke(trigger, modifiers);
+            }, () =>
+            {
+                prompt.Hide();
+                combo.Show();
             });
             return true;
         }

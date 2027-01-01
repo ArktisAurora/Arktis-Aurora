@@ -1573,6 +1573,12 @@ namespace ArctisAurora.Core.UI.Document
             content.FocusCaret();
         }
 
+        // Puts the caret at the start of a note that has had none, leaving the scroll where it is.
+        internal void EnsureCaret()
+        {
+            if (content != null && content.caretBlock == null) content.Select(default, default);
+        }
+
         #region ---- list views ----
         // the list as a board, a calendar or a Gantt chart in place of the page; null while the note itself shows
         public PlannerEditorControl? listView { get; private set; }

@@ -42,7 +42,14 @@ namespace ArctisAurora.Core.UI.Menus
     {
         public readonly Control content;
 
-        public ContextMenuContent(Control content) => this.content = content;
+        // whether the menu's keys walk what is in it, for content that is neither typed in nor walks itself
+        public readonly bool isWalked;
+
+        public ContextMenuContent(Control content, bool isWalked = false)
+        {
+            this.content = content;
+            this.isWalked = isWalked;
+        }
     }
 
     // A name and a box with its value; built in code. Enter in the box sets it and the menu stays open.

@@ -19,8 +19,8 @@ cost of a read is its size times the turns remaining — not its size once. This
 
 `Context/` and `Decisions/` are under `Internal/DOCUMENTATION/ClaudeMemory/`.
 
-Each index is tens of KB and growing (`wc -c` for today's sizes); reading them costs ~25k tokens before
-any analysis, grepping them ~1k.
+The indexes run from tens of KB to well over 100 KB and keep growing (`wc -c` for today's sizes, ~4 bytes a
+token); grepping them costs ~1k tokens.
 
 ## The chain
 
@@ -59,7 +59,7 @@ sections, never the whole note.
 
 ## When a whole-file read is right
 
-Almost never. 225 `.cs` files, 1.88 MB, largest 1810 lines, median 8.4 KB. CLAUDE.md §2's three cases —
+Almost never. The largest `.cs` files run to thousands of lines. CLAUDE.md §2's three cases —
 changing control flow, changing a type's shape, working somewhere the indexes do not name — widen the read to
 the regions the change touches or calls into, not to the file. Map it, then read only those regions:
 

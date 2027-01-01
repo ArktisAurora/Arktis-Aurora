@@ -151,13 +151,16 @@
 		</StackPanel>
 	</ColorPicker>
 
-	<!-- the icon as it is at rest, and over it as it is while the button's panel is open -->
+	<!-- the icon as it is at rest, over it as it is while the button's panel is open, and drained inside a
+	     dashed ring while there is nothing for it to show -->
 	<RailButton Width="34" Height="34" HorizontalAlignment="Center" CornerRole="Control" Role="Clear" PlaysParts="true">
 		<Overlay Width="34" Height="34" HitTestable="false">
 			<Panel Name="RailButton.Lit" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="SubField" Hidden="true"/>
-			<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
+			<Panel Name="RailButton.Hover" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" Role="Line" Alpha="0" HoverClip="tab-show"/>
 			<Icon Name="RailButton.Ink" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Role="MutedInk"/>
 			<Icon Name="RailButton.LitInk" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Accent" Hidden="true"/>
+			<Icon Name="RailButton.DrainedInk" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Drained" Hidden="true"/>
+			<Ring Name="RailButton.Outline" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" CornerRole="Control" EdgeThickness="1" EdgeDash="3" EdgeRole="DrainedLine" Hidden="true"/>
 		</Overlay>
 	</RailButton>
 
@@ -608,6 +611,12 @@
 		<Template When="isCentered">
 			<MenuRow Padding="4,10,4,10" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
 				<Label FontSize="13" Bind="Text=text"/>
+			</MenuRow>
+		</Template>
+		<Template When="hasKeys">
+			<MenuRow Padding="4,10,4,10" Spacing="24" CornerRadius="4" StateBinding="menu-row" EdgeRole="Accent">
+				<Label FontSize="13" HorizontalPos="0" Bind="Text=text"/>
+				<Label FontSize="12" Role="MutedInk" Bind="Text=keys"/>
 			</MenuRow>
 		</Template>
 		<Template>

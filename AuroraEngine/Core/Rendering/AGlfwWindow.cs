@@ -2,6 +2,7 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Testing;
 using ArctisAurora.Core.UI;
+using Silk.NET.Core.Loader;
 using Silk.NET.Core.Native;
 using Silk.NET.GLFW;
 using Arctis.Imaging;
@@ -55,6 +56,12 @@ namespace ArctisAurora.EngineWork.Rendering
         [A_XSDActionDependency("Glfw.Init", "Bootstrap")]
         internal static bool InitGlfw()
         {
+            if (OperatingSystem.IsWindows() && PathResolver.Default is DefaultPathResolver libraries)
+            {
+                libraries.Resolvers.Clear();
+                libraries.Resolvers.Add(LibraryPaths);
+            }
+
             _glfw = Glfw.GetApi();
             if (!_glfw.Init())
             {
@@ -68,6 +75,14 @@ namespace ArctisAurora.EngineWork.Rendering
                 _glfw.Context.GetProcAddress("glfwSetWindowContentScaleCallback");
             return true;
         }
+
+        // Where Silk looks for a native library: the build's runtimes folder, beside the exe, then the system.
+        private static IEnumerable<string> LibraryPaths(string name) => new string[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", name),
+            Path.Combine(AppContext.BaseDirectory, name),
+            name
+        };
 
         // The display scale of the primary monitor.
         internal static float PrimaryContentScale()
@@ -457,9 +472,19 @@ namespace ArctisAurora.EngineWork.Rendering
             return primary;
         }
 
+        // The connected monitors' names; main thread only.
+        internal static string[] MonitorNames()
+        {
+            Monitor** monitors = _glfw.GetMonitors(out int count);
+            string[] names = new string[count];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = MonitorName(monitors[i]);
+            return names;
+        }
+
         // GLFW's own name is the driver description, which is the same string for every panel on a
         // machine, so the name comes from Windows and is joined to the monitor by its position.
-        private string MonitorName(Monitor* monitor)
+        private static string MonitorName(Monitor* monitor)
         {
             _glfw.GetMonitorPos(monitor, out int x, out int y);
             return DisplayNames.At(x, y) ?? _glfw.GetMonitorName(monitor);

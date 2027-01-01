@@ -113,19 +113,23 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
         }
         #endregion
 
-        // Gives the primary window's focused pane's editor the caret, as a click into it would.
-        [A_XSDActionDependency("Focus", "Console")]
-        private static string Focus()
+        // Gives the focused pane's editor the caret, as a click into it would; false when it holds none.
+        internal bool FocusEditor()
         {
-            switch (In(Engine.primary.ui.uiRoot)?.FocusedEditor())
+            switch (FocusedEditor())
             {
                 case TexEditorControl tex: tex.source.FocusCaret(); break;
                 case DocumentEditorControl note: note.FocusCaret(); break;
                 case Control control: UIEngine.SetActiveControl(control); break;
-                default: return "error: no editor in the focused pane";
+                default: return false;
             }
-            return "ok";
+            return true;
         }
+
+        // The same in the primary window.
+        [A_XSDActionDependency("Focus", "Console")]
+        private static string Focus() =>
+            In(Engine.primary.ui.uiRoot)?.FocusEditor() == true ? "ok" : "error: no editor in the focused pane";
 
         #region ---- layout ----
         protected override Vector2 MeasureCore(Vector2 availableSize)

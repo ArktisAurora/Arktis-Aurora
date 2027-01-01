@@ -552,7 +552,15 @@ namespace ArctisAurora.Core.UI
             else Animations.Direct(_hoverRun, false);
         }
 
-        // The same for it and everything in it.
+        // Looks as it does with the pointer on it, or without, wherever the pointer is.
+        protected internal virtual void ShowHovered(bool over)
+        {
+            _pointerOver = over;
+            PlayHover(over);
+            Interacted();
+        }
+
+        // Runs the HoverClips of it and everything in it.
         public void PlayHoverAll(bool over)
         {
             PlayHover(over);
@@ -946,6 +954,9 @@ namespace ArctisAurora.Core.UI
         }
         public virtual bool OnPointerTap(PointerEvent e) => onTap?.Invoke(e) ?? false;
 
+        // A click of the middle button; true keeps it from the control above.
+        public virtual bool OnMiddleClick() => false;
+
         // The wheel, carried in PointerEvent.delta. Walks up like every other phase.
         public virtual bool OnPointerScroll(PointerEvent e) => onScroll?.Invoke(e) ?? false;
 
@@ -979,6 +990,12 @@ namespace ArctisAurora.Core.UI
 
         // False leaves the active control where it was when this one is pressed.
         public virtual bool takesActiveControl => true;
+
+        // Whether a KeyWalker stops on it.
+        protected internal virtual bool takesKeys => false;
+
+        // What Enter does while a KeyWalker is on it.
+        protected internal virtual void TakeByKey() => UIEngine.ClickByKey(this);
 
         // context menu
         [A_XSDElementProperty("ContextMenu", "UI", "The menu document, or registered menu, this control offers on right click.")]
