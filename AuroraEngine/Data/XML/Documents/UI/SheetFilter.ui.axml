@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SheetFilterPopup: what a filter keeps of one column. The width is the popup's, less the menu's padding of 4 a side.
+	 The test's options are in SheetTest's order. The values are filled with FilterValueItem. -->
+<StackPanel Width="240" Spacing="4" Alpha="0" HorizontalAlignment="Stretch">
+	<Button Height="24" HorizontalAlignment="Stretch" Padding="6,0" Role="Clear" CornerRole="Control" StateBinding="menu-row" onRelease="SheetFilter.SortUp">
+		<Label Text="Sort A to Z" FontSize="13" HorizontalPos="0" HitTestable="false"/>
+	</Button>
+	<Button Height="24" HorizontalAlignment="Stretch" Padding="6,0" Role="Clear" CornerRole="Control" StateBinding="menu-row" onRelease="SheetFilter.SortDown">
+		<Label Text="Sort Z to A" FontSize="13" HorizontalPos="0" HitTestable="false"/>
+	</Button>
+	<Panel Height="1" HorizontalAlignment="Stretch" Role="Line"/>
+
+	<Dropdown Name="SheetFilter.Test" Height="26" HorizontalAlignment="Stretch" Role="SubField" CornerRole="Control"
+			  Options="Any value, Is, Is not, Contains, Does not contain, Greater than, At most, Less than, At least, Between, Not between, Empty, Not empty"/>
+	<TextBox Name="SheetFilter.Value" Height="26" HorizontalAlignment="Stretch" FontSize="13" Padding="6,0" Hint="Value" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+	<TextBox Name="SheetFilter.Other" Height="26" HorizontalAlignment="Stretch" FontSize="13" Padding="6,0" Hint="And" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+	<Panel Height="1" HorizontalAlignment="Stretch" Role="Line"/>
+
+	<TextBox Name="SheetFilter.Search" Height="26" HorizontalAlignment="Stretch" FontSize="13" Padding="6,0" Hint="Search values" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+	<Button Height="24" HorizontalAlignment="Stretch" Padding="6,0" Role="Clear" CornerRole="Control" StateBinding="menu-row" onRelease="SheetFilter.FlipAll">
+		<StackPanel Orientation="Horizontal" Spacing="8" HorizontalPos="0" Alpha="0" HitTestable="false">
+			<CheckBox Name="SheetFilter.AllTick" Width="16" Height="16" VerticalAlignment="Center" Role="Field" EdgeRole="Line" EdgeThickness="1" HitTestable="false"/>
+			<Label Text="All" FontSize="13" Role="MutedInk" HitTestable="false"/>
+		</StackPanel>
+	</Button>
+	<Scrollable Height="168" HorizontalAlignment="Stretch" ScrollDirection="Vertical" Alpha="0">
+		<StackPanel Name="SheetFilter.Values" Alpha="0" HorizontalAlignment="Stretch">
+			<Template>
+				<Button Height="24" HorizontalAlignment="Stretch" Padding="6,0" Role="Clear" CornerRole="Control" StateBinding="menu-row" onRelease="SheetFilter.Flip">
+					<StackPanel Orientation="Horizontal" Spacing="8" HorizontalPos="0" Alpha="0" HitTestable="false">
+						<CheckBox Width="16" Height="16" VerticalAlignment="Center" Role="Field" EdgeRole="Line" EdgeThickness="1" HitTestable="false" Bind="Checked=isTicked"/>
+						<Label FontSize="13" HitTestable="false" Bind="Text=text"/>
+					</StackPanel>
+				</Button>
+			</Template>
+		</StackPanel>
+	</Scrollable>
+	<Label Name="SheetFilter.More" Text="Search to find the other values." FontSize="12" Padding="6,0" HorizontalPos="0" Role="MutedInk" HitTestable="false"/>
+
+	<StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Stretch" Alpha="0">
+		<Panel WidthStar="1" Height="26" Alpha="0" HitTestable="false"/>
+		<Button Height="26" Padding="12,0" Role="SubField" CornerRole="Control" onRelease="SheetFilter.Clear">
+			<Label Text="Clear" FontSize="13" Role="Ink" HitTestable="false"/>
+		</Button>
+		<Button Height="26" Padding="12,0" Role="Accent" CornerRole="Control" onRelease="SheetFilter.Apply">
+			<Label Text="Apply" FontSize="13" Role="Ink" HitTestable="false"/>
+		</Button>
+	</StackPanel>
+</StackPanel>

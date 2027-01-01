@@ -321,9 +321,9 @@ namespace ArctisAurora.Core.UI.Sheets
             RewriteNotes(notes, Shift);
         }
 
-        // Links into a page of the sheet at sheetPath once count of its rows or columns from at are deleted, as SheetFormula.DeleteCells
-        // rewrites them; each note changed is a part of step.
-        internal static void Deleted(string sheetPath, string page, bool column, int at, int count, IEnumerable<string> notes, LinkedStep step, string label)
+        // Links into a page of the sheet at sheetPath once rows or columns of it are deleted, as SheetFormula.DeleteCells rewrites
+        // them; each note changed is a part of step.
+        internal static void Deleted(string sheetPath, string page, bool column, SheetCut cut, IEnumerable<string> notes, LinkedStep step, string label)
         {
             string? Delete(string note, string reference)
             {
@@ -332,7 +332,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
                 (int top, int left, int bottom, int right) before = (top, left, bottom, right);
                 string cells = reference[..(reference.LastIndexOf('!') + 1)];
-                bool isLeft = column ? SheetFormula.DeleteBands(ref left, ref right, at, count) : SheetFormula.DeleteBands(ref top, ref bottom, at, count);
+                bool isLeft = column ? cut.Move(ref left, ref right) : cut.Move(ref top, ref bottom);
                 if (!isLeft) return cells + SheetFormula.reference;
                 if (before == (top, left, bottom, right)) return null;
                 bool isRange = reference.IndexOf(':', cells.Length) >= 0;

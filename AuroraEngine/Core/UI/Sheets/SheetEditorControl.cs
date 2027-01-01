@@ -50,6 +50,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // the last copy's text and the cells it came from, for Paste link
         private static string? copiedText;
         private static (SheetDocument document, string? path, SheetPage page, int top, int left, int bottom, int right) copiedFrom;
+        private static int[] copiedRows = Array.Empty<int>();
 
         // honoured at the end of Arrange
         private bool scrollToActivePending;
@@ -342,7 +343,9 @@ namespace ArctisAurora.Core.UI.Sheets
         public void Move(int rows, int columns, bool extend)
         {
             SheetRange from = Active();
-            Select((rows > 0 ? from.bottom : from.top) + rows, (columns > 0 ? from.right : from.left) + columns, extend);
+            int row = (rows > 0 ? from.bottom : from.top) + rows;
+            if (sheet != null && rows != 0) row = rows > 0 ? sheet.page.NextShown(row) : sheet.page.PreviousShown(Math.Max(0, row));
+            Select(row, (columns > 0 ? from.right : from.left) + columns, extend);
         }
 
         // The active cell, or the merge it is.
@@ -386,6 +389,27 @@ namespace ArctisAurora.Core.UI.Sheets
             return sheet != null ? sheet.page.Whole(picked) : picked;
         }
 
+        // Shown rows of the page from a row down, as many as asked.
+        private int[] ShownRows(int from, int count)
+        {
+            int[] rows = new int[count];
+            int row = sheet!.page.NextShown(from);
+            for (int i = 0; i < count; i++)
+            {
+                rows[i] = row;
+                row = sheet.page.NextShown(row + 1);
+            }
+            return rows;
+        }
+
+        // How many of a range's rows are shown.
+        private int ShownIn(in SheetRange range)
+        {
+            int count = 0;
+            for (int r = sheet!.page.NextShown(range.top); r <= range.bottom; r = sheet.page.NextShown(r + 1)) count++;
+            return count;
+        }
+
         internal void RequestScrollToActive()
         {
             scrollToActivePending = true;
@@ -397,7 +421,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // Opens the field on the active cell, holding its text with keep, empty without.
         public void BeginEdit(bool keep)
         {
-            if (editing || sheet == null) return;
+            if (editing || sheet == null || sheet.page.IsHidden(activeRow)) return;
 
             editing = true;
             (editRow, editColumn) = (activeRow, activeColumn);
@@ -421,6 +445,11 @@ namespace ArctisAurora.Core.UI.Sheets
             if (editing || input.Count == 0) return;
 
             BeginEdit(false);
+            if (!editing)
+            {
+                input.Clear();
+                return;
+            }
             while (input.Count > 0)
                 sheet!.field.WriteChar(input.Dequeue());
         }
@@ -457,7 +486,7 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 int row = SheetDocument.RowOf(key);
                 int column = SheetDocument.ColumnOf(key);
-                if (row >= top && row <= bottom && column >= left && column <= right)
+                if (row >= top && row <= bottom && column >= left && column <= right && !sheet.page.IsHidden(row))
                     cleared.Add((row, column, null));
             }
 
@@ -576,7 +605,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
             (int top, int left, int bottom, int right) = Range();
             List<(int, int, SheetFormat, SheetFormat)> changed = new List<(int, int, SheetFormat, SheetFormat)>();
-            for (int r = top; r <= bottom; r++)
+            for (int r = sheet.page.NextShown(top); r <= bottom; r = sheet.page.NextShown(r + 1))
                 for (int c = left; c <= right; c++)
                 {
                     SheetFormat before = sheet.page.Format(r, c);
@@ -646,6 +675,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
             SheetPage shown = sheet.page;
             SheetRange range = Range();
+            range = range with { top = shown.NextShown(range.top), bottom = shown.PreviousShown(range.bottom) };
             bool isInside = (edges & SheetEdges.Inside) != 0;
             bool isTop = (edges & SheetEdges.Top) != 0;
             bool isRight = (edges & SheetEdges.Right) != 0;
@@ -656,7 +686,7 @@ namespace ArctisAurora.Core.UI.Sheets
             void Put(int row, int column, SheetBorders borders)
             {
                 SheetFormat before = shown.Format(row, column);
-                if (before.borders != borders) changed.Add((row, column, before, before with { borders = borders }));
+                if (before.borders != borders && !shown.IsHidden(row)) changed.Add((row, column, before, before with { borders = borders }));
             }
 
             for (int r = range.top; r <= range.bottom; r++)
@@ -691,6 +721,11 @@ namespace ArctisAurora.Core.UI.Sheets
             SheetPage shown = sheet.page;
             SheetRange range = Range();
             if (range.IsCell || range == Active()) return;
+            if (ShownIn(in range) <= range.bottom - range.top)
+            {
+                Notify("The filter hides rows in the selection. Clear the filter to merge these cells.");
+                return;
+            }
             if (!HasSeveralValues(shown, in range)) Merge(shown, range);
             else
                 ConfirmWindow.Ask(UIEngine.WindowOf(this), "Merging keeps only the first value in the selection and deletes the others.", null,
@@ -700,6 +735,8 @@ namespace ArctisAurora.Core.UI.Sheets
                         if (!destroyed && ReferenceEquals(sheet?.page, shown)) Merge(shown, range);
                     }));
         }
+
+        private void Notify(string text) => ConfirmWindow.Ask(UIEngine.WindowOf(this), text, null, ("OK", _ => { }));
 
         // Whether a layer holds more than one value in a range.
         private static bool HasSeveralValues(SheetPage page, in SheetRange range)
@@ -787,11 +824,11 @@ namespace ArctisAurora.Core.UI.Sheets
             if (sheet == null) return null;
 
             (int top, int left, int bottom, int right) = Range();
-            int first = column ? left : top;
+            int first = column ? left : sheet.page.NextShown(top);
             int last = column ? right : bottom;
             float size = column ? sheet.page.ColumnWidth(first) : sheet.page.RowHeight(first);
             for (int i = first + 1; i <= last; i++)
-                if ((column ? sheet.page.ColumnWidth(i) : sheet.page.RowHeight(i)) != size) return null;
+                if ((column || !sheet.page.IsHidden(i)) && (column ? sheet.page.ColumnWidth(i) : sheet.page.RowHeight(i)) != size) return null;
 
             return size;
         }
@@ -809,7 +846,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 for (int i = column ? left : top; i <= last; i++)
                 {
                     float? before = bands.TryGetValue(i, out float own) ? own : null;
-                    if (before == kept) continue;
+                    if (before == kept || !column && sheet.page.IsHidden(i)) continue;
 
                     SheetBandEdit edit = new SheetBandEdit(document, sheet.page, column, i, before, kept);
                     edit.Redo();
@@ -835,31 +872,38 @@ namespace ArctisAurora.Core.UI.Sheets
             if (sheet == null) return;
             if (editing) sheet.field.Commit();
 
-            (int top, int left, int bottom, int right) = Range();
-            int at = column ? left : top;
-            int count = column ? right - left + 1 : bottom - top + 1;
+            SheetRange range = Range();
+            int at = column ? range.left : range.top;
+            int count = column ? range.right - range.left + 1 : Math.Max(1, ShownIn(in range));
             Record(column ? "Insert columns" : "Insert rows", new SheetInsertEdit(document, sheet.page, column, at, count));
         }
 
-        // Deletes the rows (or columns) the selection spans, here and in every formula and note reading them, as one undo step.
+        // Deletes the shown rows (or the columns) the selection spans, here and in every formula and note reading them, as one
+        // undo step.
         public void Delete(bool column)
         {
             if (sheet == null) return;
             if (editing) sheet.field.Commit();
 
             (int top, int left, int bottom, int right) = Range();
-            int at = column ? left : top;
-            int count = column ? right - left + 1 : bottom - top + 1;
             SheetPage shown = sheet.page;
             string label = column ? "Delete columns" : "Delete rows";
-            SheetDeleteEdit edit = new SheetDeleteEdit(document, shown, column, at, count);
+            int conditions = shown.filter?.conditionCount ?? 0;
+
+            List<SheetRows> runs = new List<SheetRows>(4);
+            if (column) runs.Add(new SheetRows(left, right));
+            else
+                for (int r = shown.NextShown(top); r <= bottom; r = shown.NextShown(r + 1)) SheetHiddenRows.Append(runs, r, r);
+            if (runs.Count == 0) return;
+
+            SheetCut cut = new SheetCut(runs);
             using (undo.Begin(label))
             {
-                edit.Redo();
-                undo.Push(edit);
-                if (SheetBook.DeletedElsewhere(document, shown, column, at, count, label) is LinkedEdit others) undo.Push(others);
+                Record(label, new SheetDeleteEdit(document, shown, column, cut));
+                if (SheetBook.DeletedElsewhere(document, shown, column, cut, label) is LinkedEdit others) undo.Push(others);
+                if (column && shown.filter != null && shown.filter.conditionCount < conditions) SetFilter(label, shown.filter.Applied(shown));
             }
-            Select(column ? activeRow : at, column ? at : activeColumn, false);
+            Select(column ? activeRow : shown.NextShown(top), column ? left : activeColumn, false);
         }
 
         // Copies the selection's first row over the ones under it, or its first column over the ones right of it: formulas with
@@ -873,10 +917,13 @@ namespace ArctisAurora.Core.UI.Sheets
                 if (merge.DoesIntersect(in range)) return;
 
             (int top, int left, int bottom, int last) = range;
+            SheetPage shown = sheet.page;
+            top = shown.NextShown(top);
             int count = (bottom - top + 1) * (last - left + 1);
+            if (count <= 0) return;
             List<(int, int, string?)> cells = new List<(int, int, string?)>(count);
             List<(int, int, SheetFormat, SheetFormat)> formats = new List<(int, int, SheetFormat, SheetFormat)>();
-            for (int r = right ? top : top + 1; r <= bottom; r++)
+            for (int r = right ? top : shown.NextShown(top + 1); r <= bottom; r = shown.NextShown(r + 1))
                 for (int c = right ? left + 1 : left; c <= last; c++)
                 {
                     int fromRow = right ? r : top;
@@ -898,8 +945,169 @@ namespace ArctisAurora.Core.UI.Sheets
         }
         #endregion
 
+        #region ---- freezing ----
+        // Keeps the rows above the active cell, the columns left of it, or both in view; neither unfreezes.
+        public void Freeze(bool rows, bool columns)
+        {
+            if (editing || sheet == null) return;
+
+            SheetPage shown = sheet.page;
+            SheetRange cell = Active();
+            (int rows, int columns) after = (rows ? cell.top : 0, columns ? cell.left : 0);
+            bool isNothing = after == (0, 0) && (rows || columns);
+            if (!isNothing && after != (shown.frozenRows, shown.frozenColumns))
+                Record(after == (0, 0) ? "Unfreeze" : "Freeze", new SheetFreezeEdit(document, shown, after));
+        }
+        #endregion
+
+        #region ---- sorting ----
+        // the block whose first row the user said is or is not a header
+        private (SheetPage? page, int row, int column) headerOf;
+        private bool hasPickedHeader;
+
+        // Sorts the selected rows, or the block round a cell, by the active cell's column.
+        public void Sort(bool isDescending)
+        {
+            if (editing || sheet == null) return;
+
+            SheetRange range = SortRange(out bool hasHeader);
+            if (hasHeader) range = range with { top = range.top + 1 };
+            Sort(range, activeColumn, isDescending);
+        }
+
+        // Sorts the filter's rows by one of its columns.
+        internal void SortFiltered(int column, bool isDescending)
+        {
+            if (editing || sheet?.page.filter is not SheetFilter filter) return;
+            Sort(filter.Grown(sheet.page) with { top = filter.range.top + 1 }, column, isDescending);
+        }
+
+        // Whether a sort would leave the first row in place, and whether the user may say so; a filter's header always stays.
+        public bool SortHasHeader(out bool canPick)
+        {
+            canPick = false;
+            if (sheet == null) return false;
+            SheetRange range = SortRange(out bool hasHeader);
+            canPick = sheet.page.filter is not SheetFilter filter || !filter.range.DoesIntersect(in range);
+            return hasHeader;
+        }
+
+        public void PickSortHeader(bool hasHeader)
+        {
+            if (sheet == null) return;
+            SheetRange range = SortRange(out _);
+            headerOf = (sheet.page, range.top, range.left);
+            hasPickedHeader = hasHeader;
+        }
+
+        // The rows a sort works on, a header among them when there is one.
+        private SheetRange SortRange(out bool hasHeader)
+        {
+            SheetPage shown = sheet!.page;
+            SheetRange range = Range();
+            bool isCell = range == Active();
+            hasHeader = false;
+            if (shown.filter is SheetFilter filter && filter.range.DoesIntersect(in range))
+            {
+                hasHeader = isCell || range.top <= filter.range.top;
+                return isCell ? filter.Grown(shown) : hasHeader ? range with { top = filter.range.top } : range;
+            }
+
+            if (isCell) range = SheetSort.Block(shown, activeRow, activeColumn);
+            hasHeader = headerOf == (shown, range.top, range.left) ? hasPickedHeader : SheetSort.HasHeader(shown, in range);
+            return range;
+        }
+
+        // One undo step putting whole rows of a range in a column's order on every layer, then filtering them again.
+        private void Sort(SheetRange range, int column, bool isDescending)
+        {
+            SheetPage shown = sheet!.page;
+            if (range.bottom <= range.top || column < range.left || column > range.right) return;
+            foreach (SheetRange merge in shown.merges)
+                if (merge.DoesIntersect(in range))
+                {
+                    Notify("Rows with merged cells cannot be sorted. Split the merged cells first.");
+                    return;
+                }
+
+            int[] order = SheetSort.Order(shown, in range, column, isDescending);
+            string label = isDescending ? "Sort Z to A" : "Sort A to Z";
+            using (undo.Begin(label))
+            {
+                List<(int, int, SheetFormat, SheetFormat)> formats = SheetSort.FormatMoves(shown, in range, order);
+                foreach (SheetLayer layer in shown.layers)
+                {
+                    List<(int, int, string?, string?)> cells = SheetSort.Moves(layer, in range, order);
+                    if (cells.Count > 0) Record(label, new SheetCellEdit(document, shown, layer, cells));
+                }
+                Reformat(label, formats);
+                if (shown.filter != null && shown.filter.conditionCount > 0) SetFilter(label, shown.filter.Applied(shown));
+            }
+        }
+        #endregion
+
+        #region ---- filtering ----
+        // Puts a filter on the selected cells, or the block round a cell, their first row its header; takes it off when there is one.
+        public void ToggleFilter()
+        {
+            if (editing || sheet == null) return;
+            if (sheet.page.filter != null) SetFilter("Remove filter", null);
+            else if (NewFilter() is SheetFilter filter) SetFilter("Filter", filter);
+        }
+
+        private SheetFilter? NewFilter()
+        {
+            SheetRange range = Range();
+            if (range == Active()) range = SheetSort.Block(sheet!.page, activeRow, activeColumn);
+            return range.bottom > range.top ? new SheetFilter(range) : null;
+        }
+
+        // Keeps the rows that show what the active cell does in its column, in a new filter when it is in none.
+        public void FilterByCell()
+        {
+            if (editing || sheet == null) return;
+
+            SheetPage shown = sheet.page;
+            SheetFilter? filter = shown.filter != null && shown.filter.range.Contains(activeRow, activeColumn) ? shown.filter : NewFilter();
+            if (filter == null || !filter.range.Contains(activeRow, activeColumn) || filter.range.top == activeRow) return;
+
+            string text = SheetFilter.TextOf(shown, activeRow, activeColumn, out _);
+            SheetCondition condition = new SheetCondition(SheetTest.None, shown: new[] { text });
+            SetFilter("Filter by this cell", filter.With(activeColumn, condition).Applied(shown));
+        }
+
+        // Sets what a filtered column keeps, null for everything.
+        public void SetCondition(int column, SheetCondition? condition)
+        {
+            if (editing || sheet?.page.filter is not SheetFilter filter || column < filter.range.left || column > filter.range.right) return;
+            SetFilter("Filter", filter.With(column, condition).Applied(sheet.page));
+        }
+
+        // Shows every row again, the filter's buttons left on.
+        public void ClearFilter()
+        {
+            if (editing || sheet?.page.filter is not SheetFilter filter || filter.conditionCount == 0) return;
+            SetFilter("Clear filter", new SheetFilter(filter.range));
+        }
+
+        // Filters the rows as they are now.
+        public void ApplyFilter()
+        {
+            if (editing || sheet?.page.filter is not SheetFilter filter) return;
+            SetFilter("Filter again", filter.Applied(sheet.page));
+        }
+
+        // One undo step; an active cell it hides gives way to the next shown one.
+        private void SetFilter(string label, SheetFilter? filter)
+        {
+            SheetPage shown = sheet!.page;
+            Record(label, new SheetFilterEdit(document, shown, filter));
+            if (shown.IsHidden(activeRow) || shown.IsHidden(anchorRow)) Select(shown.NextShown(activeRow), activeColumn, false);
+        }
+        #endregion
+
         #region ---- clipboard ----
-        // The selection as tab-separated rows; a merge alone is one cell.
+        // The selection's shown rows, tab-separated; a merge alone is one cell.
         public bool Copy()
         {
             if (editing || sheet == null) return false;
@@ -908,17 +1116,19 @@ namespace ArctisAurora.Core.UI.Sheets
             if (range == Active()) range = new SheetRange(activeRow, activeColumn, activeRow, activeColumn);
             (int top, int left, int bottom, int right) = range;
             StringBuilder text = new StringBuilder();
-            for (int r = top; r <= bottom; r++)
+            int[] rows = ShownRows(top, ShownIn(in range));
+            for (int i = 0; i < rows.Length; i++)
             {
+                if (i > 0) text.Append("\r\n");
                 for (int c = left; c <= right; c++)
                 {
                     if (c > left) text.Append('\t');
-                    text.Append(SheetBook.calc.Value(sheet.page, r, c).Display());
+                    text.Append(SheetBook.calc.Value(sheet.page, rows[i], c).Display());
                 }
-                if (r < bottom) text.Append("\r\n");
             }
 
             copiedText = text.ToString();
+            copiedRows = rows;
             copiedFrom = (document, path, sheet.page, top, left, bottom, right);
             ClipboardText.Set(copiedText);
             return true;
@@ -941,24 +1151,26 @@ namespace ArctisAurora.Core.UI.Sheets
             if (string.IsNullOrEmpty(text)) return false;
             if (copiedText == null || text != copiedText) return Paste(text);
 
-            (SheetDocument source, string? sourcePath, SheetPage page, int top, int left, int bottom, int right) = copiedFrom;
+            (SheetDocument source, string? sourcePath, SheetPage page, _, int left, _, int right) = copiedFrom;
             if (!ReferenceEquals(source, document) && document.isCsv) return Paste(text);
-            if (IsCutByMerge(bottom - top + 1, right - left + 1)) return true;
+            if (copiedRows.Length == 0) return true;
+            int[] rows = ShownRows(activeRow, copiedRows.Length);
+            if (IsCutByMerge(rows[^1] - activeRow + 1, right - left + 1)) return true;
             string prefix = ReferenceEquals(page, sheet.page) ? ""
                 : ReferenceEquals(source, document) ? SheetFormula.Prefix(null, page.name) + "!"
                 : SheetFormula.Prefix(sourcePath != null ? SheetBook.FilePart(path, sourcePath) : source.name ?? "", page.name) + "!";
 
             List<(int, int, string?)> cells = new List<(int, int, string?)>();
-            for (int r = top; r <= bottom; r++)
+            for (int i = 0; i < rows.Length; i++)
                 for (int c = left; c <= right; c++)
-                    cells.Add((activeRow + r - top, activeColumn + c - left, "=" + prefix + SheetDocument.Address(r, c)));
+                    cells.Add((rows[i], activeColumn + c - left, "=" + prefix + SheetDocument.Address(copiedRows[i], c)));
 
             int row = activeRow;
             int column = activeColumn;
             Write("Paste link", cells);
             anchorRow = row;
             anchorColumn = column;
-            Select(row + bottom - top, column + right - left, true);
+            Select(rows[^1], column + right - left, true);
             return true;
         }
 
@@ -980,28 +1192,30 @@ namespace ArctisAurora.Core.UI.Sheets
 
             List<(int, int, string?)> cells = new List<(int, int, string?)>();
             int width = 1;
+            int[] into = ShownRows(activeRow, count);
             for (int r = 0; r < count; r++)
             {
                 string[] values = rows[r].Split('\t');
                 width = Math.Max(width, values.Length);
                 for (int c = 0; c < values.Length; c++)
-                    cells.Add((activeRow + r, activeColumn + c, values[c]));
+                    cells.Add((into[r], activeColumn + c, values[c]));
             }
-            if (IsCutByMerge(count, width)) return true;
+            int last = into[^1];
+            if (IsCutByMerge(last - activeRow + 1, width)) return true;
 
             int row = activeRow;
             int column = activeColumn;
             using (undo.Begin("Paste"))
             {
                 SheetPage shown = sheet.page;
-                if (document.fixedSize && (row + count > shown.rows || column + width > shown.columns))
+                if (document.fixedSize && (last >= shown.rows || column + width > shown.columns))
                     Record("Paste", new SheetSizeEdit(document, shown, (shown.rows, shown.columns),
-                        (Math.Max(shown.rows, row + count), Math.Max(shown.columns, column + width))));
+                        (Math.Max(shown.rows, last + 1),Math.Max(shown.columns, column + width))));
                 Write("Paste", cells);
             }
             anchorRow = row;
             anchorColumn = column;
-            Select(row + count - 1, column + width - 1, true);
+            Select(last, column + width - 1, true);
             return true;
         }
 
@@ -1033,7 +1247,7 @@ namespace ArctisAurora.Core.UI.Sheets
             if (piecesVersion == version) return pieces;
 
             piecesVersion = version;
-            return pieces = DocumentPieces.Of(document, true);
+            return pieces = DocumentPieces.Of(document, true, true);
         }
 
         string IFindable.WhereOf(in FindPiece piece) =>
@@ -1151,8 +1365,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 {
                     editor.scrollToActivePending = false;
                     LayoutRect cell = sheet.CellRect(editor.activeRow, editor.activeColumn);
-                    ScrollIntoView(new LayoutRect(cell.x - sheet.HeaderWidth, cell.y - sheet.HeaderHeight,
-                        cell.width + sheet.HeaderWidth, cell.height + sheet.HeaderHeight));
+                    Vector2 inset = sheet.InsetOf(editor.activeRow, editor.activeColumn);
+                    ScrollIntoView(new LayoutRect(cell.x - inset.X, cell.y - inset.Y, cell.width + inset.X, cell.height + inset.Y));
                 }
 
                 if (GetScrollOffset() != before) base.ArrangeCore(finalRect);

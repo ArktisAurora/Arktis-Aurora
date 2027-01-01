@@ -237,7 +237,7 @@ namespace ArctisAurora.Core.UI.Sheets
             : ReferenceEquals(owner, document) && page.Equals(target.name, StringComparison.OrdinalIgnoreCase);
 
         // Rewrites a document's own formulas for rows or columns of a page about to be deleted; before gets each as it was.
-        internal static void RewriteDeleted(SheetDocument document, SheetPage deleted, bool column, int at, int count,
+        internal static void RewriteDeleted(SheetDocument document, SheetPage deleted, bool column, SheetCut cut,
             List<(SheetLayer layer, long key, string raw)> before)
         {
             string? home = PathOf(document);
@@ -247,7 +247,7 @@ namespace ArctisAurora.Core.UI.Sheets
                     {
                         if (!SheetFormula.IsFormula(cell.raw)) continue;
                         string rewritten = SheetFormula.DeleteCells(cell.raw,
-                            (file, name) => IsOn(document, deleted, home, document, home, page, file, name), column, at, count);
+                            (file, name) => IsOn(document, deleted, home, document, home, page, file, name), column, cut);
                         if (rewritten == cell.raw) continue;
                         before.Add((layer, key, cell.raw));
                         cell.raw = rewritten;
@@ -256,13 +256,13 @@ namespace ArctisAurora.Core.UI.Sheets
 
         // Rewrites every other sheet and note that reads rows or columns just deleted, as one step with the document's own;
         // what goes in its history, null when no other file changed.
-        internal static LinkedEdit? DeletedElsewhere(SheetDocument document, SheetPage deleted, bool column, int at, int count, string label)
+        internal static LinkedEdit? DeletedElsewhere(SheetDocument document, SheetPage deleted, bool column, SheetCut cut, string label)
         {
             string? home = PathOf(document);
             if (string.IsNullOrEmpty(home)) return null;
 
             Func<SheetPage, string, string> DeleteIn(SheetDocument owner, string ownerPath) => (formulaPage, raw) => SheetFormula.DeleteCells(raw,
-                (file, page) => IsOn(document, deleted, home, owner, ownerPath, formulaPage, file, page), column, at, count);
+                (file, page) => IsOn(document, deleted, home, owner, ownerPath, formulaPage, file, page), column, cut);
 
             LinkedStep step = new LinkedStep(label);
             step.Add(home, null, null);
@@ -287,7 +287,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 SheetDocument closed = SheetDocument.Load(path);
                 if (RewriteFormulas(closed, DeleteIn(closed, path))) SaveIn(step, closed, path);
             }
-            SheetLinks.Deleted(home, deleted.name, column, at, count, Linked(home, vaultNotes), step, label);
+            SheetLinks.Deleted(home, deleted.name, column, cut, Linked(home, vaultNotes), step, label);
             if (step.fileCount == 1) return null;
 
             step.Keep();

@@ -71,6 +71,9 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.SheetPage: return Use(hasSheet && !editor.document!.isCsv, SlotUse.One);
                 case BarSlot.Layer: return Use(hasSheet, SlotUse.Many);
                 case BarSlot.TableSize or BarSlot.DeleteCells or BarSlot.FillCells: return Use(canStyle, SlotUse.Many);
+                case BarSlot.Sort: return Use(canStyle, SlotUse.Many);
+                case BarSlot.Filter: return canStyle ? new SlotState(SlotUse.Many, editor.page.filter != null) : default;
+                case BarSlot.Freeze: return canStyle ? new SlotState(SlotUse.Many, editor.page.frozenRows + editor.page.frozenColumns > 0) : default;
                 case BarSlot.FindByResult: return canStyle ? new SlotState(SlotUse.One, format.isFindable) : default;
                 case BarSlot.Csv: return Use(hasSheet, editor.document?.isCsv == true && convertCsv == null ? SlotUse.One : SlotUse.Many);
 
@@ -101,6 +104,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Function: editor.FocusFormula(); break;
 
                 case BarSlot.SheetPage: editor.On(editor.AddPage); break;
+                case BarSlot.Filter: editor.On(editor.ToggleFilter); break;
                 case BarSlot.FindByResult: editor.On(editor.ToggleFindable); break;
                 case BarSlot.Csv: ExportCsv(); break;
             }
@@ -144,6 +148,32 @@ namespace ArctisAurora.Core.UI.EditingBar
                     {
                         new ContextMenuButton("Down", () => editor.On(() => editor.Fill(false))),
                         new ContextMenuButton("Right", () => editor.On(() => editor.Fill(true)))
+                    };
+                case BarSlot.Sort:
+                    List<ContextMenuEntry> sorts = new List<ContextMenuEntry>(4)
+                    {
+                        new ContextMenuButton("A to Z", () => editor.On(() => editor.Sort(false))),
+                        new ContextMenuButton("Z to A", () => editor.On(() => editor.Sort(true)))
+                    };
+                    editor.SortHasHeader(out bool canPick);
+                    if (!canPick) return sorts;
+                    sorts.Add(new ContextMenuLine());
+                    sorts.Add(new ContextMenuCheck("First row is a header", () => editor.SortHasHeader(out _), editor.PickSortHeader));
+                    return sorts;
+                case BarSlot.Filter:
+                    return new List<ContextMenuEntry>(3)
+                    {
+                        new ContextMenuButton("By this cell", () => editor.On(editor.FilterByCell)),
+                        new ContextMenuButton("Clear", () => editor.On(editor.ClearFilter)),
+                        new ContextMenuButton("Apply again", () => editor.On(editor.ApplyFilter))
+                    };
+                case BarSlot.Freeze:
+                    return new List<ContextMenuEntry>(4)
+                    {
+                        new ContextMenuButton("Rows above", () => editor.On(() => editor.Freeze(true, false))),
+                        new ContextMenuButton("Columns to the left", () => editor.On(() => editor.Freeze(false, true))),
+                        new ContextMenuButton("Both", () => editor.On(() => editor.Freeze(true, true))),
+                        new ContextMenuButton("Unfreeze", () => editor.On(() => editor.Freeze(false, false)))
                     };
                 case BarSlot.Layer: return new List<ContextMenuEntry>(1) { new ContextMenuContent(new SheetLayersControl(editor)) };
                 case BarSlot.Csv:

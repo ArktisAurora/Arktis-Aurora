@@ -512,6 +512,11 @@
     <xs:sequence />
     <xs:attributeGroup ref="types:SheetPageStrip.Attributes" />
   </xs:complexType>
+  <xs:element name="SheetPane" type="types:SheetPane" />
+  <xs:complexType name="SheetPane">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+  </xs:complexType>
   <xs:attributeGroup name="SearchHits.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
     <xs:attribute name="RowHeight" type="xs:float" />

@@ -112,6 +112,26 @@ namespace ArctisAurora.Core.UI.Sheets
         public static void Split() => Editor()?.Split();
         #endregion
 
+        #region ---- sorting and filtering ----
+        [A_XSDActionDependency("Sheet.SortUp", "Input", "Sorts the selected rows, or the ones round the active cell, by its column, A to Z")]
+        public static void SortUp() => Editor()?.Sort(false);
+
+        [A_XSDActionDependency("Sheet.SortDown", "Input", "Sorts the selected rows, or the ones round the active cell, by its column, Z to A")]
+        public static void SortDown() => Editor()?.Sort(true);
+
+        [A_XSDActionDependency("Sheet.Filter", "Input", "Puts a filter on the cells round the active one, or takes the page's off")]
+        public static void Filter() => Editor()?.ToggleFilter();
+
+        [A_XSDActionDependency("Sheet.FilterByCell", "Input", "Keeps only the rows that show what the active cell does")]
+        public static void FilterByCell() => Editor()?.FilterByCell();
+
+        [A_XSDActionDependency("Sheet.FilterClear", "Input", "Shows every row the filter hides")]
+        public static void FilterClear() => Editor()?.ClearFilter();
+
+        [A_XSDActionDependency("Sheet.FilterAgain", "Input", "Filters the rows as they are now")]
+        public static void FilterAgain() => Editor()?.ApplyFilter();
+        #endregion
+
         #region ---- formatting ----
         [A_XSDActionDependency("Sheet.Bold", "Input", "Bolds the selected cells, or unbolds them when the active cell is bold")]
         public static void Bold() => Editor()?.ToggleBold();

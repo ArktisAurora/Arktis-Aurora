@@ -125,6 +125,12 @@ namespace ArctisAurora.Core.UI.Sheets
         // ranges drawn and edited as their top left cell; none overlap
         public readonly List<SheetRange> merges = new List<SheetRange>();
 
+        // rows at the top and columns at the left kept in view
+        public int frozenRows;
+        public int frozenColumns;
+
+        public SheetFilter? filter;
+
         public readonly List<SheetLayer> layers = new List<SheetLayer>();
         public readonly List<XElement> extra = new List<XElement>();
 
@@ -177,6 +183,16 @@ namespace ArctisAurora.Core.UI.Sheets
         }
         #endregion
 
+        #region ---- filtered rows ----
+        public bool IsHidden(int row) => filter != null && filter.hidden.Contains(row);
+
+        // The first shown row at or after a row.
+        public int NextShown(int row) => filter != null ? filter.hidden.Next(row) : row;
+
+        // The last shown row at or before a row.
+        public int PreviousShown(int row) => filter != null ? filter.hidden.Previous(row) : row;
+        #endregion
+
         public SheetFormat Format(int row, int column) =>
             formats.TryGetValue(SheetDocument.Key(row, column), out SheetFormat format) ? format : default;
 
@@ -225,18 +241,23 @@ namespace ArctisAurora.Core.UI.Sheets
 
         private void ShiftMerges(bool column, int at, int count)
         {
+            for (int i = 0; i < merges.Count; i++)
+            {
+                SheetRange merge = merges[i];
+                if (column) merge = merge with { left = merge.left >= at ? merge.left + count : merge.left, right = merge.right >= at ? merge.right + count : merge.right };
+                else merge = merge with { top = merge.top >= at ? merge.top + count : merge.top, bottom = merge.bottom >= at ? merge.bottom + count : merge.bottom };
+                merges[i] = merge;
+            }
+        }
+
+        private void CutMerges(bool column, SheetCut cut)
+        {
             for (int i = merges.Count - 1; i >= 0; i--)
             {
                 SheetRange merge = merges[i];
                 int first = column ? merge.left : merge.top;
                 int last = column ? merge.right : merge.bottom;
-                bool isKept = true;
-                if (count < 0) isKept = SheetFormula.DeleteBands(ref first, ref last, at, -count);
-                else
-                {
-                    if (first >= at) first += count;
-                    if (last >= at) last += count;
-                }
+                bool isKept = cut.Move(ref first, ref last);
 
                 merge = column ? merge with { left = first, right = last } : merge with { top = first, bottom = last };
                 if (isKept && !merge.IsCell) merges[i] = merge;
@@ -279,20 +300,81 @@ namespace ArctisAurora.Core.UI.Sheets
         // Moves every row (or column) from at onward by count; a negative count first drops the -count bands at at.
         public void Shift(bool column, int at, int count)
         {
+            if (count < 0)
+            {
+                Cut(column, new SheetCut(at, -count));
+                return;
+            }
+
             foreach (SheetLayer layer in layers)
                 Shift(layer.cells, column, at, count);
             Shift(formats, column, at, count);
             ShiftMerges(column, at, count);
+            filter = filter?.Shifted(column, at, count);
+            if (column && at < frozenColumns) frozenColumns += count;
+            if (!column && at < frozenRows) frozenRows += count;
 
             Dictionary<int, float> bands = column ? columnWidths : rowHeights;
             List<KeyValuePair<int, float>> moved = bands.Where(b => b.Key >= at).ToList();
             foreach (KeyValuePair<int, float> band in moved)
                 bands.Remove(band.Key);
             foreach (KeyValuePair<int, float> band in moved)
-                if (band.Key >= at - count) bands[band.Key + count] = band.Value;
+                bands[band.Key + count] = band.Value;
 
-            if (column) columns = Math.Max(1, columns + count);
-            else rows = Math.Max(1, rows + count);
+            if (column) columns += count;
+            else rows += count;
+        }
+
+        // Drops rows (or columns) and closes the gaps.
+        public void Cut(bool column, SheetCut cut)
+        {
+            Remap(column, cut, false);
+            CutMerges(column, cut);
+            filter = filter?.Cut(column, cut);
+            if (column)
+            {
+                frozenColumns = cut.To(frozenColumns);
+                columns = Math.Max(1, columns - cut.count);
+            }
+            else
+            {
+                frozenRows = cut.To(frozenRows);
+                rows = Math.Max(1, rows - cut.count);
+            }
+        }
+
+        // Opens a cut's gaps again, empty; the size, merges, filter and freeze are the caller's to put back.
+        internal void Uncut(bool column, SheetCut cut) => Remap(column, cut, true);
+
+        // Moves cells, formats and band sizes to where a cut puts them, or back from there.
+        private void Remap(bool column, SheetCut cut, bool isBack)
+        {
+            foreach (SheetLayer layer in layers)
+                Remap(layer.cells, column, cut, isBack);
+            Remap(formats, column, cut, isBack);
+
+            Dictionary<int, float> bands = column ? columnWidths : rowHeights;
+            KeyValuePair<int, float>[] sized = new KeyValuePair<int, float>[bands.Count];
+            ((ICollection<KeyValuePair<int, float>>)bands).CopyTo(sized, 0);
+            bands.Clear();
+            foreach (KeyValuePair<int, float> band in sized)
+                if (isBack || !cut.Contains(band.Key)) bands[isBack ? cut.From(band.Key) : cut.To(band.Key)] = band.Value;
+        }
+
+        private static void Remap<T>(Dictionary<long, T> cells, bool column, SheetCut cut, bool isBack)
+        {
+            KeyValuePair<long, T>[] all = new KeyValuePair<long, T>[cells.Count];
+            ((ICollection<KeyValuePair<long, T>>)cells).CopyTo(all, 0);
+            cells.Clear();
+            foreach (KeyValuePair<long, T> cell in all)
+            {
+                int row = SheetDocument.RowOf(cell.Key);
+                int col = SheetDocument.ColumnOf(cell.Key);
+                int index = column ? col : row;
+                if (!isBack && cut.Contains(index)) continue;
+                index = isBack ? cut.From(index) : cut.To(index);
+                cells[column ? SheetDocument.Key(row, index) : SheetDocument.Key(index, col)] = cell.Value;
+            }
         }
 
         private static void Shift<T>(Dictionary<long, T> cells, bool column, int at, int count)
@@ -305,7 +387,6 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 int row = SheetDocument.RowOf(cell.Key);
                 int col = SheetDocument.ColumnOf(cell.Key);
-                if ((column ? col : row) < at - count) continue;
                 cells[column ? SheetDocument.Key(row, col + count) : SheetDocument.Key(row + count, col)] = cell.Value;
             }
         }

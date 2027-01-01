@@ -1,41 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One page of a sheet. Each Parts is one kind of thing it draws, a later one over an earlier; the grid places them,
-	 and only what is in view has one. A fill is painted with its cell's colour, over the black written here; a cell's
-	 text takes its font, and its size over the TextSize written here. -->
+<!-- One page of a sheet. Its cells are in panes, whose parts are in Controls.ui.axml: Body alone while nothing is frozen,
+	 else the cells that scroll in Body and the frozen ones in the others. Each Parts is one kind of thing the grid draws,
+	 a later one over an earlier; the grid places them, and only what is in view has one. -->
 <SheetGrid HeaderWidth="48" HeaderHeight="20" TextSize="12" LineWidth="1" BorderWidth="1" ThickBorderWidth="2" OutlineWidth="2"
 		   GripSize="4" MinBandSize="8" GrowWidth="20" GrowGap="4" SpareRows="100" SpareColumns="26">
 
-	<Parts Name="SheetGrid.Fills">
-		<Template><Panel ColorHex="#000000" Bind="ColorHex=color"/></Template>
-	</Parts>
-	<!-- the cells search found something in, and the one of the picked hit -->
-	<Parts Name="SheetGrid.Found">
-		<Template><Panel Alpha="0.22" Role="Accent"/></Template>
-	</Parts>
-	<Parts Name="SheetGrid.FoundPicked">
-		<Template><Panel Alpha="0.5" Role="Accent"/></Template>
-	</Parts>
-	<Parts Name="SheetGrid.Lines">
-		<Template><Panel Role="Line"/></Template>
-	</Parts>
-	<!-- the lines the user drew round cells -->
-	<Parts Name="SheetGrid.Borders">
-		<Template><Panel Role="Ink"/></Template>
-	</Parts>
-	<Parts Name="SheetGrid.Cells">
-		<Template When="isBold"><Label FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
-		<Template><Label Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
-	</Parts>
-	<!-- at the end of a cell that search finds by its result -->
-	<Parts Name="SheetGrid.Findable">
-		<Template><Icon Width="10" Height="10" Margin="0,2,0,0" Icon="find-by-result" Role="MutedInk"/></Template>
-	</Parts>
+	<SheetPane Name="SheetGrid.Body"/>
+	<SheetPane Name="SheetGrid.Top"/>
+	<SheetPane Name="SheetGrid.Left"/>
+	<SheetPane Name="SheetGrid.Corner"/>
 
-	<!-- the selected range, the active cell, and the field over the cell being edited -->
-	<Panel Name="SheetGrid.Selection" Alpha="0.18" Role="Accent" HitTestable="false"/>
-	<Parts Name="SheetGrid.Outline">
-		<Template><Panel Role="Accent"/></Template>
-	</Parts>
+	<!-- over the cell being edited -->
 	<TextBox Name="SheetGrid.Field" FontSize="12" Role="Field"/>
 
 	<!-- the edges a fixed sheet grows by, and the + in the middle of each -->
@@ -52,7 +27,17 @@
 	<Parts Name="SheetGrid.HeaderLines">
 		<Template><Panel Role="Line"/></Template>
 	</Parts>
-	<Parts Name="SheetGrid.HeaderNames">
+	<Parts Name="SheetGrid.ColumnNames">
 		<Template><Label FontSize="12" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.RowNames">
+		<Template><Label FontSize="12" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+	<Parts Name="SheetGrid.FrozenNames">
+		<Template><Label FontSize="12" Role="MutedInk" Bind="Text=text"/></Template>
+	</Parts>
+	<!-- along the edges of what is frozen -->
+	<Parts Name="SheetGrid.FreezeLines">
+		<Template><Panel Role="MutedInk"/></Template>
 	</Parts>
 </SheetGrid>

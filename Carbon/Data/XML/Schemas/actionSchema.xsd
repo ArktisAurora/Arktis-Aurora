@@ -42,6 +42,12 @@
           <xs:enumeration value="Settings.Apply" />
           <xs:enumeration value="Settings.ShowCategory" />
           <xs:enumeration value="Settings.ResetKeys" />
+          <xs:enumeration value="SheetFilter.SortUp" />
+          <xs:enumeration value="SheetFilter.SortDown" />
+          <xs:enumeration value="SheetFilter.Flip" />
+          <xs:enumeration value="SheetFilter.FlipAll" />
+          <xs:enumeration value="SheetFilter.Clear" />
+          <xs:enumeration value="SheetFilter.Apply" />
           <xs:enumeration value="Search.ToggleReplace" />
           <xs:enumeration value="Search.Switch" />
           <xs:enumeration value="Search.Scope" />
@@ -200,6 +206,12 @@
           <xs:enumeration value="Sheet.FillRight" />
           <xs:enumeration value="Sheet.Merge" />
           <xs:enumeration value="Sheet.Split" />
+          <xs:enumeration value="Sheet.SortUp" />
+          <xs:enumeration value="Sheet.SortDown" />
+          <xs:enumeration value="Sheet.Filter" />
+          <xs:enumeration value="Sheet.FilterByCell" />
+          <xs:enumeration value="Sheet.FilterClear" />
+          <xs:enumeration value="Sheet.FilterAgain" />
           <xs:enumeration value="Sheet.Bold" />
           <xs:enumeration value="Sheet.FillNone" />
           <xs:enumeration value="Sheet.FillYellow" />

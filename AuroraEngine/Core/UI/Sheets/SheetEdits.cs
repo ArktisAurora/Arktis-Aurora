@@ -90,6 +90,60 @@ namespace ArctisAurora.Core.UI.Sheets
         }
     }
 
+    // A page's frozen rows and columns before and after.
+    public sealed class SheetFreezeEdit : IEditRecord
+    {
+        private readonly SheetDocument document;
+        private readonly SheetPage page;
+        private readonly (int rows, int columns) before;
+        private readonly (int rows, int columns) after;
+
+        public SheetFreezeEdit(SheetDocument document, SheetPage page, (int rows, int columns) after)
+        {
+            this.document = document;
+            this.page = page;
+            before = (page.frozenRows, page.frozenColumns);
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply((int rows, int columns) frozen)
+        {
+            (page.frozenRows, page.frozenColumns) = frozen;
+            SheetBook.Changed(document, page, []);
+        }
+    }
+
+    // A page's filter before and after, with the rows each hides; null is none.
+    public sealed class SheetFilterEdit : IEditRecord
+    {
+        private readonly SheetDocument document;
+        private readonly SheetPage page;
+        private readonly SheetFilter? before;
+        private readonly SheetFilter? after;
+
+        public SheetFilterEdit(SheetDocument document, SheetPage page, SheetFilter? after)
+        {
+            this.document = document;
+            this.page = page;
+            before = page.filter;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(SheetFilter? filter)
+        {
+            page.filter = filter;
+            SheetBook.Changed(document, page, []);
+        }
+    }
+
     // One column's width or row's height before and after a drag; null is the default size.
     public sealed class SheetBandEdit : IEditRecord
     {
@@ -287,14 +341,13 @@ namespace ArctisAurora.Core.UI.Sheets
         }
     }
 
-    // Rows or columns deleted from an index on, with what they held, the page's merges and every formula of the document that read them.
+    // Rows or columns deleted together, with what they held, the page's merges and every formula of the document that read them.
     public sealed class SheetDeleteEdit : IEditRecord
     {
         private readonly SheetDocument document;
         private readonly SheetPage page;
         private readonly bool column;
-        private readonly int at;
-        private readonly int count;
+        private readonly SheetCut cut;
 
         // what the last Redo took out or rewrote, each at its place before it
         private readonly List<(SheetLayer layer, long key, string raw)> cells = new List<(SheetLayer, long, string)>();
@@ -302,20 +355,23 @@ namespace ArctisAurora.Core.UI.Sheets
         private readonly List<(int index, float size)> bands = new List<(int, float)>();
         private readonly List<SheetRange> merges = new List<SheetRange>();
         private (int rows, int columns) size;
+        private (int rows, int columns) frozen;
+        private SheetFilter? filter;
 
-        public SheetDeleteEdit(SheetDocument document, SheetPage page, bool column, int at, int count)
+        public SheetDeleteEdit(SheetDocument document, SheetPage page, bool column, SheetCut cut)
         {
             this.document = document;
             this.page = page;
             this.column = column;
-            this.at = at;
-            this.count = count;
+            this.cut = cut;
         }
 
         public void Undo()
         {
-            page.Shift(column, at, count);
+            page.Uncut(column, cut);
             (page.rows, page.columns) = size;
+            (page.frozenRows, page.frozenColumns) = frozen;
+            page.filter = filter;
             foreach ((SheetLayer layer, long key, string raw) in cells)
                 layer.Set(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key), raw);
             foreach ((long key, SheetFormat format) in formats)
@@ -335,24 +391,22 @@ namespace ArctisAurora.Core.UI.Sheets
             merges.Clear();
             merges.AddRange(page.merges);
             size = (page.rows, page.columns);
+            frozen = (page.frozenRows, page.frozenColumns);
+            filter = page.filter;
 
             foreach (SheetLayer layer in page.layers)
                 foreach ((long key, SheetCell cell) in layer.cells)
                     if (IsDeleted(key)) cells.Add((layer, key, cell.raw));
-            SheetBook.RewriteDeleted(document, page, column, at, count, cells);
+            SheetBook.RewriteDeleted(document, page, column, cut, cells);
             foreach ((long key, SheetFormat format) in page.formats)
                 if (IsDeleted(key)) formats.Add((key, format));
             foreach ((int index, float band) in column ? page.columnWidths : page.rowHeights)
-                if (index >= at && index < at + count) bands.Add((index, band));
+                if (cut.Contains(index)) bands.Add((index, band));
 
-            page.Shift(column, at, -count);
+            page.Cut(column, cut);
             SheetBook.Restructured(document);
         }
 
-        private bool IsDeleted(long key)
-        {
-            int index = column ? SheetDocument.ColumnOf(key) : SheetDocument.RowOf(key);
-            return index >= at && index < at + count;
-        }
+        private bool IsDeleted(long key) => cut.Contains(column ? SheetDocument.ColumnOf(key) : SheetDocument.RowOf(key));
     }
 }

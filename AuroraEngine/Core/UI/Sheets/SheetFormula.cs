@@ -133,26 +133,14 @@ namespace ArctisAurora.Core.UI.Sheets
             });
         }
 
-        // The formula once count rows or columns from at are deleted on the pages onPage answers for: ranges shrink, what was
-        // in them alone becomes #REF!. Unparseable text is left alone.
-        public static string DeleteCells(string raw, Func<string?, string?, bool> onPage, bool column, int at, int count) =>
+        // The formula once rows or columns are deleted on the pages onPage answers for: ranges shrink, what was in them alone
+        // becomes #REF!. Unparseable text is left alone.
+        public static string DeleteCells(string raw, Func<string?, string?, bool> onPage, bool column, SheetCut cut) =>
             MoveCells(raw, (string? file, string? page, ref Address first, ref Address last) =>
             {
                 if (!onPage(file, page)) return true;
-                return column ? DeleteBands(ref first.column, ref last.column, at, count) : DeleteBands(ref first.row, ref last.row, at, count);
+                return column ? cut.Move(ref first.column, ref last.column) : cut.Move(ref first.row, ref last.row);
             });
-
-        // Where a span of rows or columns, its ends in either order, is once count bands from at are deleted; false when none is left.
-        internal static bool DeleteBands(ref int first, ref int last, int at, int count)
-        {
-            bool isReversed = first > last;
-            int low = isReversed ? last : first;
-            int high = isReversed ? first : last;
-            if (low >= at) low = Math.Max(at, low - count);
-            if (high >= at) high = Math.Max(at - 1, high - count);
-            (first, last) = isReversed ? (high, low) : (low, high);
-            return low <= high;
-        }
 
         // The formula as it reads that many cells further down and right, the parts behind a $ staying; #REF! off the grid.
         public static string MoveRelative(string raw, int rows, int columns) =>

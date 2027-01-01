@@ -116,6 +116,7 @@
       <xs:enumeration value="SheetEditor" />
       <xs:enumeration value="SheetLayers" />
       <xs:enumeration value="SheetPageStrip" />
+      <xs:enumeration value="SheetPane" />
       <xs:enumeration value="SearchHits" />
       <xs:enumeration value="SearchPanel" />
       <xs:enumeration value="AppCalendar" />
