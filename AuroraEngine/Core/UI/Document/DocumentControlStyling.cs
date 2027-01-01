@@ -86,6 +86,7 @@ namespace ArctisAurora.Core.UI.Document
         internal LayoutRect MathAnchor(DocumentAddress at)
         {
             if (!Resolve(at, out BlockControl block, out int index)) return LayoutRect.Empty;
+            Settle(block);
             if (block.MathBox(index, out LayoutRect box)) return box;
 
             CaretGeometry slot = block.CaretAt(index);

@@ -1,3 +1,4 @@
+using ArctisAurora.Core.Data;
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Editing;
@@ -191,6 +192,29 @@ namespace ArctisAurora.Core.UI.Document
 
         private Vector2 measuredPaper;
         private PageBands paginatedBands;
+
+        // a flow child as the last whole measure found it: its pool row, its flow index or -1 out of the flow, whether it was hidden
+        private struct FlowRow
+        {
+            public int row;
+            public int index;
+            public bool hidden;
+        }
+
+        // every flow child, and what that measure was made for
+        private FlowRow[] flowRows = Array.Empty<FlowRow>();
+        private int flowRowCount;
+        private ulong flowOrder = ulong.MaxValue;
+        private int flowChildren;
+        private float flowWidth, flowZoom, flowWiden;
+        private bool flowPaged;
+
+        // the sheets and flow children whose arranged rects are current, and those the last arrange left so
+        private HashSet<Control> inPlace = new HashSet<Control>();
+        private HashSet<Control> leaving = new HashSet<Control>();
+
+        // the last flow index FlowIndex had to search for
+        private int searchedIndex;
         private int pageCount;
         private float pageHeight, lastPageHeight;
 
@@ -461,6 +485,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             x = y = height = 0f;
             if (caretBlock == null) return false;
+            Settle(caretBlock);
 
             CaretGeometry geometry = caretBlock.CaretAt(caretOffset);
             Vector2 origin = caretBlock.TextOrigin;
@@ -488,29 +513,34 @@ namespace ArctisAurora.Core.UI.Document
             float bestY = float.MaxValue;
             float bestX = float.MaxValue;
 
-            foreach (BlockControl candidate in Blocks())
+            List<BlockControl> blocks = Blocks();
+
+            // the nearest block bounds how far the answer can be, so the ones farther off are not read
+            float target = Math.Clamp(y, bandMin, MathF.Max(bandMin, bandMax));
+            float nearestY = float.MaxValue;
+            BlockControl? nearest = null;
+            foreach (BlockControl candidate in blocks)
             {
-                IReadOnlyList<TextLine> lines = candidate.Lines;
-                if (lines == null || IsFoldedAway(candidate)) continue;
+                if (candidate.Lines == null || !FlowSpan(candidate, out float top, out float bottom) || IsFoldedAway(candidate)) continue;
+                float dy = Distance(target, top, bottom);
+                if (dy >= nearestY) continue;
+                nearestY = dy;
+                nearest = candidate;
+            }
+            float reach = float.MaxValue;
+            if (nearest != null)
+            {
+                float across = float.MaxValue, lineTop = 0f;
+                NearestLine(nearest, x, y, bandMin, bandMax, ref reach, ref across, ref lineTop);
+            }
 
-                Vector2 origin = candidate.TextOrigin;
+            foreach (BlockControl candidate in blocks)
+            {
+                if (candidate.Lines == null || IsFoldedAway(candidate)) continue;
+                if (FlowSpan(candidate, out float top, out float bottom) && (bottom < bandMin - bandTolerance || top > bandMax + bandTolerance
+                    || Distance(y, top, bottom) > MathF.Min(reach, bestY) + bandTolerance)) continue;
 
-                foreach (TextLine line in lines)
-                {
-                    float top = origin.Y + line.top;
-
-                    if (top < bandMin - bandTolerance || top + line.height > bandMax + bandTolerance)
-                        continue;
-
-                    float dy = Distance(y, top, top + line.height);
-                    float dx = Distance(x, origin.X + line.left, origin.X + line.left + line.width);
-                    if (dy > bestY || (dy == bestY && dx >= bestX)) continue;
-
-                    bestY = dy;
-                    bestX = dx;
-                    best = candidate;
-                    bestLineTop = line.top;
-                }
+                if (NearestLine(candidate, x, y, bandMin, bandMax, ref bestY, ref bestX, ref bestLineTop)) best = candidate;
             }
 
             if (best == null) return false;
@@ -520,11 +550,37 @@ namespace ArctisAurora.Core.UI.Document
             return true;
         }
 
+        // Tries a block's lines in the band against the nearest line so far; true when one is nearer.
+        private bool NearestLine(BlockControl block, float x, float y, float bandMin, float bandMax, ref float bestY, ref float bestX, ref float bestLineTop)
+        {
+            Settle(block);
+            Vector2 origin = block.TextOrigin;
+            bool isNearer = false;
+            foreach (TextLine line in block.Lines)
+            {
+                float top = origin.Y + line.top;
+
+                if (top < bandMin - bandTolerance || top + line.height > bandMax + bandTolerance)
+                    continue;
+
+                float dy = Distance(y, top, top + line.height);
+                float dx = Distance(x, origin.X + line.left, origin.X + line.left + line.width);
+                if (dy > bestY || (dy == bestY && dx >= bestX)) continue;
+
+                bestY = dy;
+                bestX = dx;
+                bestLineTop = line.top;
+                isNearer = true;
+            }
+            return isNearer;
+        }
+
         // A point that landed on no line at all. Below every block there is no line worth resolving
         // against, so the document's end stands in; anywhere else the nearest slot does.
         internal bool CaretOffText(Vector2 point, out BlockControl block, out int offset)
         {
             BlockControl last = LastBlock();
+            if (last != null) Settle(last);
             if (last != null && point.Y > last.arrangedRect.Bottom)
             {
                 block = last;
@@ -534,7 +590,11 @@ namespace ArctisAurora.Core.UI.Document
 
             foreach (Entity child in children)
             {
-                if (TableIn(child) is not TableControl table || table.hidden || !table.arrangedRect.Contains(point)) continue;
+                if (TableIn(child) is not TableControl table || table.hidden) continue;
+                if (FlowSpan(table, out float top, out float bottom) && (point.Y < top || point.Y > bottom)) continue;
+
+                Settle(table);
+                if (!table.arrangedRect.Contains(point)) continue;
                 if (table.BlockAt(point) is not BlockControl cellBlock) continue;
 
                 block = cellBlock;
@@ -720,7 +780,7 @@ namespace ArctisAurora.Core.UI.Document
                     block.selectedTo = i == to.block ? to.offset : block.Length;
                     selectedBlocks.Add(block);
 
-                    if (!IsFoldedAway(block)) used = HighlightBlock(block, block.selectedFrom, block.selectedTo, used);
+                    if (IsInPlace(block) && !IsFoldedAway(block)) used = HighlightBlock(block, block.selectedFrom, block.selectedTo, used);
                 }
             }
 
@@ -832,7 +892,7 @@ namespace ArctisAurora.Core.UI.Document
                 for (int piece = 0; piece < count; piece++)
                 {
                     BlockControl block = blocks[piece];
-                    if (block.destroyed || !block.arrangedRect.Overlaps(view)) continue;
+                    if (block.destroyed || !IsInPlace(block) || !block.arrangedRect.Overlaps(view)) continue;
 
                     int first = found.FirstFrom(piece, 0);
                     int end = first;
@@ -1015,7 +1075,7 @@ namespace ArctisAurora.Core.UI.Document
             {
                 BlockControl heading = chevron.heading;
                 Vector2 size = chevron.DesiredSize;
-                if (heading.Lines is not { Count: > 0 } lines)
+                if (!IsInPlace(heading) || heading.Lines is not { Count: > 0 } lines)
                 {
                     chevron.Arrange(LayoutRect.Empty);
                     continue;
@@ -1140,6 +1200,7 @@ namespace ArctisAurora.Core.UI.Document
         #region ---- layout ----
         protected override Vector2 MeasureCore(Vector2 availableSize)
         {
+            bool restyled = listsDirty || foldsDirty || tasksDirty;
             if (listsDirty) RenumberLists();
             if (foldsDirty) ApplyFolds();
             if (tasksDirty || captions.Count > 0 && captionZoom != zoom) ShowTasks();
@@ -1150,62 +1211,16 @@ namespace ArctisAurora.Core.UI.Document
                 measuredPaper = paper;
                 float textWidth = MathF.Max(0f, paper.X - Mm(page.marginLeft + page.marginRight));
 
-                HighlightCode();
-
-                Profiling.Zone.Start("Document.MeasureBlocks");
-                int from = -1;
-                int to = -1;
-                int count = 0;
-                inserts = false;
-                contentWidth = paper.X;
                 bool paged = page.mode == PageMode.Paged;
                 float noteWidth = TextWidth(document.layout.Page);
                 float widen = fitWidth ? 1f : TextWidth(page) / noteWidth;
-                foreach (Entity child in children)
-                {
-                    Control item;
-                    if (child is BlockControl block)
-                    {
-                        block.SetZoom(zoom);
-                        block.pagedWrap = paged;
-                        item = block;
-                    }
-                    else if (TableIn(child) is TableControl table)
-                    {
-                        table.SetZoom(zoom, DoesFill(table.widths, noteWidth) ? widen : 1f);
-                        item = (Control)child;
-                    }
-                    else if (child is SealedControl locked) item = locked;
-                    else if (child is TocControl contents)
-                    {
-                        contents.SetZoom(zoom);
-                        item = contents;
-                    }
-                    else if (child is FigureControl figure)
-                    {
-                        figure.SetZoom(zoom);
-                        item = figure;
-                    }
-                    else continue;
-                    if (item.hidden) continue;
+                bool kept = !restyled && IsFlowKept(textWidth, paged, widen);
+                if (!kept) HighlightCode();
 
-                    item.Measure(new Vector2(textWidth, float.MaxValue));
-                    if (item is BlockControl { stylingType: TextStyleType.Code, codeWrap: false, pagedWrap: false } code)
-                        contentWidth = MathF.Max(contentWidth, CodeWidth(code, textWidth) + Mm(page.marginLeft + page.marginRight));
-                    if (IsInsert(child))
-                    {
-                        inserts = true;
-                        continue;
-                    }
-                    if (item is BlockControl { shrinkBefore: > 0f } || TableIn(child) is { shrinkBefore: > 0f }) inserts = true;
-                    if (Remeasured(item) || count >= blockControls.Count || blockControls[count] != item)
-                    {
-                        if (from < 0) from = count;
-                        to = count;
-                    }
-                    count++;
-                }
-                if (from < 0) from = count;
+                Profiling.Zone.Start("Document.MeasureBlocks");
+                int from, to;
+                if (kept) MeasureChanged(textWidth, paged, noteWidth, widen, out from, out to);
+                else MeasureFlow(paper.X, textWidth, paged, noteWidth, widen, out from, out to);
                 Profiling.Zone.End("Document.MeasureBlocks");
 
                 float headerBefore = headerHeight;
@@ -1239,32 +1254,135 @@ namespace ArctisAurora.Core.UI.Document
             return arrange.desired;
         }
 
+        // Whether every flow child stands as the last whole measure found it, so only the dirty ones need measuring.
+        private bool IsFlowKept(float textWidth, bool paged, float widen)
+        {
+            DataPool pool = UIEngine.Elements;
+            if (LayoutEngine.NoSkip || !LayoutEngine.StructureCurrent || flowOrder != pool.OrderVersion || flowChildren != children.Count
+                || flowWidth != textWidth || flowZoom != zoom || flowPaged != paged || flowWiden != widen) return false;
+
+            ReadOnlySpan<ArrangeData> rows = pool.GetSpan<ArrangeData>();
+            ReadOnlySpan<FlowRow> flow = flowRows.AsSpan(0, flowRowCount);
+            for (int i = 0; i < flow.Length; i++)
+            {
+                ArrangeFlags flags = (ArrangeFlags)rows[flow[i].row].flags;
+                if ((flags & ArrangeFlags.Hidden) != 0 != flow[i].hidden) return false;
+                if (flow[i].hidden || (flags & ArrangeFlags.MeasureDirty) == 0) continue;
+                if (flow[i].index < 0 || pool.OwnerAt(flow[i].row) is BlockControl { stylingType: TextStyleType.Code }) return false;
+            }
+            return true;
+        }
+
+        // Measures the dirty flow children; from and to are the first and last one's flow index.
+        private void MeasureChanged(float textWidth, bool paged, float noteWidth, float widen, out int from, out int to)
+        {
+            from = blockControls.Count;
+            to = -1;
+            DataPool pool = UIEngine.Elements;
+            ReadOnlySpan<ArrangeData> rows = pool.GetSpan<ArrangeData>();
+            for (int i = 0; i < flowRowCount; i++)
+            {
+                FlowRow flow = flowRows[i];
+                if (flow.hidden || ((ArrangeFlags)rows[flow.row].flags & ArrangeFlags.MeasureDirty) == 0) continue;
+
+                PrepareToMeasure((Control)pool.OwnerAt(flow.row)!, paged, noteWidth, widen)!.Measure(new Vector2(textWidth, float.MaxValue));
+                rows = pool.GetSpan<ArrangeData>();
+                if (to < 0) from = flow.index;
+                to = flow.index;
+            }
+        }
+
+        // Measures every flow child and notes where each stands; from and to bound the ones that changed.
+        private void MeasureFlow(float paperWidth, float textWidth, bool paged, float noteWidth, float widen, out int from, out int to)
+        {
+            from = -1;
+            to = -1;
+            int count = 0;
+            inserts = false;
+            contentWidth = paperWidth;
+            Vector2 offer = new Vector2(textWidth, float.MaxValue);
+
+            DataPool pool = UIEngine.Elements;
+            if (flowRows.Length < children.Count) flowRows = new FlowRow[Math.Max(children.Count, flowRows.Length * 2)];
+            (flowRowCount, flowChildren, flowOrder) = (0, children.Count, pool.OrderVersion);
+            (flowWidth, flowZoom, flowPaged, flowWiden) = (textWidth, zoom, paged, widen);
+
+            foreach (Entity child in children)
+            {
+                if (PrepareToMeasure(child, paged, noteWidth, widen) is not Control item) continue;
+
+                ref FlowRow flow = ref flowRows[flowRowCount++];
+                flow = new FlowRow { row = pool.DenseOf(item.dataHandle), index = -1, hidden = item.hidden };
+                if (flow.hidden) continue;
+
+                bool changes = item.isMeasureDirty || item.arrange.measuredOffer != offer || LayoutEngine.NoSkip;
+                item.Measure(offer);
+                if (item is BlockControl { stylingType: TextStyleType.Code, codeWrap: false, pagedWrap: false } code)
+                    contentWidth = MathF.Max(contentWidth, CodeWidth(code, textWidth) + Mm(page.marginLeft + page.marginRight));
+                if (IsInsert(child))
+                {
+                    inserts = true;
+                    continue;
+                }
+                if (item is BlockControl { shrinkBefore: > 0f } || TableIn(child) is { shrinkBefore: > 0f }) inserts = true;
+                if (changes || count >= blockControls.Count || blockControls[count] != item)
+                {
+                    if (from < 0) from = count;
+                    to = count;
+                }
+                flow.index = count++;
+            }
+            if (from < 0) from = count;
+        }
+
+        // Gives a flow child the zoom and wrapping it measures by; null for a child out of the text.
+        private Control? PrepareToMeasure(Entity child, bool paged, float noteWidth, float widen)
+        {
+            if (child is BlockControl block)
+            {
+                block.SetZoom(zoom);
+                block.pagedWrap = paged;
+                return block;
+            }
+            if (TableIn(child) is TableControl table)
+            {
+                table.SetZoom(zoom, DoesFill(table.widths, noteWidth) ? widen : 1f);
+                return (Control)child;
+            }
+            if (child is SealedControl locked) return locked;
+            if (child is TocControl contents)
+            {
+                contents.SetZoom(zoom);
+                return contents;
+            }
+            if (child is FigureControl figure)
+            {
+                figure.SetZoom(zoom);
+                return figure;
+            }
+            return null;
+        }
+
         protected override void ArrangeCore(LayoutRect finalRect)
         {
             WriteArranged(finalRect);
 
-            LayoutRect inner = finalRect.Shrink(arrange.padding);
-            Vector2 paper = fitWidth ? measuredPaper : page.SizePx() * zoom;
-            float inset = Inset;
-            float x = inner.x + MathF.Max(inset, (inner.width - contentWidth) * 0.5f);
-            float top = inner.y + inset;
-            float textX = x + Mm(page.marginLeft);
-            float textWidth = MathF.Max(0f, paper.X - Mm(page.marginLeft + page.marginRight));
+            FlowOrigin(out float x, out float top, out float textX, out float textWidth);
+            LayoutRect clip = arrange.clip;
+            float from = clip.y - clip.height - top;
+            float to = clip.Bottom + clip.height - top;
+            (inPlace, leaving) = (leaving, inPlace);
 
-            ArrangePages(x, top, paper.X);
+            ArrangePages(x, top, from, to);
             header?.Arrange(new LayoutRect(textX, top + Mm(page.marginTop), textWidth, headerHeight));
 
             Profiling.Zone.Start("Document.ArrangeBlocks");
-            int index = 0;
-            foreach (Entity child in children)
-            {
-                if ((child is not BlockControl && child is not SealedControl && child is not TocControl && child is not FigureControl && TableIn(child) == null) || IsInsert(child) || ((Control)child).hidden || index >= blockTops.Count) continue;
-
-                float width = child is BlockControl { stylingType: TextStyleType.Code, codeWrap: false, pagedWrap: false } code ? CodeWidth(code, textWidth)
-                    : child is SealedControl locked ? MathF.Min(textWidth, locked.DesiredSize.X) : textWidth;
-                ((Control)child).Arrange(new LayoutRect(textX, top + blockTops[index], width, blockHeights[index]));
-                index++;
-            }
+            FlowRange(from, to, out int first, out int end);
+            for (int i = first; i < end; i++) ArrangeFlow(i, top, textX, textWidth);
+            foreach (BlockControl block in sliding) Settle(block);
+            foreach (Control gone in leaving)
+                if (!gone.destroyed && gone.parent == this && !inPlace.Contains(gone)) CollapseClip(gone);
+            leaving.Clear();
             for (int i = 0; i < insertControls.Count; i++)
                 insertControls[i].Arrange(new LayoutRect(textX, top + insertTops[i], textWidth, insertHeights[i]));
             ArrangeChevrons(textX);
@@ -1283,6 +1401,93 @@ namespace ArctisAurora.Core.UI.Document
             SetFlag(ArrangeFlags.ArrangeDirty, false);
         }
 
+        internal override bool IsBoundedByClip => true;
+
+        // Where the first sheet and the text column start, and the column's width.
+        private void FlowOrigin(out float x, out float top, out float textX, out float textWidth)
+        {
+            LayoutRect inner = arrange.arranged.Shrink(arrange.padding);
+            x = inner.x + MathF.Max(Inset, (inner.width - contentWidth) * 0.5f);
+            top = inner.y + Inset;
+            textX = x + Mm(page.marginLeft);
+            textWidth = MathF.Max(0f, PaperWidth - Mm(page.marginLeft + page.marginRight));
+        }
+
+        private float PaperWidth => fitWidth ? measuredPaper.X : page.SizePx().X * zoom;
+
+        // The flow children touching from..to, measured from the first sheet's top.
+        private void FlowRange(float from, float to, out int first, out int end)
+        {
+            first = 0;
+            int high = blockControls.Count;
+            while (first < high)
+            {
+                int mid = (first + high) / 2;
+                if (blockTops[mid] + blockHeights[mid] <= from) first = mid + 1;
+                else high = mid;
+            }
+            end = first;
+            while (end < blockControls.Count && blockTops[end] < to) end++;
+        }
+
+        private void ArrangeFlow(int index, float top, float textX, float textWidth)
+        {
+            Control item = blockControls[index];
+            float width = item is BlockControl { stylingType: TextStyleType.Code, codeWrap: false, pagedWrap: false } code ? CodeWidth(code, textWidth)
+                : item is SealedControl locked ? MathF.Min(textWidth, locked.DesiredSize.X) : textWidth;
+            item.Arrange(new LayoutRect(textX, top + blockTops[index], width, blockHeights[index]));
+            inPlace.Add(item);
+        }
+
+        // Arranges the flow child holding a block where the layout has it, for a reader of a block out of view.
+        internal void Settle(Control block)
+        {
+            Control item = FlowItem(block);
+            if (inPlace.Contains(item)) return;
+            int index = FlowIndex(item);
+            if (index < 0) return;
+
+            FlowOrigin(out _, out float top, out float textX, out float textWidth);
+            ArrangeFlow(index, top, textX, textWidth);
+        }
+
+        // Whether a block's arranged rect is current; one out of the flow always is.
+        internal bool IsInPlace(Control block)
+        {
+            Control item = FlowItem(block);
+            return inPlace.Contains(item) || IsInsert(item);
+        }
+
+        // The child of the document a block sits in.
+        private Control FlowItem(Control block)
+        {
+            Control item = block;
+            while (item.parent is Control owner && owner != this) item = owner;
+            return item;
+        }
+
+        private int FlowIndex(Control item)
+        {
+            if (item is BlockControl block && block.flowIndex < blockControls.Count && blockControls[block.flowIndex] == item) return block.flowIndex;
+            if (searchedIndex < blockControls.Count && blockControls[searchedIndex] == item) return searchedIndex;
+
+            int index = blockControls.IndexOf(item);
+            if (index >= 0) searchedIndex = index;
+            return index;
+        }
+
+        // The top and bottom of the flow child holding a block, in the space the blocks are arranged in; false out of the flow.
+        private bool FlowSpan(Control block, out float top, out float bottom)
+        {
+            top = bottom = 0f;
+            int index = FlowIndex(FlowItem(block));
+            if (index < 0) return false;
+
+            top = arrange.arranged.Shrink(arrange.padding).y + Inset + blockTops[index];
+            bottom = top + blockHeights[index];
+            return true;
+        }
+
         // After the blocks, so the caret resolves against this frame's line geometry.
         private void ArrangeCaret()
         {
@@ -1290,13 +1495,14 @@ namespace ArctisAurora.Core.UI.Document
             if (dropCaret != null) ArrangeCaretAt(dropCaret, dropSlot?.block, dropSlot?.offset ?? 0);
         }
 
-        private static void ArrangeCaretAt(CaretControl marker, BlockControl block, int offset)
+        private void ArrangeCaretAt(CaretControl marker, BlockControl block, int offset)
         {
             if (block == null)
             {
                 marker.Arrange(LayoutRect.Empty);
                 return;
             }
+            Settle(block);
 
             CaretGeometry geometry = block.CaretAt(offset);
             Vector2 origin = block.TextOrigin;
@@ -1330,17 +1536,9 @@ namespace ArctisAurora.Core.UI.Document
                 walked += UIEngine.Collect(view, z);
             if (header != null) walked += UIEngine.Collect(header, z);
 
-            int low = 0;
-            int high = blockControls.Count;
-            while (low < high)
-            {
-                int mid = (low + high) / 2;
-                if (blockTops[mid] + blockHeights[mid] <= from) low = mid + 1;
-                else high = mid;
-            }
-            int end = low;
-            for (; end < blockControls.Count && blockTops[end] < to; end++)
-                walked += UIEngine.Collect(blockControls[end], z);
+            FlowRange(from, to, out int low, out int end);
+            for (int i = low; i < end; i++)
+                walked += UIEngine.Collect(blockControls[i], z);
             foreach (BlockControl block in sliding)
             {
                 int i = blockControls.IndexOf(block);

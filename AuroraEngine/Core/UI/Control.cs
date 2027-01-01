@@ -766,7 +766,7 @@ namespace ArctisAurora.Core.UI
             InvalidateLayout();
         }
 
-        private static void CollapseClip(Control control)
+        protected static void CollapseClip(Control control)
         {
             control.ClipRect = hiddenClip;
             foreach (Entity child in control.children)
@@ -792,6 +792,9 @@ namespace ArctisAurora.Core.UI
         internal Vector2 CallMeasureCore(Vector2 offer) => MeasureCore(offer);
 
         internal void CallArrangeCore(LayoutRect rect) => ArrangeCore(rect);
+
+        // Its subtree's bounds are its own rect and clip, not its children's: it leaves the ones out of view unarranged.
+        internal virtual bool IsBoundedByClip => false;
 
         // What a control with its own layout overrides.
         protected virtual Vector2 MeasureCore(Vector2 availableSize) => LayoutEngine.MeasureOwn(this, availableSize);

@@ -2,6 +2,7 @@ using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Registry.Assets;
 using ArctisAurora.EngineWork.Registry;
+using System.Runtime.InteropServices;
 
 namespace ArctisAurora.Core.UI.Text
 {
@@ -117,6 +118,14 @@ namespace ArctisAurora.Core.UI.Text
         // lines of the previous measure, handed out again by NextLine
         private readonly List<TextLine> spare = new List<TextLine>();
 
+        // the width and first indent the lines were broken greedily at, NaN when they were not
+        internal float greedyWidth = float.NaN;
+        internal float greedyOffset;
+
+        // lines an edit took out, offered back once the breaks fall where they did
+        private readonly List<TextLine> stale = new List<TextLine>();
+        private int nextStale;
+
         // flattened characters, kept while the runs' keys match
         internal float[] advances = Array.Empty<float>();
         internal byte[] flags = Array.Empty<byte>();
@@ -149,8 +158,10 @@ namespace ArctisAurora.Core.UI.Text
             public float pitch;
 
             public bool Matches(in TextMeasurer.Run run) =>
-                ReferenceEquals(text, run.text) && charStart == run.charStart && charCount == run.charCount
-                && ReferenceEquals(atlas, run.atlas) && face == run.face && fontSize == run.fontSize
+                ReferenceEquals(text, run.text) && charStart == run.charStart && charCount == run.charCount && HasStyleOf(run);
+
+            public bool HasStyleOf(in TextMeasurer.Run run) =>
+                ReferenceEquals(atlas, run.atlas) && face == run.face && fontSize == run.fontSize
                 && picture == run.picture && math == run.math && floating == run.floating && space == run.space && fill == run.fill && grid == run.grid
                 && urlWidth == run.urlWidth && urlNumWidth == run.urlNumWidth && urlUcWidth == run.urlUcWidth && urlLcWidth == run.urlLcWidth;
         }
@@ -162,6 +173,55 @@ namespace ArctisAurora.Core.UI.Text
             lines.Clear();
             width = 0f;
             height = 0f;
+            greedyWidth = float.NaN;
+        }
+
+        // Keeps the lines before first, restacked as a fresh measure leaves them, and sets the rest aside.
+        internal void CutFrom(int first)
+        {
+            stale.AddRange(CollectionsMarshal.AsSpan(lines)[first..]);
+            lines.RemoveRange(first, lines.Count - first);
+            nextStale = 0;
+            width = 0f;
+            height = 0f;
+            for (int i = 0; i < lines.Count; i++) Restack(lines[i]);
+        }
+
+        // Whether a set-aside line past the first one began at start; starts are asked for in order.
+        internal bool DidLineStart(int start)
+        {
+            while (nextStale < stale.Count && stale[nextStale].segments[0].charStart < start) nextStale++;
+            return start > 0 && nextStale < stale.Count && stale[nextStale].segments[0].charStart == start;
+        }
+
+        // Takes back the set-aside lines from the one DidLineStart found on, their characters moved by shift.
+        internal void Rejoin(int shift)
+        {
+            int kept = nextStale;
+            for (int i = kept; i < stale.Count; i++)
+            {
+                TextLine line = stale[i];
+                Span<LineSegment> segments = CollectionsMarshal.AsSpan(line.segments);
+                for (int s = 0; s < segments.Length; s++)
+                    segments[s] = new LineSegment(segments[s].runIndex, segments[s].charStart + shift, segments[s].charCount, segments[s].width);
+                Restack(line);
+                lines.Add(line);
+            }
+            stale.RemoveRange(kept, stale.Count - kept);
+        }
+
+        // Hands the set-aside lines nothing took back to NextLine.
+        internal void DropStale()
+        {
+            spare.AddRange(stale);
+            stale.Clear();
+        }
+
+        private void Restack(TextLine line)
+        {
+            line.left = line.room = 0f;
+            line.top = height;
+            height = line.top + line.height;
         }
 
         // A cleared spare line, or a new one.
@@ -418,12 +478,15 @@ namespace ArctisAurora.Core.UI.Text
             float lastExtra = 0f, float baselineDepth = 0f, float lineSkip = 0f, bool strut = false, float tolerance = Tolerance, float pretolerance = -1f, float emergencyStretch = 0f)
         {
             BlockLayout layout = reuse ?? new BlockLayout();
-            layout.Reset();
             layout.lineSkip = lineSkip;
             layout.strut = strut;
+            bool greedy = slots == null && !optimal && lastExtra == 0f && baselineDepth == 0f;
+            if (greedy && layout.greedyWidth == contentWidth && layout.greedyOffset == firstLineOffset
+                && TryReflow(layout, runs, contentWidth, firstLineOffset, metrics, lineHeight)) return layout;
+
+            layout.Reset();
             Flatten(layout, runs, metrics, lineHeight, baselineDepth);
             int count = layout.count;
-            byte[] flags = layout.flags;
 
             if (slots != null) return MeasureAround(layout, count, runs, metrics, lineHeight, baselineDepth, firstLineOffset, slots, lastExtra);
 
@@ -444,12 +507,29 @@ namespace ArctisAurora.Core.UI.Text
                 return layout;
             }
 
-            int lineStart = 0;
+            BreakLines(layout, 0, contentWidth, firstLineOffset, lastExtra, runs);
+            ExtendLast(layout, contentWidth, lastExtra);
+            IndentFirst(layout, firstLineOffset, contentWidth);
+            if (greedy) (layout.greedyWidth, layout.greedyOffset) = (contentWidth, firstLineOffset);
+
+            foreach (TextLine line in layout.lines)
+                if (line.left + line.width > layout.width) layout.width = line.left + line.width;
+
+            return layout;
+        }
+
+        // Breaks the characters from lineStart on into lines, stopping where a line past settled starts as one did before an
+        // edit that moved it by shift.
+        private static void BreakLines(BlockLayout layout, int lineStart, float contentWidth, float firstLineOffset, float lastExtra,
+            IReadOnlyList<Run> runs, int settled = int.MaxValue, int shift = 0)
+        {
+            int count = layout.count;
+            byte[] flags = layout.flags;
             int lastBreak = -1;     // last character this line is allowed to end on
-            float penX = firstLineOffset;
+            float penX = lineStart == 0 ? firstLineOffset : 0f;
             bool lastLine = false;
 
-            for (int i = 0; i < count; i++)
+            for (int i = lineStart; i < count; i++)
             {
                 float advance = AdvanceAt(layout, i, penX, runs);
                 byte f = flags[i];
@@ -474,6 +554,11 @@ namespace ArctisAurora.Core.UI.Text
 
                     lineStart = breakAt + 1;
                     lastBreak = -1;
+                    if (lineStart >= settled && layout.DidLineStart(lineStart - shift) && DoesStartAlone(layout, lineStart, contentWidth))
+                    {
+                        layout.Rejoin(shift);
+                        return;
+                    }
 
                     // Everything between the break and here moves down with the wrapped word.
                     penX = 0f;
@@ -486,13 +571,145 @@ namespace ArctisAurora.Core.UI.Text
             }
 
             AppendLine(layout, lineStart, count - 1, runs);
-            ExtendLast(layout, contentWidth, lastExtra);
+        }
+
+        // Re-breaks only the lines an edit to the text reached; false, with nothing touched, when the block has to be measured whole.
+        private static bool TryReflow(BlockLayout layout, IReadOnlyList<Run> runs, float contentWidth, float firstLineOffset,
+            IGlyphMetrics metrics, float lineHeight)
+        {
+            if (!TryFindEdit(layout, runs, metrics, lineHeight, out int edited, out int from, out int to, out int shift)) return false;
+
+            List<TextLine> lines = layout.lines;
+            for (int i = 0; i < lines.Count; i++)
+                if (lines[i].spaceExtra != 0f || lines[i].fillExtra != 0f) return false;
+
+            // the character before the edit kerns into it
+            int first = Math.Max(layout.runs[edited].start, from - 1);
+
+            // a line's break looks at most two lines ahead
+            int restart = Math.Max(0, LineOf(lines, first) - 2);
+            while (restart > 0 && !DoesStartAlone(layout, lines[restart].segments[0].charStart, contentWidth)) restart--;
+            int lineStart = lines[restart].segments[0].charStart;
+
+            Splice(layout, runs, edited, first, to, shift);
+            layout.CutFrom(restart);
+            BreakLines(layout, lineStart, contentWidth, firstLineOffset, 0f, runs, to, shift);
+            layout.DropStale();
             IndentFirst(layout, firstLineOffset, contentWidth);
 
-            foreach (TextLine line in layout.lines)
-                if (line.left + line.width > layout.width) layout.width = line.left + line.width;
+            for (int i = 0; i < lines.Count; i++)
+                if (lines[i].left + lines[i].width > layout.width) layout.width = lines[i].left + lines[i].width;
+            return true;
+        }
 
-            return layout;
+        // Whether a line starting here breaks the same whatever wrapped before it: its first word fits and has no soft hyphen.
+        private static bool DoesStartAlone(BlockLayout layout, int lineStart, float contentWidth)
+        {
+            float[] advances = layout.advances;
+            byte[] flags = layout.flags;
+            float penX = 0f;
+            for (int i = lineStart; i < layout.count; i++)
+            {
+                if ((flags[i] & BreakAfter) != 0) return (flags[i] & Soft) == 0;
+                penX += advances[i];
+                if (penX > contentWidth) return false;
+            }
+            return true;
+        }
+
+        // Finds the one run an edit changed and the new characters from..to in it, what follows having moved by shift; false
+        // when anything but the text differs or a run is not plain text.
+        private static bool TryFindEdit(BlockLayout layout, IReadOnlyList<Run> runs, IGlyphMetrics metrics, float lineHeight,
+            out int edited, out int from, out int to, out int shift)
+        {
+            edited = -1;
+            from = to = shift = 0;
+            List<BlockLayout.MeasuredRun> measured = layout.runs;
+            if (measured.Count != runs.Count || measured.Count == 0) return false;
+
+            string before = measured[0].text;
+            string after = runs[0].text;
+            if (string.IsNullOrEmpty(before) || string.IsNullOrEmpty(after) || ReferenceEquals(before, after) || layout.count != before.Length) return false;
+
+            shift = after.Length - before.Length;
+            int end = 0;
+            for (int r = 0; r < runs.Count; r++)
+            {
+                Run run = runs[r];
+                BlockLayout.MeasuredRun old = measured[r];
+                if (!ReferenceEquals(old.text, before) || !ReferenceEquals(run.text, after) || !old.HasStyleOf(run)) return false;
+                if (run.picture || run.math || run.floating || run.fill || run.urlWidth != 0f || run.urlNumWidth != 0f || run.urlUcWidth != 0f || run.urlLcWidth != 0f) return false;
+                if (run.charCount <= 0 || run.charStart != end || old.charStart != old.start || old.start != end - (edited < 0 ? 0 : shift)) return false;
+                if (LineBox(run, metrics, lineHeight, 0f) != (old.ascent, old.descent)) return false;
+                end += run.charCount;
+                if (run.charCount == old.charCount) continue;
+                if (edited >= 0 || run.charCount != old.charCount + shift) return false;
+                edited = r;
+            }
+            if (end != after.Length) return false;
+
+            from = before.AsSpan().CommonPrefixLength(after);
+            if (edited < 0) edited = RunOf(layout, from);
+
+            int runStart = measured[edited].start;
+            from = Math.Min(from, runStart + Math.Min(measured[edited].charCount, runs[edited].charCount));
+            to = after.Length - CommonSuffixLength(before.AsSpan(from), after.AsSpan(from));
+            return from >= runStart && to <= runStart + runs[edited].charCount;
+        }
+
+        private static int CommonSuffixLength(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
+        {
+            const int stride = 256;
+            int length = Math.Min(a.Length, b.Length);
+            a = a[^length..];
+            b = b[^length..];
+
+            int start = length;
+            while (start >= stride && a.Slice(start - stride, stride).SequenceEqual(b.Slice(start - stride, stride))) start -= stride;
+            while (start > 0 && a[start - 1] == b[start - 1]) start--;
+            return length - start;
+        }
+
+        // The line holding a character, the lines starting in order.
+        private static int LineOf(List<TextLine> lines, int character)
+        {
+            int low = 0;
+            int high = lines.Count - 1;
+            while (low < high)
+            {
+                int mid = (low + high + 1) / 2;
+                if (lines[mid].segments[0].charStart <= character) low = mid;
+                else high = mid - 1;
+            }
+            return low;
+        }
+
+        // Moves the flattened characters after an edit by shift, measures first..to anew and points the runs at the new text.
+        private static void Splice(BlockLayout layout, IReadOnlyList<Run> runs, int edited, int first, int to, int shift)
+        {
+            int count = layout.count + shift;
+            float[] advances = layout.advances;
+            byte[] flags = layout.flags;
+            if (count > advances.Length)
+            {
+                int capacity = Math.Max(count, advances.Length * 2);
+                layout.advances = new float[capacity];
+                layout.flags = new byte[capacity];
+                Array.Copy(advances, layout.advances, first);
+                Array.Copy(flags, layout.flags, first);
+            }
+            Array.Copy(advances, to - shift, layout.advances, to, count - to);
+            Array.Copy(flags, to - shift, layout.flags, to, count - to);
+            layout.count = count;
+
+            Span<BlockLayout.MeasuredRun> measured = CollectionsMarshal.AsSpan(layout.runs);
+            for (int r = 0; r < measured.Length; r++)
+            {
+                measured[r].text = runs[r].text;
+                measured[r].charStart = measured[r].start = runs[r].charStart;
+                measured[r].charCount = measured[r].length = runs[r].charCount;
+            }
+            FlattenText(layout, runs[edited], first, to, first);
         }
 
         // Whether the characters from i to the end fit in width, the line already at penX.
@@ -839,19 +1056,8 @@ namespace ArctisAurora.Core.UI.Text
                     {
                         (slot.ascent, slot.descent) = (ascent, descent);
                         if (baselineDepth > 0f) (slot.ink, slot.inkDepth) = InkExtent(run);
-                        if (keep) count += run.charCount;
-                        else
-                        {
-                            int end = run.charStart + run.charCount;
-                            for (int i = run.charStart; i < end; i++, count++)
-                            {
-                                char c = run.text[i];
-                                advances[count] = AdvanceAt(run, i, 0f);
-                                flags[count] = run.fill ? (byte)(BreakAfter | Fill) : c == ' ' || SpaceFactor(c) > 1f ? BreakAfter : c == '\t' ? (byte)(BreakAfter | Tab)
-                                    : c == SoftHyphen ? (byte)(BreakAfter | Soft) : IsZeroWidthBreak(c) ? (byte)(BreakAfter | Zero)
-                                    : c == NoBreakSpace && run.space == 0f ? Tie : (byte)0;
-                            }
-                        }
+                        if (!keep) FlattenText(layout, run, run.charStart, run.charStart + run.charCount, count);
+                        count += run.charCount;
                     }
                 }
 
@@ -861,6 +1067,21 @@ namespace ArctisAurora.Core.UI.Text
             if (measured.Count > runs.Count) measured.RemoveRange(runs.Count, measured.Count - runs.Count);
 
             layout.count = count;
+        }
+
+        // Writes the advances and break flags of a text run's characters from..to, starting at slot at.
+        private static void FlattenText(BlockLayout layout, in Run run, int from, int to, int at)
+        {
+            float[] advances = layout.advances;
+            byte[] flags = layout.flags;
+            for (int i = from; i < to; i++, at++)
+            {
+                char c = run.text[i];
+                advances[at] = AdvanceAt(run, i, 0f);
+                flags[at] = run.fill ? (byte)(BreakAfter | Fill) : c == ' ' || SpaceFactor(c) > 1f ? BreakAfter : c == '\t' ? (byte)(BreakAfter | Tab)
+                    : c == SoftHyphen ? (byte)(BreakAfter | Soft) : IsZeroWidthBreak(c) ? (byte)(BreakAfter | Zero)
+                    : c == NoBreakSpace && run.space == 0f ? Tie : (byte)0;
+            }
         }
 
         // The CSS line box, which is what Obsidian gets from line-height and Word from its spacing
