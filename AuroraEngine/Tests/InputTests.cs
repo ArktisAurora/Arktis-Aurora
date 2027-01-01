@@ -300,6 +300,25 @@ namespace ArctisAurora.Tests
             binds.AddRange(kept);
         }
 
+        [A_XSDActionDependency("Input.SettingsReopen", "Test")]
+        private static IEnumerator<int> SettingsReopen(TestContext t)
+        {
+            t.Show(new StackPanelControl());
+            SettingsWindow.Open(Engine.primary);
+            RenderWindow first = Engine.windows["settings"];
+            yield return 3;
+
+            Engine.CloseWindow(first);
+            SettingsWindow.Open(Engine.primary);
+            RenderWindow second = Engine.windows["settings"];
+            t.Check(!ReferenceEquals(first, second) && !second.closeRequested, "a closing settings window is not the one opened again");
+
+            for (int i = 0; i < 200 && Engine.windows.ContainsValue(first); i++) yield return 1;
+            t.Check(!Engine.windows.ContainsValue(first), "the closed one is torn down");
+            if (!second.closeRequested) Engine.CloseWindow(second);
+            yield return 3;
+        }
+
         [A_XSDActionDependency("Input.GraphicsChoices", "Test")]
         private static IEnumerator<int> GraphicsChoices(TestContext t)
         {
@@ -576,6 +595,35 @@ namespace ArctisAurora.Tests
             yield return t.Key(Keys.Escape);
             yield return 2;
             t.Check(given == "cancel go go cancel " && !ConfirmWindow.isOpen, $"Escape cancels: {given}");
+        }
+
+        // Ends with its question open; Input.StartsClear runs next.
+        [A_XSDActionDependency("Input.LeavesQuestion", "Test")]
+        private static IEnumerator<int> LeavesQuestion(TestContext t)
+        {
+            t.Show(new StackPanelControl());
+            yield return 2;
+            ConfirmWindow.Ask(Engine.primary, "Go on?", null, ("Cancel", static _ => { }), ("Go", static _ => { }));
+            yield return 3;
+            t.Check(ConfirmWindow.isOpen, "the question is open");
+        }
+
+        [A_XSDActionDependency("Input.StartsClear", "Test")]
+        private static IEnumerator<int> StartsClear(TestContext t)
+        {
+            t.Check(!ConfirmWindow.isOpen, "a question the test before left open is closed");
+            TextBoxControl box = new TextBoxControl
+            {
+                preferredWidth = 240f,
+                preferredHeight = 28f,
+                horizontalAlignment = HorizontalAlignment.Left,
+                verticalAlignment = VerticalAlignment.Top
+            };
+            t.Show(box);
+            yield return 2;
+            yield return t.Click(box);
+            yield return t.Type("ab");
+            t.Check(box.text == "ab", $"and typing reaches the box: {box.text}");
         }
 
         [A_XSDActionDependency("Input.SettingsKeys", "Test")]

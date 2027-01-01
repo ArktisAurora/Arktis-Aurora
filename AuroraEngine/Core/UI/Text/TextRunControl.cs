@@ -34,6 +34,15 @@ namespace ArctisAurora.Core.UI.Text
         Shape
     }
 
+    // Where small text sits against its line.
+    [A_XSDType("TextScript", "UI")]
+    public enum TextScript
+    {
+        None,
+        Subscript,
+        Superscript
+    }
+
     // One styled slice of a run's string. Spans tile the string in order and the last one absorbs
     // whatever is left, so an edit never has to re-cut the list.
     public struct StyleSpan
@@ -53,6 +62,9 @@ namespace ArctisAurora.Core.UI.Text
         public bool strikethrough;
         public bool underline;
         public string highlightHex;
+
+        // drawn small, below or above the line; the size stays the whole one
+        public TextScript script;
 
         // where an unauthored size comes from, kept so a note saves back as it was written
         public TextStyleType stylingType;
@@ -210,6 +222,11 @@ namespace ArctisAurora.Core.UI.Text
         private const float underlineDrop = 0.12f;
         private const float strikeRise = 0.28f;
         private const float decorationWeight = 0.07f;
+
+        // small text's size and its shift off the line, as fractions of the whole size
+        private const float scriptScale = 0.65f;
+        private const float superscriptRise = 0.35f;
+        private const float subscriptDrop = 0.15f;
 
         // where the first line's pen starts, in design space
         private Vector2 _origin;
@@ -415,7 +432,16 @@ namespace ArctisAurora.Core.UI.Text
                     font = mathFont;
                 }
                 else
-                    _runs.Add(new TextMeasurer.Run(s, start, count, spanFont, font.atlasMetaData, Zoomed(spanSize), spans[i].style,
+                {
+                    float lineSize = Zoomed(spanSize);
+                    float rise = lineSize * spans[i].script switch
+                    {
+                        TextScript.Superscript => superscriptRise,
+                        TextScript.Subscript => -subscriptDrop,
+                        _ => 0f
+                    };
+                    _runs.Add(new TextMeasurer.Run(s, start, count, spanFont, font.atlasMetaData,
+                        spans[i].script == TextScript.None ? lineSize : lineSize * scriptScale, spans[i].style, lineSize: lineSize, rise: rise,
                         space: spans[i].spaceWidth * textZoom, fill: spans[i].fill, grid: advanceGrid,
                         urlStretch: spans[i].urlStretch * textZoom, urlBreakPenalty: spans[i].urlBreakPenalty, urlBigBreakPenalty: spans[i].urlBigBreakPenalty,
                         urlWidth: spans[i].urlWidth * textZoom, urlShrink: spans[i].urlShrink * textZoom,
@@ -426,6 +452,7 @@ namespace ArctisAurora.Core.UI.Text
                         urlLcPenalty: spans[i].urlLcPenalty, urlLcWidth: spans[i].urlLcWidth * textZoom,
                         urlLcStretch: spans[i].urlLcStretch * textZoom, urlLcShrink: spans[i].urlLcShrink * textZoom,
                         variant: font.atlasMetaData.VariantOf(spans[i].variant)));
+                }
                 styles[i] = new RunStyle
                 {
                     font = font,
@@ -921,6 +948,7 @@ namespace ArctisAurora.Core.UI.Text
                         continue;
                     }
 
+                    float glyphY = baselineY - run.rise;
                     SyntaxToken[]? tokens = runStyle.gradient == 0 && (spans.Count == 0 || spans[segment.runIndex].colorHex == null) ? syntax : null;
                     for (int k = 0; k < segment.charCount; k++)
                     {
@@ -946,7 +974,7 @@ namespace ArctisAurora.Core.UI.Text
                         {
                             if (line.hyphen > 0f && index == line.segments[^1].charStart + line.segments[^1].charCount - 1)
                             {
-                                WriteGlyph(quads, '-', run.face, paint, alpha, font, run.fontSize, effect, effectStart, pen, baselineY, z, clip, gradientRect);
+                                WriteGlyph(quads, '-', run.face, paint, alpha, font, run.fontSize, effect, effectStart, pen, glyphY, z, clip, gradientRect);
                                 pen += TextMeasurer.MeasureAdvance('-', run);
                             }
                             continue;
@@ -959,15 +987,15 @@ namespace ArctisAurora.Core.UI.Text
                         uint ink = tokens != null && index < tokens.Length && tokens[index] != SyntaxToken.Plain
                             ? Palettes.Code(palette ?? Palettes.Default, tokens[index]) : paint;
                         WriteGlyph(quads, TextMeasurer.SpaceFactor(s[index]) > 0f ? ' ' : s[index], run.face, ink, alpha, font, run.fontSize,
-                                   effect, effectStart, pen, baselineY, z, clip, gradientRect);
+                                   effect, effectStart, pen, glyphY, z, clip, gradientRect);
                         pen += TextMeasurer.AdvanceAt(run, index, pen - lineStart) + Stretch(line, index, run);
                     }
 
-                    float weight = MathF.Max(1f, run.fontSize * decorationWeight);
+                    float weight = MathF.Max(1f, run.lineSize * decorationWeight);
                     if (underline)
-                        WriteRect(quads, segmentX, baselineY + run.fontSize * underlineDrop, pen - segmentX, weight, paint, alpha, z, clip, gradientRect);
+                        WriteRect(quads, segmentX, MathF.Max(baselineY, glyphY) + run.lineSize * underlineDrop, pen - segmentX, weight, paint, alpha, z, clip, gradientRect);
                     if (strike > 0f)
-                        WriteRect(quads, segmentX, baselineY - run.fontSize * strikeRise - weight * 0.5f, (pen - segmentX) * strike, weight, paint, alpha, z, clip, gradientRect);
+                        WriteRect(quads, segmentX, glyphY - run.fontSize * strikeRise - weight * 0.5f, (pen - segmentX) * strike, weight, paint, alpha, z, clip, gradientRect);
 
                     if (effect != 0)
                         WorkScheduler.RequestFrameAt(started + (segment.charStart + segment.charCount - run.charStart) * stagger + Effects.Duration(effect));

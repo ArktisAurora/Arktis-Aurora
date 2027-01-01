@@ -47,10 +47,11 @@ namespace ArctisAurora.Core.UI.Document
         public readonly bool? code;
         public readonly string fontName;
         public readonly string variant;
+        public readonly TextScript? script;
 
         public StyleDelta(bool? bold = null, bool? italic = null, bool? strikethrough = null,
             string colorHex = null, float? fontSize = null, bool? underline = null, string highlightHex = null,
-            bool? code = null, string fontName = null, string variant = null)
+            bool? code = null, string fontName = null, string variant = null, TextScript? script = null)
         {
             this.bold = bold;
             this.italic = italic;
@@ -62,13 +63,14 @@ namespace ArctisAurora.Core.UI.Document
             this.code = code;
             this.fontName = fontName;
             this.variant = variant;
+            this.script = script;
         }
 
         // Everything a span carries, as a delta that would give another span the same look.
         public static StyleDelta Of(StyleSpan span) => new StyleDelta(
             span.IsBold, span.IsItalic, span.strikethrough, span.colorHex ?? string.Empty,
             span.fontSizeAuthored ? span.fontSize : null, span.underline, span.highlightHex ?? string.Empty,
-            fontName: span.fontName ?? string.Empty, variant: span.variant ?? string.Empty);
+            fontName: span.fontName ?? string.Empty, variant: span.variant ?? string.Empty, script: span.script);
 
         public void Apply(ref StyleSpan span)
         {
@@ -79,6 +81,7 @@ namespace ArctisAurora.Core.UI.Document
 
             if (strikethrough.HasValue) span.strikethrough = strikethrough.Value;
             if (underline.HasValue) span.underline = underline.Value;
+            if (script.HasValue) span.script = script.Value;
             if (colorHex != null) span.colorHex = colorHex.Length == 0 ? null : colorHex;
             if (highlightHex != null) span.highlightHex = highlightHex.Length == 0 ? null : highlightHex;
             if (fontName != null) span.fontName = fontName.Length == 0 ? null : fontName;
@@ -100,7 +103,8 @@ namespace ArctisAurora.Core.UI.Document
         public StyleDelta With(StyleDelta over) => new StyleDelta(
             over.bold ?? bold, over.italic ?? italic, over.strikethrough ?? strikethrough,
             over.colorHex ?? colorHex, over.fontSize ?? fontSize, over.underline ?? underline,
-            over.highlightHex ?? highlightHex, over.code ?? code, over.fontName ?? fontName, over.variant ?? variant);
+            over.highlightHex ?? highlightHex, over.code ?? code, over.fontName ?? fontName, over.variant ?? variant,
+            over.script ?? script);
 
         // Whether applying this would move anything on the span.
         public bool Changes(StyleSpan span) =>
@@ -108,6 +112,7 @@ namespace ArctisAurora.Core.UI.Document
             || (italic.HasValue && italic != span.IsItalic)
             || (strikethrough.HasValue && strikethrough != span.strikethrough)
             || (underline.HasValue && underline != span.underline)
+            || (script.HasValue && script != span.script)
             || (colorHex != null && (colorHex.Length == 0 ? null : colorHex) != span.colorHex)
             || (highlightHex != null && (highlightHex.Length == 0 ? null : highlightHex) != span.highlightHex)
             || (fontSize.HasValue && fontSize != span.fontSize)
@@ -130,6 +135,7 @@ namespace ArctisAurora.Core.UI.Document
         public readonly float fontSize;
         public readonly string fontName;
         public readonly string variant;
+        public readonly TextScript script;
 
         public CaretStyle(BlockControl block, StyleSpan span, StyleDelta armed)
         {
@@ -140,6 +146,7 @@ namespace ArctisAurora.Core.UI.Document
             italic = armed.italic ?? span.IsItalic;
             strikethrough = armed.strikethrough ?? span.strikethrough;
             underline = armed.underline ?? span.underline;
+            script = armed.script ?? span.script;
             code = armed.code ?? span.stylingType == TextStyleType.Code;
             colorHex = armed.colorHex == null ? span.colorHex : armed.colorHex.Length == 0 ? null : armed.colorHex;
             highlightHex = armed.highlightHex == null ? span.highlightHex : armed.highlightHex.Length == 0 ? null : armed.highlightHex;

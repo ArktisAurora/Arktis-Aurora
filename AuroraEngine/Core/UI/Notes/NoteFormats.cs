@@ -31,7 +31,7 @@ namespace ArctisAurora.Core.UI.Notes
         private static readonly Regex cellBreak = new Regex(@"<br\s*/?>", RegexOptions.IgnoreCase);
 
         // inline HTML Obsidian renders, read and written for what Markdown has no syntax for
-        private static readonly Regex htmlTag = new Regex(@"\G<(/?)(u|mark|span)((?:\s+style=""[^""]*"")?)\s*>", RegexOptions.IgnoreCase);
+        private static readonly Regex htmlTag = new Regex(@"\G<(/?)(u|mark|span|sub|sup)((?:\s+style=""[^""]*"")?)\s*>", RegexOptions.IgnoreCase);
         private static readonly Regex cssColor = new Regex(@"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)");
         private static readonly Regex picture = new Regex(@"\G!\[[^\]|]*(?:\|(\d+)(?:x(\d+))?)?\]\((?:<([^>]*)>|([^)\s]+))\)");
         private static readonly Regex embed = new Regex(@"\G!\[\[(.*?)\]\]");
@@ -543,6 +543,12 @@ namespace ArctisAurora.Core.UI.Notes
                 if (italic) run.SetAttributeValue("Italic", "true");
                 if (strike) run.SetAttributeValue("Strikethrough", "true");
                 if (tags.Any(t => t.tag == "u")) run.SetAttributeValue("Underline", "true");
+                foreach ((string tag, _, _) in tags)
+                    if (tag is "sub" or "sup")
+                    {
+                        run.SetAttributeValue("Script", tag == "sub" ? "Subscript" : "Superscript");
+                        break;
+                    }
                 if (color != null) run.SetAttributeValue("ColorHex", color);
                 string? shown = highlight ?? (marked ? DefaultHighlightHex : null);
                 if (shown != null) run.SetAttributeValue("HighlightHex", shown);
@@ -1038,6 +1044,8 @@ namespace ArctisAurora.Core.UI.Notes
                         ? "==" : $"<mark style=\"background:{highlight}\">");
                 if (color != null) want.Add($"<span style=\"color:{color}\">");
                 if ((bool?)run.Attribute("Underline") == true) want.Add("<u>");
+                if ((string?)run.Attribute("Script") is "Subscript" or "Superscript")
+                    want.Add((string?)run.Attribute("Script") == "Subscript" ? "<sub>" : "<sup>");
                 if ((bool?)run.Attribute("Strikethrough") == true) want.Add("~~");
                 if ((bool?)run.Attribute("Bold") == true) want.Add("**");
                 if ((bool?)run.Attribute("Italic") == true) want.Add("*");
@@ -1152,7 +1160,7 @@ namespace ArctisAurora.Core.UI.Notes
                          | ((bool?)run.Attribute("Strikethrough") == true ? 4 : 0)
                          | ((string?)run.Attribute("StylingType") == "Code" ? 8 : 0)
                          | ((bool?)run.Attribute("Underline") == true ? 16 : 0);
-                string key = $"{mask}|{((string?)run.Attribute("ColorHex"))?.ToUpperInvariant()}|{((string?)run.Attribute("HighlightHex"))?.ToUpperInvariant()}|{(string?)run.Attribute("Link")}";
+                string key = $"{mask}|{((string?)run.Attribute("ColorHex"))?.ToUpperInvariant()}|{((string?)run.Attribute("HighlightHex"))?.ToUpperInvariant()}|{(string?)run.Attribute("Link")}|{(string?)run.Attribute("Script")}";
 
                 text.Append(slice);
                 for (int i = 0; i < slice.Length; i++) styles.Add(key);

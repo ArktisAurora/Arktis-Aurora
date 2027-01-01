@@ -217,9 +217,14 @@ namespace ArctisAurora.EngineWork
             window.closeRequested = true;
         }
 
+        // how many closing windows gave up their name
+        private static int closingWindows;
+
+        // Maps a window to a name; one still closing under it moves to a name of its own.
         private static void Publish(string name, RenderWindow window)
         {
             Dictionary<string, RenderWindow> next = new Dictionary<string, RenderWindow>(_windows);
+            if (next.TryGetValue(name, out RenderWindow closing) && closing.closeRequested) next[$"{name}-closing-{closingWindows++}"] = closing;
             next[name] = window;
             Volatile.Write(ref _windows, next);
         }

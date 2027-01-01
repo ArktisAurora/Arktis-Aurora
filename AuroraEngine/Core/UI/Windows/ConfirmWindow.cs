@@ -109,6 +109,9 @@ namespace ArctisAurora.Core.UI.Windows
             answer(isChecked);
         }
 
+        // Closes the open question with no answer given.
+        internal static void Close() => Hide();
+
         // Cleared before the callbacks, so a handler that asks again is not refused by the ask it
         // was called from.
         private static void Hide()

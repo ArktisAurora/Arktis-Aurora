@@ -195,7 +195,16 @@ namespace ArctisAurora.Core.UI.Text
         [A_XSDActionDependency("Text.Strikethrough", "Input", "Toggles strikethrough over the selection, or for what is typed next")]
         public static void Strikethrough() => Toggle(span => span.strikethrough, style => style.strikethrough, on => new StyleDelta(strikethrough: on));
 
-        [A_XSDActionDependency("Text.InlineCode", "Input", "Toggles inline code over the selection, or for what is typed next")]
+        [A_XSDActionDependency("Text.Subscript", "Input", "Toggles subscript over the selection, or for what is typed next")]
+        public static void Subscript() => ToggleScript(TextScript.Subscript);
+
+        [A_XSDActionDependency("Text.Superscript", "Input", "Toggles superscript over the selection, or for what is typed next")]
+        public static void Superscript() => ToggleScript(TextScript.Superscript);
+
+        private static void ToggleScript(TextScript script) =>
+            Toggle(span => span.script == script, style => style.script == script, on => new StyleDelta(script: on ? script : TextScript.None));
+
+        [A_XSDActionDependency("Text.InlineCode", "Input","Toggles inline code over the selection, or for what is typed next")]
         public static void InlineCode() => Toggle(span => span.stylingType == TextStyleType.Code, style => style.code, on => new StyleDelta(code: on));
 
         #region ---- alignment ----

@@ -141,6 +141,8 @@ namespace ArctisAurora.Core.UI.Text
             public AtlasMetaData atlas;
             public int face;
             public float fontSize;
+            public float lineSize;
+            public float rise;
             public bool picture;
             public bool math;
             public bool floating;
@@ -161,7 +163,7 @@ namespace ArctisAurora.Core.UI.Text
                 ReferenceEquals(text, run.text) && charStart == run.charStart && charCount == run.charCount && HasStyleOf(run);
 
             public bool HasStyleOf(in TextMeasurer.Run run) =>
-                ReferenceEquals(atlas, run.atlas) && face == run.face && fontSize == run.fontSize
+                ReferenceEquals(atlas, run.atlas) && face == run.face && fontSize == run.fontSize && lineSize == run.lineSize && rise == run.rise
                 && picture == run.picture && math == run.math && floating == run.floating && space == run.space && fill == run.fill && grid == run.grid
                 && urlWidth == run.urlWidth && urlNumWidth == run.urlNumWidth && urlUcWidth == run.urlUcWidth && urlLcWidth == run.urlLcWidth;
         }
@@ -253,6 +255,10 @@ namespace ArctisAurora.Core.UI.Text
             public readonly float fontSize;
             public readonly FontStyle style;
 
+            // the size the line box is made for, and how far above the baseline the text sits; they differ for sub- and superscripts
+            public readonly float lineSize;
+            public readonly float rise;
+
             // resolved once per run: the atlas face drawn from the variant and style
             public readonly AtlasMetaData atlas;
             public readonly int face;
@@ -299,6 +305,7 @@ namespace ArctisAurora.Core.UI.Text
                 this.fontName = fontName;
                 this.atlas = atlas;
                 this.fontSize = fontSize;
+                lineSize = fontSize;
                 this.style = style;
                 face = atlas.Effective(0, style);
                 charStart = 0;
@@ -311,8 +318,11 @@ namespace ArctisAurora.Core.UI.Text
                 float urlStretch = 0f, float urlBreakPenalty = 0f, float urlBigBreakPenalty = 0f, int variant = 0, float urlWidth = 0f, float urlShrink = 0f,
                 float urlNumPenalty = 0f, float urlNumWidth = 0f, float urlNumStretch = 0f, float urlNumShrink = 0f,
                 float urlUcPenalty = 0f, float urlUcWidth = 0f, float urlUcStretch = 0f, float urlUcShrink = 0f,
-                float urlLcPenalty = 0f, float urlLcWidth = 0f, float urlLcStretch = 0f, float urlLcShrink = 0f)
+                float urlLcPenalty = 0f, float urlLcWidth = 0f, float urlLcStretch = 0f, float urlLcShrink = 0f,
+                float lineSize = 0f, float rise = 0f)
             {
+                this.lineSize = lineSize > 0f ? lineSize : fontSize;
+                this.rise = rise;
                 this.grid = grid;
                 this.urlNumPenalty = urlNumPenalty;
                 this.urlNumWidth = urlNumWidth;
@@ -1022,7 +1032,7 @@ namespace ArctisAurora.Core.UI.Text
                 BlockLayout.MeasuredRun slot = new BlockLayout.MeasuredRun
                 {
                     text = run.text, charStart = run.charStart, charCount = run.charCount, atlas = run.atlas, face = run.face,
-                    fontSize = run.fontSize, picture = run.picture, math = run.math, floating = run.floating, space = run.space, fill = run.fill, grid = run.grid, urlWidth = run.urlWidth,
+                    fontSize = run.fontSize, lineSize = run.lineSize, rise = run.rise, picture = run.picture, math = run.math, floating = run.floating, space = run.space, fill = run.fill, grid = run.grid, urlWidth = run.urlWidth,
                     urlNumWidth = run.urlNumWidth, urlUcWidth = run.urlUcWidth, urlLcWidth = run.urlLcWidth, start = count
                 };
 
@@ -1091,12 +1101,12 @@ namespace ArctisAurora.Core.UI.Text
         // A baselineDepth fixes every box's descent instead, so baselines stand a line box apart as in TeX.
         private static (float ascent, float descent) LineBox(Run run, IGlyphMetrics metrics, float lineHeight, float baselineDepth)
         {
-            float lineBox = run.fontSize * lineHeight;
+            float lineBox = run.lineSize * lineHeight;
             if (baselineDepth > 0f) return (lineBox - baselineDepth, baselineDepth);
 
             LineMetrics box = metrics.GetLineMetrics(run.fontName);
-            float halfLeading = (lineBox - (box.ascent + box.descent) * run.fontSize) * 0.5f;
-            float ascent = halfLeading + box.ascent * run.fontSize;
+            float halfLeading = (lineBox - (box.ascent + box.descent) * run.lineSize) * 0.5f;
+            float ascent = halfLeading + box.ascent * run.lineSize;
 
             return (ascent, lineBox - ascent);
         }
@@ -1115,7 +1125,7 @@ namespace ArctisAurora.Core.UI.Text
                 if (above > tallest) tallest = above;
                 if (m.tsb > deepest) deepest = m.tsb;
             }
-            return (tallest * run.fontSize, deepest * run.fontSize);
+            return (tallest * run.fontSize + run.rise, MathF.Max(0f, deepest * run.fontSize - run.rise));
         }
 
         // TeX's interline glue between two fixed-depth lines, as a shift on the lower line's top: the

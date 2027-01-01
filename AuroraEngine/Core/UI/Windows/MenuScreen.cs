@@ -15,7 +15,7 @@ namespace ArctisAurora.Core.UI.Windows
         {
             if (source == null) return null;
 
-            if (Engine.windows.TryGetValue(name, out RenderWindow existing))
+            if (Engine.windows.TryGetValue(name, out RenderWindow existing) && !existing.closeRequested)
             {
                 existing.os.Show();
                 existing.os.Focus();

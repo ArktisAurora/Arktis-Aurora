@@ -231,6 +231,7 @@ namespace ArctisAurora.Core.UI.Notes
                 effect = appended.effect,
                 strikethrough = appended.strikethrough,
                 underline = appended.underline,
+                script = appended.script,
                 highlightHex = appended.highlightHex,
                 stylingType = appended.stylingType,
                 fontSizeAuthored = appended.fontSizeAuthored,

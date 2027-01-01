@@ -9,7 +9,7 @@ namespace ArctisAurora.Core.UI.Document
     internal enum SelectionMix
     {
         None = 0, Bold = 1, Italic = 2, Underline = 4, Strikethrough = 8, Code = 16, Highlight = 32, Font = 64, Size = 128,
-        Style = 256, Alignment = 512
+        Style = 256, Alignment = 512, Script = 1024
     }
 
     public partial class DocumentControl
@@ -213,6 +213,7 @@ namespace ArctisAurora.Core.UI.Document
                     if (style.underline != first.underline) mix |= SelectionMix.Underline;
                     if (style.strikethrough != first.strikethrough) mix |= SelectionMix.Strikethrough;
                     if (style.code != first.code) mix |= SelectionMix.Code;
+                    if (style.script != first.script) mix |= SelectionMix.Script;
                     if (style.highlightHex != first.highlightHex) mix |= SelectionMix.Highlight;
                     if (style.fontName != first.fontName) mix |= SelectionMix.Font;
                     if (style.fontSize != first.fontSize) mix |= SelectionMix.Size;

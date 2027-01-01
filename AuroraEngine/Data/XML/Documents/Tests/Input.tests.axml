@@ -15,6 +15,7 @@
 	<Test Action="Input.RebindMovesOne"/>
 	<Test Action="Input.CaptureCancels"/>
 	<Test Action="Input.KeybindRows"/>
+	<Test Action="Input.SettingsReopen"/>
 	<Test Action="Input.GraphicsChoices"/>
 	<Test Action="Input.MenuKeys"/>
 	<Test Action="Input.MenuPointer"/>
@@ -22,6 +23,8 @@
 	<Test Action="Input.WalksControls"/>
 	<Test Action="Input.WalksRows"/>
 	<Test Action="Input.ConfirmKeys"/>
+	<Test Action="Input.LeavesQuestion"/>
+	<Test Action="Input.StartsClear"/>
 	<Test Action="Input.SettingsKeys"/>
 	<Test Action="Input.UltraSettings"/>
 	<Test Action="Input.MiddleClick"/>
