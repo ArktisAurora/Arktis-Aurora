@@ -12,4 +12,5 @@
 	<FileType Suffix=".md" Kind="Markdown" Description="Markdown document" Register="true" Mime="text/markdown"/>
 	<FileType Suffix=".txt" Kind="PlainText" Description="Text document" Register="true" Mime="text/plain"/>
 	<FileType Suffix=".tex" Kind="Tex" Description="LaTeX source"/>
+	<FileType Suffix=".xlsx" Kind="Excel" Description="Excel workbook"/>
 </FileTypes>
