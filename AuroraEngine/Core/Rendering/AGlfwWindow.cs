@@ -502,7 +502,8 @@ namespace ArctisAurora.EngineWork.Rendering
         internal (int x, int y, int width, int height, bool maximized) GetPlacement()
         {
             bool isMaximized = _glfw.GetWindowAttrib(handle, WindowAttributeGetter.Maximized);
-            if (!isMaximized || !OperatingSystem.IsWindows())
+            bool isMinimized = _glfw.GetWindowAttrib(handle, WindowAttributeGetter.Iconified);
+            if (!isMaximized && !isMinimized || !OperatingSystem.IsWindows())
             {
                 _glfw.GetWindowPos(handle, out int px, out int py);
                 _glfw.GetWindowSize(handle, out int pw, out int ph);
@@ -524,7 +525,7 @@ namespace ArctisAurora.EngineWork.Rendering
 
             return (placement.normal.left + ox, placement.normal.top + oy,
                     placement.normal.right - placement.normal.left,
-                    placement.normal.bottom - placement.normal.top, true);
+                    placement.normal.bottom - placement.normal.top, isMaximized);
         }
 
         // Whether a saved rect still lands on a screen that exists.
