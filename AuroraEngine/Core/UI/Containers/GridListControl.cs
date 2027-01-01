@@ -67,6 +67,9 @@ namespace ArctisAurora.Core.UI.Containers
         private float[] _rowOffsets = Array.Empty<float>();
         private float[] _colOffsets = Array.Empty<float>();
 
+        // the children over several rows, collected each measure
+        private readonly List<GridCellAssignment> _rowSpans = new List<GridCellAssignment>();
+
         public override void AddChild(Entity entity)
         {
             if (entity is not Control control)
@@ -98,6 +101,14 @@ namespace ArctisAurora.Core.UI.Containers
             GridCellAssignment? cell = _cellAssignments.Find(a => a.child == child);
             if (cell == null || cell.columnSpan == span) return;
             cell.columnSpan = span;
+            InvalidateLayout();
+        }
+
+        internal void SetRowSpan(Control child, int span)
+        {
+            GridCellAssignment? cell = _cellAssignments.Find(a => a.child == child);
+            if (cell == null || cell.rowSpan == span) return;
+            cell.rowSpan = span;
             InvalidateLayout();
         }
 
@@ -161,6 +172,7 @@ namespace ArctisAurora.Core.UI.Containers
                         ? starW * (columnDefinitions[c].value / totalColStars) : 0;
 
             // Pass 4 — every child measures at its columns' width; Auto rows take the tallest.
+            _rowSpans.Clear();
             foreach (GridCellAssignment assignment in _cellAssignments)
             {
                 if (assignment.child == null) continue;
@@ -174,11 +186,13 @@ namespace ArctisAurora.Core.UI.Containers
                 Vector2 childDesired = child.Measure(new Vector2(
                     MathF.Max(0f, spanW - child.margin.totalHorizontal), inner.height));
 
-                if (assignment.rowSpan == 1 && rowDefinitions[assignment.row].sizeMode == GridSizeMode.Auto)
+                if (assignment.rowSpan > 1) _rowSpans.Add(assignment);
+                else if (rowDefinitions[assignment.row].sizeMode == GridSizeMode.Auto)
                     rowDefinitions[assignment.row].resolvedSize = MathF.Max(
                         rowDefinitions[assignment.row].resolvedSize,
                         childDesired.Y + child.margin.totalVertical);
             }
+            if (_rowSpans.Count > 0) GrowSpannedRows();
 
             // Pass 5 — what is left down goes to the Star rows, by weight.
             float totalRowGaps = 0f, fixedAndAutoH = 0f, totalRowStars = 0f;
@@ -207,6 +221,28 @@ namespace ArctisAurora.Core.UI.Containers
             arrange.desired = new Vector2(totalW, totalH);
             SetFlag(ArrangeFlags.MeasureDirty, false);
             return arrange.desired;
+        }
+
+        // Gives the last row under each child over several rows what the child lacks, from the top down.
+        private void GrowSpannedRows()
+        {
+            for (int last = 1; last < rowDefinitions.Count; last++)
+            {
+                RowDefinition grown = rowDefinitions[last];
+                if (grown.sizeMode != GridSizeMode.Auto) continue;
+
+                for (int i = 0; i < _rowSpans.Count; i++)
+                {
+                    GridCellAssignment spanning = _rowSpans[i];
+                    if (Math.Min(spanning.row + spanning.rowSpan, rowDefinitions.Count) - 1 != last) continue;
+
+                    float above = 0f;
+                    for (int r = spanning.row; r < last; r++)
+                        above += rowDefinitions[r].resolvedSize + rowDefinitions[r].gapAfter;
+                    grown.resolvedSize = MathF.Max(grown.resolvedSize,
+                        spanning.child!.DesiredSize.Y + spanning.child.margin.totalVertical - above);
+                }
+            }
         }
 
         protected override void ArrangeCore(LayoutRect finalRect)

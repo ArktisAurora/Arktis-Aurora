@@ -314,6 +314,7 @@ namespace ArctisAurora.Core.UI.Document
                     NoteCell read = new NoteCell
                     {
                         span = Math.Max(1, (int?)cell.Attribute("ColumnSpan") ?? 1),
+                        continues = (bool?)cell.Attribute("Continues") ?? false,
                         blocks = cell.Elements().Where(e => e.Name.LocalName == "Block").Select(ReadBlock).ToArray()
                     };
                     if (cell.Attribute("RuleAbove") != null || cell.Attribute("RuleBelow") != null)
@@ -337,7 +338,9 @@ namespace ArctisAurora.Core.UI.Document
                 pageBreak = ReadPageBreak(element),
                 cellPadding = ReadPadding((string?)element.Attribute("Padding"))
             };
-            table.rows = rows.Select(cells => Fit(cells, table.widths.Length)).ToArray();
+            table.rows = new NoteCell[rows.Count][];
+            for (int r = 0; r < rows.Count; r++)
+                table.rows[r] = Fit(rows[r], table.widths.Length, r > 0 ? table.rows[r - 1] : null);
 
             List<XElement> columns = element.Elements().Where(e => e.Name.LocalName == "Column").ToList();
             for (int c = 0; c < columns.Count; c++)
@@ -349,17 +352,19 @@ namespace ArctisAurora.Core.UI.Document
             return table;
         }
 
-        // A row's cells clamped to the columns, a short row filled with empty cells, every cell holding a block.
-        private static NoteCell[] Fit(List<NoteCell> cells, int columns)
+        // A row's cells clamped to the columns, a short row filled with empty cells, every cell holding a block but
+        // those that continue the cell above; one that fits no cell above it is an ordinary cell.
+        private static NoteCell[] Fit(List<NoteCell> cells, int columns, NoteCell[]? above)
         {
             List<NoteCell> fitted = new List<NoteCell>();
             for (int c = 0, i = 0; c < columns; i++)
             {
                 NoteCell cell = i < cells.Count ? cells[i] : new NoteCell();
                 cell.span = Math.Clamp(cell.span, 1, columns - c);
+                cell.continues = cell.continues && cell.blocks.Length == 0 && HasCellAt(above, c, cell.span);
                 c += cell.span;
 
-                if (cell.blocks.Length == 0)
+                if (cell.blocks.Length == 0 && !cell.continues)
                 {
                     NoteBlock empty = new NoteBlock();
                     empty.AppendRun(new Run());
@@ -369,6 +374,20 @@ namespace ArctisAurora.Core.UI.Document
             }
 
             return fitted.ToArray();
+        }
+
+        // Whether a row has a cell over exactly these columns.
+        private static bool HasCellAt(NoteCell[]? row, int column, int span)
+        {
+            if (row == null) return false;
+
+            int start = 0;
+            for (int i = 0; i < row.Length && start <= column; i++)
+            {
+                if (start == column) return row[i].span == span;
+                start += row[i].span;
+            }
+            return false;
         }
 
         private static CellRules ReadCellRules(XElement cell)
@@ -640,6 +659,7 @@ namespace ArctisAurora.Core.UI.Document
                 {
                     XElement written = new XElement(ns + "Cell");
                     if (cell.span > 1) written.SetAttributeValue("ColumnSpan", cell.span);
+                    if (cell.continues) written.SetAttributeValue("Continues", "true");
                     if (cell.rules is CellRules rules)
                     {
                         if (rules.above != TableRule.None) written.SetAttributeValue("RuleAbove", WriteRule(rules.above, rules.aboveWidth));

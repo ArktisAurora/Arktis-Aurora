@@ -1040,7 +1040,7 @@ namespace ArctisAurora.Core.UI.Text
         }
 
         // One flat rectangle: a highlight or a text decoration.
-        protected static void WriteRect(DataPool quads, float x, float y, float width, float height,
+        protected internal static void WriteRect(DataPool quads, float x, float y, float width, float height,
                                       uint paint, float alpha, float z, Vector4 clip, Vector4 gradientRect)
         {
             if (width <= 0f || height <= 0f) return;
@@ -1066,7 +1066,7 @@ namespace ArctisAurora.Core.UI.Text
         }
 
         // One picture, the whole texture turned about the centre of its box.
-        private static void WriteImage(DataPool quads, TextureAsset? picture, string source, LayoutRect box, Vector2 size, Quaternion rotation,
+        internal static void WriteImage(DataPool quads, TextureAsset? picture, string source, LayoutRect box, Vector2 size, Quaternion rotation,
                                        float alpha, float z, Vector4 clip)
         {
             if (picture == null || size.X <= 0f || size.Y <= 0f) return;
@@ -1119,7 +1119,7 @@ namespace ArctisAurora.Core.UI.Text
         // how far the line box's left edge sits left of the text's, px at this zoom
         protected virtual float LeaderOffset => 0f;
 
-        private float WriteGlyph(DataPool quads, char character, int face, uint paint, float alpha,
+        internal static float WriteGlyph(DataPool quads, char character, int face, uint paint, float alpha,
                                  FontAsset font, float size, uint effect, float effectStart,
                                  float penX, float baselineY, float z,
                                  Vector4 clip, Vector4 gradientRect)

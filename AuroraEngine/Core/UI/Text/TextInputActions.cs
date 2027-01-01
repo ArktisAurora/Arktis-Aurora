@@ -6,6 +6,7 @@ using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Planner;
+using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Tex;
 using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.EngineWork;
@@ -428,7 +429,10 @@ namespace ArctisAurora.Core.UI.Text
         [A_XSDActionDependency("Table.MergeRight", "Input", "Merges the caret's cell with the next one in its row")]
         public static void MergeCellRight() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellRight(), "merged cells");
 
-        [A_XSDActionDependency("Table.Split", "Input", "Splits the caret's merged cell back into single cells")]
+        [A_XSDActionDependency("Table.MergeDown", "Input", "Merges the caret's cell with the one below it")]
+        public static void MergeCellDown() => Editor()?.ChangeTable("Merge cells", d => d.MergeTableCellDown(), "merged cells");
+
+        [A_XSDActionDependency("Table.Split", "Input","Splits the caret's merged cell back into single cells")]
         public static void SplitCell() => Editor()?.ChangeTable("Split cell", d => d.SplitTableCell());
 
         [A_XSDActionDependency("Table.Delete", "Input", "Deletes the caret's table")]
@@ -515,7 +519,7 @@ namespace ArctisAurora.Core.UI.Text
             return null;
         }
 
-        [A_XSDActionDependency("Notes.ExportPdf", "Input", "Writes the focused note or LaTeX file as a PDF beside it, asking first when that replaces a file or leaves an encrypted note's text open")]
+        [A_XSDActionDependency("Notes.ExportPdf", "Input", "Writes the focused note, sheet or LaTeX file as a PDF beside it, asking first when that replaces a file or leaves an encrypted file's text open")]
         public static void ExportNotePdf()
         {
             if (TexEditor() is TexEditorControl tex)
@@ -528,32 +532,43 @@ namespace ArctisAurora.Core.UI.Text
                 return;
             }
 
-            DocumentEditorControl? editor = Editor();
-            if (editor?.path is not string path) return;
+            if (SheetActions.Editor() is SheetEditorControl sheet)
+            {
+                if (sheet.path is string file)
+                    ExportPages(sheet, file, Path.Combine(Path.GetDirectoryName(file)!, SheetBook.BaseName(file) + ".pdf"), "sheet", sheet.PaperPages);
+                return;
+            }
 
-            string target = Path.ChangeExtension(path, ".pdf");
+            DocumentEditorControl? editor = Editor();
+            if (editor?.path is string path)
+                ExportPages(editor, path, Path.ChangeExtension(path, ".pdf"), "note", () => PdfExport.Pages(DocumentXml.ToXml(editor.activeDocument)));
+        }
+
+        // Writes a file's pages as a PDF, asking first when that replaces one or leaves an encrypted file's text open.
+        private static void ExportPages(ArctisAurora.Core.UI.Control editor, string path, string target, string kind, Func<RecordedPage[]> pages)
+        {
             string warning = "";
             if (File.Exists(target)) warning += " It replaces the PDF already there.";
             if (VaultLock.KeyFor(path) != null || EncryptedFile.IsEncrypted(path)) warning += " The PDF is not encrypted.";
             if (warning.Length == 0)
             {
-                WriteNotePdf(editor, target);
+                WritePdf(editor, target, kind, pages);
                 return;
             }
 
             ConfirmWindow.Ask(UIEngine.WindowOf(editor), $"Export \"{Path.GetFileName(target)}\"?{warning}", null,
-                ("Cancel", static _ => { }), ("Export", _ => { if (!editor.destroyed) WriteNotePdf(editor, target); }));
+                ("Cancel", static _ => { }), ("Export", _ => { if (!editor.destroyed) WritePdf(editor, target, kind, pages); }));
         }
 
         // Writes the PDF and says how it went.
-        private static void WriteNotePdf(DocumentEditorControl editor, string target)
+        private static void WritePdf(ArctisAurora.Core.UI.Control editor, string target, string kind, Func<RecordedPage[]> pages)
         {
             string name = Path.GetFileName(target);
-            string failure = "The note has no pages.";
+            string failure = $"The {kind} has no pages.";
             bool isWritten = false;
             try
             {
-                isWritten = PdfExport.Export(DocumentXml.ToXml(editor.activeDocument), target, Path.GetFileNameWithoutExtension(target));
+                isWritten = PdfExport.Export(pages(), target, Path.GetFileNameWithoutExtension(target));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -561,8 +576,20 @@ namespace ArctisAurora.Core.UI.Text
             }
 
             RenderWindow window = UIEngine.WindowOf(editor);
-            if (isWritten) ConfirmWindow.Ask(window, $"Exported \"{name}\" beside the note.", null, ("Close", static _ => { }), ("Open", _ => OpenFile(target)));
+            if (isWritten) ConfirmWindow.Ask(window, $"Exported \"{name}\" beside the {kind}.", null, ("Close", static _ => { }), ("Open", _ => OpenFile(target)));
             else ConfirmWindow.Ask(window, $"\"{name}\" was not exported. {failure}", null, ("Close", static _ => { }));
+        }
+
+        [A_XSDActionDependency("File.Print", "Input", "Opens the print window on the focused note, sheet or LaTeX file")]
+        public static void Print()
+        {
+            const string unnamed = "Untitled";
+            if (TexEditor() is TexEditorControl tex)
+                tex.Print(tree => PrintWindow.Open(UIEngine.WindowOf(tex), new FixedPrintSource(tex, Path.GetFileNameWithoutExtension(tex.path) ?? unnamed, PdfExport.Pages(tree))));
+            else if (SheetActions.Editor() is SheetEditorControl sheet)
+                PrintWindow.Open(UIEngine.WindowOf(sheet), new SheetPrintSource(sheet, sheet.path != null ? SheetBook.BaseName(sheet.path) : unnamed));
+            else if (Editor() is DocumentEditorControl editor)
+                PrintWindow.Open(UIEngine.WindowOf(editor), new NotePrintSource(editor, Path.GetFileNameWithoutExtension(editor.path) ?? unnamed));
         }
 
         // Opens a file in the program the OS has for it.

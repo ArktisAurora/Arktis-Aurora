@@ -28,6 +28,7 @@
 	<Asset Type="UIDocumentAsset" Name="controls" Source="XML/Documents/UI/Controls.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="console"  Source="XML/Documents/UI/Console.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="confirm"      Source="XML/Documents/UI/Confirm.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="print"        Source="XML/Documents/UI/Print.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="close-prompt" Source="XML/Documents/UI/ClosePrompt.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="note-name"    Source="XML/Documents/UI/NoteName.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="password"     Source="XML/Documents/UI/Password.ui.axml"/>

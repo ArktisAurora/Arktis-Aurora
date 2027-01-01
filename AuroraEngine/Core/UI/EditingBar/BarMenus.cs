@@ -648,30 +648,30 @@ namespace ArctisAurora.Core.UI.EditingBar
             : page.size.ToString();
 
         // The paper sizes, then the paper's own width and height, which make a size of the user's own.
-        internal static List<ContextMenuEntry> PaperEntries(DocumentEditorControl editor)
+        internal static List<ContextMenuEntry> PaperEntries(Func<PageLayout?> current, Action<PageLayout> set)
         {
-            Vector2? Paper() => editor.Page?.SizePx();
+            Vector2? Paper() => current()?.SizePx();
 
             return new List<ContextMenuEntry>
             {
-                PaperChoices(editor, PageSize.A0, PageSize.A6),
-                PaperChoices(editor, PageSize.B4, PageSize.B5),
-                PaperChoices(editor, PageSize.Letter, PageSize.Executive),
+                PaperChoices(current, set, PageSize.A0, PageSize.A6),
+                PaperChoices(current, set, PageSize.B4, PageSize.B5),
+                PaperChoices(current, set, PageSize.Letter, PageSize.Executive),
                 new ContextMenuLine(),
-                Millimetres("Width", () => Paper()?.X, px => SetCustomSize(editor, Mm(px / PageLayout.PxPerMm), Mm(Paper()!.Value.Y / PageLayout.PxPerMm))),
-                Millimetres("Height", () => Paper()?.Y, px => SetCustomSize(editor, Mm(Paper()!.Value.X / PageLayout.PxPerMm), Mm(px / PageLayout.PxPerMm)))
+                Millimetres("Width", () => Paper()?.X, px => SetCustomSize(current(), set, Mm(px / PageLayout.PxPerMm), Mm(Paper()!.Value.Y / PageLayout.PxPerMm))),
+                Millimetres("Height", () => Paper()?.Y, px => SetCustomSize(current(), set, Mm(Paper()!.Value.X / PageLayout.PxPerMm), Mm(px / PageLayout.PxPerMm)))
             };
         }
 
         // One row of the paper sizes from first to last.
-        private static ContextMenuChoices PaperChoices(DocumentEditorControl editor, PageSize first, PageSize last)
+        private static ContextMenuChoices PaperChoices(Func<PageLayout?> current, Action<PageLayout> set, PageSize first, PageSize last)
         {
             string[] names = new string[last - first + 1];
             for (int i = 0; i < names.Length; i++) names[i] = (first + i).ToString();
 
             return new ContextMenuChoices("", names,
-                () => editor.Page?.size is PageSize size && size >= first && size <= last ? size - first : -1,
-                index => EditPage(editor, page => page.size = first + index));
+                () => current()?.size is PageSize size && size >= first && size <= last ? size - first : -1,
+                index => EditPage(current(), set, page => page.size = first + index));
         }
 
         // The zoom of every open file, then what the view alone shows.
@@ -712,9 +712,11 @@ namespace ArctisAurora.Core.UI.EditingBar
         }
 
         // Sets a custom paper size from two millimetre strings; false when either is not a positive number or no text fits.
-        public static bool SetCustomSize(DocumentEditorControl editor, string width, string height)
+        public static bool SetCustomSize(DocumentEditorControl editor, string width, string height) =>
+            SetCustomSize(editor.Page, page => editor.SetPage(page), width, height);
+
+        private static bool SetCustomSize(PageLayout? current, Action<PageLayout> set, string width, string height)
         {
-            PageLayout? current = editor.Page;
             if (current == null
                 || !float.TryParse(width, NumberStyles.Float, CultureInfo.InvariantCulture, out float w)
                 || !float.TryParse(height, NumberStyles.Float, CultureInfo.InvariantCulture, out float h)
@@ -727,22 +729,22 @@ namespace ArctisAurora.Core.UI.EditingBar
             page.landscape = false;
             if (!CanBecome(current, page)) return false;
 
-            editor.SetPage(page);
+            set(page);
             return true;
         }
 
         // The presets, then a field per side.
-        internal static List<ContextMenuEntry> MarginEntries(DocumentEditorControl editor)
+        internal static List<ContextMenuEntry> MarginEntries(Func<PageLayout?> current, Action<PageLayout> set)
         {
-            ContextMenuField Side(string caption, Func<PageLayout, float> get, Action<PageLayout, float> set) =>
-                Measure(caption, " mm", 1f, () => editor.Page is PageLayout page ? get(page) : null, mm => EditPage(editor, page => set(page, mm)));
+            ContextMenuField Side(string caption, Func<PageLayout, float> get, Action<PageLayout, float> write) =>
+                Measure(caption, " mm", 1f, () => current() is PageLayout page ? get(page) : null, mm => EditPage(current(), set, page => write(page, mm)));
 
             return new List<ContextMenuEntry>
             {
                 new ContextMenuChoices("", marginNames,
-                    () => editor.Page is PageLayout page && page.marginTop == page.marginBottom && page.marginLeft == page.marginRight
+                    () => current() is PageLayout page && page.marginTop == page.marginBottom && page.marginLeft == page.marginRight
                         && page.marginTop == page.marginLeft ? IndexOf(marginSizes, page.marginTop) : -1,
-                    index => EditPage(editor, page => page.marginTop = page.marginBottom = page.marginLeft = page.marginRight = marginSizes[index])),
+                    index => EditPage(current(), set, page => page.marginTop = page.marginBottom = page.marginLeft = page.marginRight = marginSizes[index])),
                 new ContextMenuLine(),
                 Side("Top", page => page.marginTop, (page, mm) => page.marginTop = mm),
                 Side("Bottom", page => page.marginBottom, (page, mm) => page.marginBottom = mm),
@@ -754,17 +756,68 @@ namespace ArctisAurora.Core.UI.EditingBar
         private static string Mm(float mm) => mm.ToString("0.#", CultureInfo.InvariantCulture);
 
         // Changes a copy, so an inherited editor-wide page is never written through.
-        internal static void EditPage(DocumentEditorControl editor, Action<PageLayout> change)
+        internal static void EditPage(PageLayout? current, Action<PageLayout> set, Action<PageLayout> change)
         {
-            if (editor.Page is not PageLayout current) return;
+            if (current == null) return;
 
             PageLayout page = current.Clone();
             change(page);
-            if (CanBecome(current, page)) editor.SetPage(page);
+            if (CanBecome(current, page)) set(page);
         }
 
         // Whether a page may take a new layout: not one that leaves no room for text, unless it had none before.
         private static bool CanBecome(PageLayout current, PageLayout page) => page.HasTextRoom() || !current.HasTextRoom();
+        #endregion
+
+        #region ---- print ----
+        internal static List<ContextMenuEntry> PrintAreaEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(2)
+        {
+            new ContextMenuButton("Print the selection", () => editor.On(() => editor.SetPrintArea(true))),
+            new ContextMenuButton("Print everything", () => editor.On(() => editor.SetPrintArea(false)))
+        };
+
+        internal static List<ContextMenuEntry> RepeatEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(3)
+        {
+            new ContextMenuButton("Rows at the top", () => editor.On(() => editor.Repeat(false))),
+            new ContextMenuButton("Columns at the left", () => editor.On(() => editor.Repeat(true))),
+            new ContextMenuButton("None", () => editor.On(editor.RepeatNothing))
+        };
+
+        // A percentage, or how many sheets of paper to fit in; setting one clears the other.
+        internal static List<ContextMenuEntry> FitEntries(SheetEditorControl editor)
+        {
+            static float? Shown(int value) => value > 0 ? value : null;
+
+            return new List<ContextMenuEntry>(3)
+            {
+                Measure("Scale", "%", 1f, () => editor.printing.IsFitted ? null : editor.printing.scale,
+                    percent => editor.SetPrint(print =>
+                    {
+                        print.scale = (int)MathF.Min(percent, SheetPrint.mostScale);
+                        print.pagesWide = print.pagesTall = 0;
+                    }), SheetPrint.leastScale),
+                Measure("Pages wide", "", 1f, () => Shown(editor.printing.pagesWide), pages => editor.SetPrint(print =>
+                {
+                    print.pagesWide = (int)MathF.Min(pages, SheetPrint.mostPages);
+                    print.scale = 100;
+                })),
+                Measure("Pages tall", "", 1f, () => Shown(editor.printing.pagesTall), pages => editor.SetPrint(print =>
+                {
+                    print.pagesTall = (int)MathF.Min(pages, SheetPrint.mostPages);
+                    print.scale = 100;
+                }))
+            };
+        }
+
+        internal static List<ContextMenuEntry> PrintEntries(SheetEditorControl editor)
+        {
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(3) { new ContextMenuButton("Print...", () => editor.On(TextInputActions.Print)) };
+            if (editor.document.isCsv) return entries;
+
+            entries.Add(new ContextMenuLine());
+            entries.Add(new ContextMenuCheck("Grid lines", () => editor.printing.hasGridLines, isOn => editor.SetPrint(print => print.hasGridLines = isOn)));
+            return entries;
+        }
         #endregion
 
         #region ---- cells ----

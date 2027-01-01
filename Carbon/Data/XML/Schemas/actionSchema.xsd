@@ -37,6 +37,10 @@
           <xs:enumeration value="Window.TogglePin" />
           <xs:enumeration value="Window.Close" />
           <xs:enumeration value="Confirm.Answer" />
+          <xs:enumeration value="Print.Portrait" />
+          <xs:enumeration value="Print.Landscape" />
+          <xs:enumeration value="Print.DriverSettings" />
+          <xs:enumeration value="Print.Send" />
           <xs:enumeration value="Settings.Open" />
           <xs:enumeration value="Settings.Save" />
           <xs:enumeration value="Settings.Apply" />
@@ -95,6 +99,8 @@
           <xs:enumeration value="UI.ZoomOut" />
           <xs:enumeration value="UI.ZoomReset" />
           <xs:enumeration value="UI.DumpTree" />
+          <xs:enumeration value="Print.PreviousPage" />
+          <xs:enumeration value="Print.NextPage" />
           <xs:enumeration value="Text.Write" />
           <xs:enumeration value="Text.Backspace" />
           <xs:enumeration value="Text.Delete" />
@@ -163,6 +169,7 @@
           <xs:enumeration value="Table.DeleteRow" />
           <xs:enumeration value="Table.DeleteColumn" />
           <xs:enumeration value="Table.MergeRight" />
+          <xs:enumeration value="Table.MergeDown" />
           <xs:enumeration value="Table.Split" />
           <xs:enumeration value="Table.Delete" />
           <xs:enumeration value="Text.Indent" />
@@ -175,6 +182,7 @@
           <xs:enumeration value="Notes.EncryptBlocks" />
           <xs:enumeration value="Tex.ExportPdf" />
           <xs:enumeration value="Notes.ExportPdf" />
+          <xs:enumeration value="File.Print" />
           <xs:enumeration value="Text.CaretLeft" />
           <xs:enumeration value="Text.CaretRight" />
           <xs:enumeration value="Text.CaretUp" />

@@ -117,7 +117,34 @@ namespace ArctisAurora.Core.UI.Sheets
         }
     }
 
-    // A page's filter before and after, with the rows each hides; null is none.
+    // A page's print settings before and after; null is the defaults.
+    public sealed class SheetPrintEdit : IEditRecord
+    {
+        private readonly SheetDocument document;
+        private readonly SheetPage page;
+        private readonly SheetPrint? before;
+        private readonly SheetPrint after;
+
+        public SheetPrintEdit(SheetDocument document, SheetPage page, SheetPrint after)
+        {
+            this.document = document;
+            this.page = page;
+            before = page.print;
+            this.after = after;
+        }
+
+        public void Undo() => Apply(before);
+
+        public void Redo() => Apply(after);
+
+        private void Apply(SheetPrint? print)
+        {
+            page.print = print;
+            SheetBook.Changed(document, page, []);
+        }
+    }
+
+    // A page's filter before and after,with the rows each hides; null is none.
     public sealed class SheetFilterEdit : IEditRecord
     {
         private readonly SheetDocument document;
@@ -357,6 +384,7 @@ namespace ArctisAurora.Core.UI.Sheets
         private (int rows, int columns) size;
         private (int rows, int columns) frozen;
         private SheetFilter? filter;
+        private SheetPrint? print;
 
         public SheetDeleteEdit(SheetDocument document, SheetPage page, bool column, SheetCut cut)
         {
@@ -372,6 +400,7 @@ namespace ArctisAurora.Core.UI.Sheets
             (page.rows, page.columns) = size;
             (page.frozenRows, page.frozenColumns) = frozen;
             page.filter = filter;
+            page.print = print;
             foreach ((SheetLayer layer, long key, string raw) in cells)
                 layer.Set(SheetDocument.RowOf(key), SheetDocument.ColumnOf(key), raw);
             foreach ((long key, SheetFormat format) in formats)
@@ -393,6 +422,7 @@ namespace ArctisAurora.Core.UI.Sheets
             size = (page.rows, page.columns);
             frozen = (page.frozenRows, page.frozenColumns);
             filter = page.filter;
+            print = page.print;
 
             foreach (SheetLayer layer in page.layers)
                 foreach ((long key, SheetCell cell) in layer.cells)

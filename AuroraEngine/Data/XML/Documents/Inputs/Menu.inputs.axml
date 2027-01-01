@@ -20,6 +20,14 @@
 		<Press />
 	</Keybind>
 
+	<Keybind Trigger="PageUp" Action="Print.PreviousPage">
+		<Repeat />
+	</Keybind>
+
+	<Keybind Trigger="PageDown" Action="Print.NextPage">
+		<Repeat />
+	</Keybind>
+
 	<Keybind Trigger="Enter" Action="Walk.Take">
 		<Press />
 	</Keybind>

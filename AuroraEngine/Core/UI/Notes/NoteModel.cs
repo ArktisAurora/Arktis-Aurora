@@ -452,6 +452,10 @@ namespace ArctisAurora.Core.UI.Notes
     public sealed class NoteCell
     {
         public int span = 1;
+
+        // covered by the cell above it, which reaches down over this row; holds no blocks
+        public bool continues;
+
         public CellRules? rules;
         public NoteBlock[] blocks = Array.Empty<NoteBlock>();
     }

@@ -19,18 +19,58 @@ namespace ArctisAurora.Core.UI.Document
 
         // layout zoom, and layout pixels to PDF points at that zoom
         public const float zoom = 4f;
-        private const float ptPerPx = 72f / 96f / zoom;
+        internal const float ptPerPx = 72f / 96f / zoom;
 
         // Writes the tree as a PDF at target; false when it has no pages.
-        public static bool Export(XElement tree, string target, string title)
-        {
-            (List<DrawItem> items, List<LayoutRect> pages, float footTop) = Record(tree);
-            if (pages.Count == 0) return false;
+        public static bool Export(XElement tree, string target, string title) => Export(Pages(tree), target, title);
 
+        // Writes recorded pages as a PDF at target; false when there are none.
+        internal static bool Export(RecordedPage[] pages, string target, string title)
+        {
+            if (pages.Length == 0) return false;
+
+            PdfDocument pdf = Build(pages, title, out int catalog, out int info);
+            pdf.Save(target, catalog, info);
+            return true;
+        }
+
+        // Recorded pages as a PDF in memory.
+        internal static byte[] Write(RecordedPage[] pages, string title)
+        {
+            using MemoryStream file = new MemoryStream();
+            PdfDocument pdf = Build(pages, title, out int catalog, out int info);
+            pdf.Save(file, catalog, info);
+            return file.ToArray();
+        }
+
+        private static PdfDocument Build(RecordedPage[] pages, string title, out int catalog, out int info)
+        {
             PdfDocument pdf = new PdfDocument();
             int pagesId = pdf.Reserve();
             int resourcesId = pdf.Reserve();
             Writer writer = new Writer(pdf);
+
+            StringBuilder kids = new StringBuilder();
+            foreach (RecordedPage recorded in pages)
+            {
+                byte[] content = Encoding.Latin1.GetBytes(writer.Page(in recorded));
+                int contents = pdf.AddStream("", content);
+                int page = pdf.Add($"<< /Type /Page /Parent {pagesId} 0 R /MediaBox [0 0 {PdfDocument.Num(recorded.rect.width * recorded.ptPerPx)} {PdfDocument.Num(recorded.rect.height * recorded.ptPerPx)}] " +
+                                   $"/Resources {resourcesId} 0 R /Contents {contents} 0 R >>");
+                kids.Append($"{page} 0 R ");
+            }
+
+            pdf.Set(pagesId, $"<< /Type /Pages /Kids [{kids}] /Count {pages.Length} >>");
+            pdf.Set(resourcesId, writer.Resources());
+            catalog = pdf.Add($"<< /Type /Catalog /Pages {pagesId} 0 R >>");
+            info = pdf.Add($"<< /Title {PdfDocument.Text(title)} /Producer {PdfDocument.Text("Aurora")} >>");
+            return pdf;
+        }
+
+        // What each page of the tree draws; text in the bottom margin comes last.
+        internal static RecordedPage[] Pages(XElement tree)
+        {
+            (List<DrawItem> items, List<LayoutRect> pages, float footTop) = Record(tree);
 
             List<DrawItem>[] perPage = new List<DrawItem>[pages.Count];
             for (int i = 0; i < pages.Count; i++) perPage[i] = new List<DrawItem>();
@@ -47,23 +87,9 @@ namespace ArctisAurora.Core.UI.Document
                                        .Concat(perPage[i].Where(item => item.kind == DrawKind.Glyph && item.y > foot)).ToList();
             }
 
-            StringBuilder kids = new StringBuilder();
-            for (int i = 0; i < pages.Count; i++)
-            {
-                LayoutRect p = pages[i];
-                byte[] content = Encoding.Latin1.GetBytes(writer.Page(perPage[i], p));
-                int contents = pdf.AddStream("", content);
-                int page = pdf.Add($"<< /Type /Page /Parent {pagesId} 0 R /MediaBox [0 0 {PdfDocument.Num(p.width * ptPerPx)} {PdfDocument.Num(p.height * ptPerPx)}] " +
-                                   $"/Resources {resourcesId} 0 R /Contents {contents} 0 R >>");
-                kids.Append($"{page} 0 R ");
-            }
-
-            pdf.Set(pagesId, $"<< /Type /Pages /Kids [{kids}] /Count {pages.Count} >>");
-            pdf.Set(resourcesId, writer.Resources());
-            int catalog = pdf.Add($"<< /Type /Catalog /Pages {pagesId} 0 R >>");
-            int info = pdf.Add($"<< /Title {PdfDocument.Text(title)} /Producer {PdfDocument.Text("Aurora")} >>");
-            pdf.Save(target, catalog, info);
-            return true;
+            RecordedPage[] recorded = new RecordedPage[pages.Count];
+            for (int i = 0; i < recorded.Length; i++) recorded[i] = new RecordedPage(perPage[i], pages[i], ptPerPx);
+            return recorded;
         }
 
         // Lays the tree out at the export zoom in the print palette and records what it draws, with the bottom margin's height.
@@ -133,9 +159,55 @@ namespace ArctisAurora.Core.UI.Document
             }
         }
 
+        // The source file of one atlas face, the stamp's faces in block order; false when it cannot be found.
+        internal static bool FindFace(FontAsset font, int atlasFace, out string path, out int index)
+        {
+            path = string.Empty;
+            index = 0;
+            string stampPath = Paths.Font(font.folder, font.folder + ".import.axml");
+            if (!DataFiles.Exists(stampPath))
+            {
+                Log.Warn($"font '{font.folder}' has no import stamp, its text is left out.");
+                return false;
+            }
+
+            XElement stamp = DataFiles.LoadXml(stampPath);
+            XElement? entry = null;
+            int at = 0;
+            foreach (XElement listed in stamp.Elements("Face"))
+                if (at++ == atlasFace)
+                {
+                    entry = listed;
+                    break;
+                }
+            string file = (string?)entry?.Attribute("Source") ?? string.Empty;
+            index = (int?)entry?.Attribute("Index") ?? 0;
+            string shipped = Paths.Font(font.folder, file);
+            string? found = file.Length == 0 ? null : DataFiles.Exists(shipped) ? shipped : AssetImporter.ResolveSystemFont(file) ?? Beside(stamp, file);
+            if (found == null)
+            {
+                Log.Warn($"font '{font.folder}' face {atlasFace}: source '{file}' not found, its text is left out.");
+                return false;
+            }
+            path = found;
+            return true;
+        }
+
+        // A face file in the folder of the stamp's regular source, when that source is a full path.
+        private static string? Beside(XElement stamp, string file)
+        {
+            string source = (string?)stamp.Attribute("Source") ?? string.Empty;
+            if (!Path.IsPathRooted(source)) return null;
+            string path = Path.Combine(Path.GetDirectoryName(source)!, file);
+            return File.Exists(path) ? path : null;
+        }
+
         // One file's fonts, pictures and page content.
         private sealed class Writer
         {
+            // the page being written's
+            private float ptPerPx;
+
             private readonly PdfDocument pdf;
             private readonly Dictionary<(FontAsset, int), PdfType3Font?> faces = new Dictionary<(FontAsset, int), PdfType3Font?>();
             private readonly Dictionary<string, int> pictures = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -148,8 +220,11 @@ namespace ArctisAurora.Core.UI.Document
             public Writer(PdfDocument pdf) => this.pdf = pdf;
 
             // One page's content stream, items in painter order.
-            public string Page(List<DrawItem> items, LayoutRect page)
+            public string Page(in RecordedPage recorded)
             {
+                List<DrawItem> items = recorded.items;
+                LayoutRect page = recorded.rect;
+                ptPerPx = recorded.ptPerPx;
                 StringBuilder s = new StringBuilder();
                 Vector4 clip = new Vector4(float.NaN);
                 bool clipped = false, inText = false;
@@ -258,44 +333,14 @@ namespace ArctisAurora.Core.UI.Document
                 return r.Append(">>").ToString();
             }
 
-            // The source file of one atlas face, the stamp's faces in block order, or null when it cannot be found.
+            // The fonts of one atlas face, or null when its source file cannot be found.
             private PdfType3Font? Face(FontAsset font, int atlasFace)
             {
                 if (faces.TryGetValue((font, atlasFace), out PdfType3Font? known)) return known;
 
-                PdfType3Font? face = null;
-                string stampPath = Paths.Font(font.folder, font.folder + ".import.axml");
-                if (DataFiles.Exists(stampPath))
-                {
-                    XElement stamp = DataFiles.LoadXml(stampPath);
-                    XElement? entry = null;
-                    int at = 0;
-                    foreach (XElement listed in stamp.Elements("Face"))
-                        if (at++ == atlasFace)
-                        {
-                            entry = listed;
-                            break;
-                        }
-                    string file = (string?)entry?.Attribute("Source") ?? string.Empty;
-                    int index = (int?)entry?.Attribute("Index") ?? 0;
-                    string shipped = Paths.Font(font.folder, file);
-                    string? path = file.Length == 0 ? null : DataFiles.Exists(shipped) ? shipped : AssetImporter.ResolveSystemFont(file) ?? Beside(stamp, file);
-                    if (path != null) face = new PdfType3Font(pdf, path, index);
-                    else Log.Warn($"font '{font.folder}' face {atlasFace}: source '{file}' not found, its text is left out.");
-                }
-                else Log.Warn($"font '{font.folder}' has no import stamp, its text is left out.");
-
+                PdfType3Font? face = FindFace(font, atlasFace, out string path, out int index) ? new PdfType3Font(pdf, path, index) : null;
                 faces.Add((font, atlasFace), face);
                 return face;
-            }
-
-            // A face file in the folder of the stamp's regular source, when that source is a full path.
-            private static string? Beside(XElement stamp, string file)
-            {
-                string source = (string?)stamp.Attribute("Source") ?? string.Empty;
-                if (!Path.IsPathRooted(source)) return null;
-                string path = Path.Combine(Path.GetDirectoryName(source)!, file);
-                return File.Exists(path) ? path : null;
             }
 
             // A picture's image object, JPEG passed through, anything else decoded with its alpha as a soft mask; 0 when unreadable.
@@ -350,7 +395,7 @@ namespace ArctisAurora.Core.UI.Document
             }
 
             // The unit square onto the picture's box, turned about its centre.
-            private static string Placement(DrawItem item, LayoutRect page)
+            private string Placement(DrawItem item, LayoutRect page)
             {
                 float turn = -2f * MathF.Atan2(item.rotation.Z, item.rotation.W);
                 float cos = MathF.Cos(turn), sin = MathF.Sin(turn);
@@ -361,41 +406,17 @@ namespace ArctisAurora.Core.UI.Document
                 return $"{N(a)} {N(b)} {N(c)} {N(d)} {N(cx - 0.5f * (a + c))} {N(cy - 0.5f * (b + d))}";
             }
 
-            // A bullet or an arrow's head as a filled path, from the default set's svg geometry in its 24-unit box; null for any other icon.
-            private static string? IconPath(DrawItem item, LayoutRect page)
+            // An icon as a filled path; null for one with no outline.
+            private string? IconPath(DrawItem item, LayoutRect page)
             {
-                float u = item.width / 24f, v = item.height / 24f;
-                string P(float x, float y) => $"{X(item.x + x * u, page)} {Y(item.y + y * v, page)}";
-                string Polygon(params float[] p)
-                {
-                    StringBuilder path = new StringBuilder($"{P(p[0], p[1])} m ");
-                    for (int i = 2; i < p.Length; i += 2) path.Append($"{P(p[i], p[i + 1])} l ");
-                    return path.Append("h ").ToString();
-                }
-                string Circle(float r)
-                {
-                    float k = 0.5523f * r;
-                    return $"{P(12f + r, 12f)} m {P(12f + r, 12f + k)} {P(12f + k, 12f + r)} {P(12f, 12f + r)} c "
-                         + $"{P(12f - k, 12f + r)} {P(12f - r, 12f + k)} {P(12f - r, 12f)} c "
-                         + $"{P(12f - r, 12f - k)} {P(12f - k, 12f - r)} {P(12f, 12f - r)} c "
-                         + $"{P(12f + k, 12f - r)} {P(12f + r, 12f - k)} {P(12f + r, 12f)} c h ";
-                }
+                if (Outline.OfIcon(item.source) is not Outline outline) return null;
 
-                return item.source switch
-                {
-                    "bullet-disc" => Circle(10f) + "f\n",
-                    "bullet-circle" => Circle(10f) + Circle(6f) + "f*\n",
-                    "bullet-square" => Polygon(3f, 3f, 21f, 3f, 21f, 21f, 3f, 21f) + "f\n",
-                    "bullet-square-outline" => Polygon(3f, 3f, 21f, 3f, 21f, 21f, 3f, 21f) + Polygon(7.5f, 7.5f, 16.5f, 7.5f, 16.5f, 16.5f, 7.5f, 16.5f) + "f*\n",
-                    "bullet-triangle" => Polygon(12f, 2f, 22.4f, 20f, 1.6f, 20f) + "f\n",
-                    "bullet-triangle-outline" => Polygon(12f, 2f, 22.4f, 20f, 1.6f, 20f) + Polygon(12f, 9.5f, 16.2f, 16.5f, 7.8f, 16.5f) + "f*\n",
-                    "chevron-right" => Polygon(9f, 5f, 16f, 12f, 9f, 19f, 7f, 17f, 12f, 12f, 7f, 7f) + "f\n",
-                    _ => null
-                };
+                float u = item.width / 24f, v = item.height / 24f;
+                return outline.ToPdf(p => $"{X(item.x + p.X * u, page)} {Y(item.y + p.Y * v, page)}", ' ') + (outline.isEvenOdd ? "f*\n" : "f\n");
             }
 
-            private static string X(float x, LayoutRect page) => N((x - page.x) * ptPerPx);
-            private static string Y(float y, LayoutRect page) => N((page.Bottom - y) * ptPerPx);
+            private string X(float x, LayoutRect page) => N((x - page.x) * ptPerPx);
+            private string Y(float y, LayoutRect page) => N((page.Bottom - y) * ptPerPx);
             private static string N(float value) => PdfDocument.Num(value);
         }
     }
