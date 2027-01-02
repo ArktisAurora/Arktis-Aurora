@@ -32,9 +32,10 @@ scale 1, no OS input, no idle waiting — not what the user sees with real input
 `golden-verified` or `shot-verified`, and still `NOT GUI-verified` next to it. A golden you approved in the same
 change is `shot-verified`, not `golden-verified`: the approval is the thing being checked.
 
-Bootstrap gives one check for free: an action name in `AuroraEngine/Data/XML/Documents/Bootstrap.bootstrap.axml`
-or a host's `Data/XML/Documents/Inputs/InputMap.inputs.axml` that resolves to nothing throws at
-`InputHandler.LoadInputs`, so a clean boot proves every declared action exists.
+Bootstrap gives one check for free: an action name in a host's `Data/XML/Documents/Inputs/InputMap.inputs.axml`
+that resolves to nothing throws at `InputHandler.LoadInputs`, so a clean boot proves every keybind's action exists.
+It proves nothing about `AuroraEngine/Data/XML/Documents/Bootstrap.bootstrap.axml`: an unknown action there is
+skipped with a warning, so grep the log for `not found — skipping`.
 
 ## Build
 
