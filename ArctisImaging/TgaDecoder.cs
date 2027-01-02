@@ -3,6 +3,8 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Arctis.Imaging
 {
@@ -11,8 +13,8 @@ namespace Arctis.Imaging
     {
         private const int HeaderSize = 18;
         private const int Mapped = 1, TrueColour = 2, Grey = 3, RunLength = 8;
-
-        private enum Direct { None, Bgra32, Bgr24, Rgb555, Grey8, GreyAlpha16, Mapped8 }
+        // bytes a packet may be read and written past its own, and the furthest a packet reads from its start
+        private const int RowSlack = 32, PacketReach = 1 + 128 * 4 + RowSlack;
 
         private struct Info
         {
@@ -41,13 +43,15 @@ namespace Arctis.Imaging
             if (!runLength && info.pixelStart + (long)rowBytes * info.height > data.Length) throw new ImageFormatException("TGA pixel data runs past the end");
 
             bool alpha = info.alphaBits > 0;
-            uint[] palette = (info.imageType & 7) == Mapped ? ReadPalette(data, info, alpha) : Array.Empty<uint>();
-            Direct direct = DirectFor(info, layout, alpha);
-            Span<uint> table = direct == Direct.Mapped8 ? stackalloc uint[256] : default;
-            if (direct == Direct.Mapped8) BuildTable(palette, info, alpha, layout == PixelLayout.BGRA8, table);
-            byte[] raw = ArrayPool<byte>.Shared.Rent(rowBytes);
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(info.width * 4);
-            bool anyAlpha = false;
+            int kind = info.imageType & 7, size = ImageCodec.BytesPerPixel(layout);
+            // luma is taken from RGBA8 pixels, 256 at a time; stored greys need none
+            bool viaRgba = size < 4 && kind != Grey;
+            PixelLayout made = viaRgba ? PixelLayout.RGBA8 : layout;
+            int step = viaRgba ? 256 : info.width;
+            uint[] palette = kind == Mapped ? ReadPalette(data, info, alpha, made == PixelLayout.BGRA8) : Array.Empty<uint>();
+            byte[] raw = runLength ? ArrayPool<byte>.Shared.Rent(rowBytes + RowSlack) : Array.Empty<byte>();
+            Span<byte> rgba = stackalloc byte[1024];
+            bool anyAlpha = !alpha || layout == PixelLayout.R8;
             try
             {
                 int pos = info.pixelStart, left = 0, runAt = 0;
@@ -57,109 +61,140 @@ namespace Arctis.Imaging
                     ReadOnlySpan<byte> src;
                     if (runLength)
                     {
-                        ReadRunLengthRow(data, raw.AsSpan(0, rowBytes), bpp, ref pos, ref left, ref run, ref runAt);
+                        ReadRunLengthRow(data, raw, rowBytes, bpp, ref pos, ref left, ref run, ref runAt);
                         src = raw;
                     }
                     else src = data.Slice(info.pixelStart + row * rowBytes, rowBytes);
                     int y = info.topDown ? row : info.height - 1 - row;
                     Span<byte> dst = destination.Slice(y * pitch);
-                    if (direct == Direct.None)
+                    for (int x = 0; x < info.width; x += step)
                     {
-                        ConvertRow(src, rgba.AsSpan(0, info.width * 4), info, palette, alpha, ref anyAlpha);
-                        PixelRows.FromRgba(rgba, dst, info.width, layout);
-                        continue;
+                        int count = Math.Min(step, info.width - x);
+                        DecodeRow(src.Slice(x * bpp), viaRgba ? rgba : dst, count, info, made, alpha, palette);
+                        if (viaRgba) PixelRows.FromRgba(rgba, dst.Slice(x * size), count, layout);
                     }
-                    DecodeRow(direct, src, dst, info.width, layout, alpha, table);
-                    if (alpha && !anyAlpha) anyAlpha = HasAlpha(direct, src, dst, info.width);
+                    if (!anyAlpha) anyAlpha = HasAlpha(dst, info.width, layout);
+                    if (info.rightToLeft) Reverse(dst, info.width, layout);
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(raw);
-                ArrayPool<byte>.Shared.Return(rgba);
+                if (raw.Length > 0) ArrayPool<byte>.Shared.Return(raw);
                 if (palette.Length > 0) ArrayPool<uint>.Shared.Return(palette);
             }
 
             // an alpha channel that is zero everywhere carries no alpha, not a transparent picture
-            if (alpha && !anyAlpha)
-                for (int y = 0; y < info.height; y++) PixelRows.MakeOpaque(destination.Slice(y * pitch), info.width, layout);
+            if (!anyAlpha)
+                for (int y = 0; y < info.height; y++) ForceOpaque(destination.Slice(y * pitch), info.width, layout);
         }
 
-        // The row kernel that decodes this file into this layout, or None for the per-pixel path.
-        private static Direct DirectFor(in Info info, PixelLayout layout, bool alpha)
+        // Stored pixels in stored order into a layout; colours only into the 32-bit ones.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void DecodeRow(ReadOnlySpan<byte> src, Span<byte> dst, int width, in Info info, PixelLayout layout, bool alpha, uint[] palette)
         {
-            if (info.rightToLeft) return Direct.None;
             switch (info.imageType & 7)
             {
-                case TrueColour:
-                    if (info.depth == 32) return Direct.Bgra32;
-                    if (info.depth == 24) return Direct.Bgr24;
-                    return info.depth == 15 || !alpha ? Direct.Rgb555 : Direct.None;
+                case Mapped:
+                    if (info.depth == 8) PixelRows.LookupRow(src, palette, width, dst);
+                    else LookupRow16(src, palette, info, alpha, width, dst);
+                    break;
                 case Grey:
-                    if (info.depth == 8) return layout == PixelLayout.RG8 ? Direct.None : Direct.Grey8;
-                    return layout == PixelLayout.RG8 && alpha ? Direct.GreyAlpha16 : Direct.None;
-                default:
-                    return info.depth == 8 && (layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8) ? Direct.Mapped8 : Direct.None;
-            }
-        }
-
-        // The colour map indexed by stored byte, with the first-entry offset and the out-of-range colour folded in.
-        private static void BuildTable(uint[] palette, in Info info, bool alpha, bool bgra, Span<uint> table)
-        {
-            for (int i = 0; i < table.Length; i++)
-            {
-                int index = i - info.mapFirst;
-                uint c = (uint)index < (uint)info.mapLength ? palette[index] : alpha ? 0 : 0xFF000000u;
-                table[i] = bgra ? (c & 0xFF00FF00u) | (c >> 16 & 0xFF) | (c & 0xFF) << 16 : c;
-            }
-        }
-
-        // One stored left-to-right row straight into the destination layout.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void DecodeRow(Direct direct, ReadOnlySpan<byte> src, Span<byte> dst, int width, PixelLayout layout, bool alpha, ReadOnlySpan<uint> table)
-        {
-            switch (direct)
-            {
-                case Direct.Bgra32:
-                    PixelRows.Row32(src, dst, width, layout, !alpha);
-                    break;
-                case Direct.Bgr24:
-                    PixelRows.Row24(src, dst, width, layout);
-                    break;
-                case Direct.Rgb555:
-                    PixelRows.Row16(src, dst, width, layout, false);
-                    break;
-                case Direct.Grey8:
-                    if (layout == PixelLayout.R8) src.Slice(0, width).CopyTo(dst);
-                    else PixelRows.FromGrey(src, dst, width);
-                    break;
-                case Direct.GreyAlpha16:
-                    src.Slice(0, width * 2).CopyTo(dst);
+                    GreyRow(src, dst, width, info.depth == 16, layout, alpha);
                     break;
                 default:
-                    PixelRows.LookupRow(src, table, width, dst);
+                    if (info.depth == 32) PixelRows.Row32(src, dst, width, layout, !alpha);
+                    else if (info.depth == 24) PixelRows.Row24(src, dst, width, layout);
+                    else PixelRows.Row16(src, dst, width, layout, false);
+                    if (info.depth == 16 && alpha) ClearKeyed(src, dst, width);
                     break;
             }
         }
 
-        // True when a row decoded by DecodeRow carries any alpha.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static bool HasAlpha(Direct direct, ReadOnlySpan<byte> src, ReadOnlySpan<byte> dst, int width) => direct switch
+        // Greys, or grey and alpha pairs, opaque when the file declares no alpha bits.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void GreyRow(ReadOnlySpan<byte> src, Span<byte> dst, int width, bool pairs, PixelLayout layout, bool alpha)
         {
-            Direct.Bgra32 => PixelRows.HasAnyAlpha(src.Slice(0, width * 4), 0xFF000000u),
-            Direct.GreyAlpha16 => PixelRows.HasAnyAlpha(src.Slice(0, width * 2), 0xFF00FF00u) || (width & 1) != 0 && src[width * 2 - 1] != 0,
-            Direct.Mapped8 => PixelRows.HasAnyAlpha(dst.Slice(0, width * 4), 0xFF000000u),
-            _ => true
-        };
+            if (!pairs)
+            {
+                if (layout == PixelLayout.R8) src.Slice(0, width).CopyTo(dst);
+                else if (layout == PixelLayout.RG8) PixelRows.OpaqueGrey(src, dst, width);
+                else PixelRows.FromGrey(src, dst, width);
+                return;
+            }
+            if (layout == PixelLayout.RG8) src.Slice(0, width * 2).CopyTo(dst);
+            else PixelRows.FromGreyAlpha(src, dst, width, layout == PixelLayout.R8);
+            if (!alpha) ForceOpaque(dst, width, layout);
+        }
+
+        // Zeroes the alpha of every 1555 pixel whose top bit is clear.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void ClearKeyed(ReadOnlySpan<byte> src, Span<byte> dst, int width)
+        {
+            if (src.Length < width * 2 || dst.Length < width * 4) throw new ArgumentException("src or dst is shorter than width pixels");
+            ref short s = ref Unsafe.As<byte, short>(ref MemoryMarshal.GetReference(src));
+            ref int d = ref Unsafe.As<byte, int>(ref MemoryMarshal.GetReference(dst));
+            nuint w = (nuint)width, x = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<int> colour = Vector128.Create(0x00FFFFFF);
+                for (; x + 8 <= w; x += 8)
+                {
+                    (Vector128<int> lo, Vector128<int> hi) = Vector128.Widen(Vector128.LoadUnsafe(ref s, x));
+                    (Vector128.LoadUnsafe(ref d, x) & (lo >> 15 | colour)).StoreUnsafe(ref d, x);
+                    (Vector128.LoadUnsafe(ref d, x + 4) & (hi >> 15 | colour)).StoreUnsafe(ref d, x + 4);
+                }
+            }
+            for (; x < w; x++) Unsafe.Add(ref d, x) &= Unsafe.Add(ref s, x) >> 15 | 0x00FFFFFF;
+        }
+
+        // Writes width colour-map entries, one per 16-bit index, as 32-bit pixels.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void LookupRow16(ReadOnlySpan<byte> src, uint[] palette, in Info info, bool alpha, int width, Span<byte> dst)
+        {
+            Span<uint> pixels = MemoryMarshal.Cast<byte, uint>(dst).Slice(0, width);
+            uint missing = alpha ? 0 : 0xFF000000u;
+            for (int x = 0; x < pixels.Length; x++)
+            {
+                int index = BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(x * 2)) - info.mapFirst;
+                pixels[x] = (uint)index < (uint)info.mapLength ? palette[index] : missing;
+            }
+        }
+
+        // True when a decoded RG8 or 32-bit row carries any alpha.
+        private static bool HasAlpha(ReadOnlySpan<byte> row, int width, PixelLayout layout)
+        {
+            if (layout != PixelLayout.RG8) return PixelRows.HasAnyAlpha(row.Slice(0, width * 4), 0xFF000000u);
+            return PixelRows.HasAnyAlpha(row.Slice(0, width * 2), 0xFF00FF00u) || (width & 1) != 0 && row[width * 2 - 1] != 0;
+        }
+
+        // Sets alpha to 255 on every pixel of a decoded row.
+        private static void ForceOpaque(Span<byte> row, int width, PixelLayout layout)
+        {
+            if (layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8) PixelRows.ForceOpaque(row, width);
+            else PixelRows.MakeOpaque(row, width, layout);
+        }
+
+        // Mirrors a decoded row of a right-to-left file.
+        private static void Reverse(Span<byte> row, int width, PixelLayout layout)
+        {
+            if (layout == PixelLayout.R8) row.Slice(0, width).Reverse();
+            else if (layout == PixelLayout.RG8) MemoryMarshal.Cast<byte, ushort>(row.Slice(0, width * 2)).Reverse();
+            else MemoryMarshal.Cast<byte, uint>(row.Slice(0, width * 4)).Reverse();
+        }
 
         // Fills one row of stored pixels from packets, which may run on across rows.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void ReadRunLengthRow(ReadOnlySpan<byte> data, Span<byte> raw, int bpp, ref int pos, ref int left, ref bool run, ref int runAt)
+        private static void ReadRunLengthRow(ReadOnlySpan<byte> data, Span<byte> raw, int rowBytes, int bpp, ref int pos, ref int left, ref bool run, ref int runAt)
         {
-            for (int at = 0; at < raw.Length;)
+            for (int at = 0; at < rowBytes;)
             {
                 if (left == 0)
                 {
+                    if (Vector128.IsHardwareAccelerated)
+                    {
+                        ReadWholePackets(data, raw, rowBytes, bpp, ref pos, ref at);
+                        if (at == rowBytes) return;
+                    }
                     if (pos >= data.Length) throw new ImageFormatException("TGA run-length data ends early");
                     byte packet = data[pos++];
                     left = (packet & 0x7F) + 1;
@@ -170,7 +205,7 @@ namespace Arctis.Imaging
                         pos += bpp;
                     }
                 }
-                int count = Math.Min(left, (raw.Length - at) / bpp), bytes = count * bpp;
+                int count = Math.Min(left, (rowBytes - at) / bpp), bytes = count * bpp;
                 if (run)
                 {
                     if (runAt + bpp > data.Length) throw new ImageFormatException("TGA run-length data ends early");
@@ -187,6 +222,68 @@ namespace Arctis.Imaging
             }
         }
 
+        // Expands packets while the next one ends inside the row and lies clear of the end of the data.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void ReadWholePackets(ReadOnlySpan<byte> data, Span<byte> raw, int rowBytes, int bpp, ref int pos, ref int at)
+        {
+            if (data.Length < PacketReach || raw.Length < rowBytes + RowSlack) return;
+            ref byte s = ref MemoryMarshal.GetReference(data);
+            ref byte d = ref MemoryMarshal.GetReference(raw);
+            nuint p = (nuint)pos, o = (nuint)at, end = (nuint)rowBytes, last = (nuint)(data.Length - PacketReach), size = (nuint)bpp;
+
+            // a vector holds whole pixels: the stored bytes of a raw packet, or the one pixel of a run repeated
+            nuint step = bpp == 3 ? 15u : 16u;
+            Span<Vector128<byte>> orders = stackalloc Vector128<byte>[2];
+            orders[0] = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+            orders[1] = bpp switch
+            {
+                1 => Vector128<byte>.Zero,
+                2 => Vector128.Create((byte)0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1),
+                3 => Vector128.Create((byte)0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0),
+                _ => Vector128.Create((byte)0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3)
+            };
+            ref Vector128<byte> order = ref MemoryMarshal.GetReference(orders);
+
+            while (o < end && p <= last)
+            {
+                nuint packet = Unsafe.Add(ref s, p), isRun = packet >> 7, bytes = ((packet & 127) + 1) * size;
+                if (bytes > end - o) break;
+                p++;
+                Vector128<byte> pick = Unsafe.Add(ref order, isRun);
+                Vector128<byte> v = Shuffle(Vector128.LoadUnsafe(ref s, p), pick);
+                v.StoreUnsafe(ref d, o);
+                Shuffle(Vector128.LoadUnsafe(ref s, p + (step & (isRun - 1))), pick).StoreUnsafe(ref d, o + step);
+                nuint from = p;
+                p += isRun != 0 ? size : bytes;
+                if (bytes > step * 2)
+                {
+                    if (isRun != 0)
+                    {
+                        for (nuint i = step * 2; i < bytes; i += step * 2)
+                        {
+                            v.StoreUnsafe(ref d, o + i);
+                            v.StoreUnsafe(ref d, o + i + step);
+                        }
+                    }
+                    else
+                    {
+                        for (nuint i = step * 2; i < bytes; i += step * 2)
+                        {
+                            Vector128.LoadUnsafe(ref s, from + i).StoreUnsafe(ref d, o + i);
+                            Vector128.LoadUnsafe(ref s, from + i + step).StoreUnsafe(ref d, o + i + step);
+                        }
+                    }
+                }
+                o += bytes;
+            }
+            pos = (int)p;
+            at = (int)o;
+        }
+
+        // Vector128.Shuffle for an order the JIT cannot see as a constant, which .NET 8 would not turn into one instruction.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Shuffle(Vector128<byte> v, Vector128<byte> order) => Ssse3.IsSupported ? Ssse3.Shuffle(v, order) : Vector128.Shuffle(v, order);
+
         // Fills span with copies of one stored pixel.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void Repeat(ReadOnlySpan<byte> pixel, Span<byte> span)
@@ -200,37 +297,18 @@ namespace Arctis.Imaging
             }
         }
 
-        // One row of stored pixels as RGBA8, reversed when the file runs right to left.
-        private static void ConvertRow(ReadOnlySpan<byte> src, Span<byte> rgba, in Info info, uint[] palette, bool alpha, ref bool anyAlpha)
+        // The colour map as 32-bit pixels; for 8-bit indices all 256 of them, the first-entry offset folded in.
+        private static uint[] ReadPalette(ReadOnlySpan<byte> data, in Info info, bool alpha, bool bgra)
         {
-            int kind = info.imageType & 7;
-            int bpp = (info.depth + 7) / 8;
-            bool reverse = info.rightToLeft;
-            for (int x = 0, o = 0; o < rgba.Length; x++, o += 4)
+            int entryBytes = (info.mapEntryBits + 7) / 8, start = HeaderSize + info.idLength;
+            int count = info.depth == 8 ? 256 : info.mapLength, first = info.depth == 8 ? info.mapFirst : 0;
+            uint[] palette = ArrayPool<uint>.Shared.Rent(count);
+            for (int i = 0; i < count; i++)
             {
-                uint c;
-                if (kind == Mapped)
-                {
-                    int index = (info.depth == 8 ? src[x] : BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(x * 2))) - info.mapFirst;
-                    c = (uint)index < (uint)info.mapLength ? palette[index] : alpha ? 0 : 0xFF000000u;
-                }
-                else if (kind == Grey)
-                {
-                    if (info.depth == 8) c = src[x] * 0x010101u | 0xFF000000u;
-                    else c = src[x * 2] * 0x010101u | (alpha ? (uint)src[x * 2 + 1] << 24 : 0xFF000000u);
-                }
-                else c = Colour(src.Slice(x * bpp), info.depth, alpha);
-                if (alpha) anyAlpha |= c >> 24 != 0;
-                BinaryPrimitives.WriteUInt32LittleEndian(rgba.Slice(reverse ? rgba.Length - 4 - o : o), c);
+                int entry = i - first;
+                uint c = (uint)entry < (uint)info.mapLength ? Colour(data.Slice(start + entry * entryBytes), info.mapEntryBits, alpha) : alpha ? 0 : 0xFF000000u;
+                palette[i] = bgra ? (c & 0xFF00FF00u) | (c >> 16 & 0xFF) | (c & 0xFF) << 16 : c;
             }
-        }
-
-        private static uint[] ReadPalette(ReadOnlySpan<byte> data, in Info info, bool alpha)
-        {
-            int entryBytes = (info.mapEntryBits + 7) / 8;
-            int start = HeaderSize + info.idLength;
-            uint[] palette = ArrayPool<uint>.Shared.Rent(info.mapLength);
-            for (int i = 0; i < info.mapLength; i++) palette[i] = Colour(data.Slice(start + i * entryBytes), info.mapEntryBits, alpha);
             return palette;
         }
 

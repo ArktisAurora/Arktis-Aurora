@@ -347,6 +347,16 @@ namespace Arctis.Imaging.Tests
         }
 
         [Fact]
+        public void EmptyBitsPerSampleIsNotATiff()
+        {
+            Tag[] tags = Basic(2, 2, 3, 2, 1);
+            tags[2] = new Tag(258, 3);
+            byte[] file = Tiff(false, new byte[12], tags);
+            Assert.False(ImageCodec.TryIdentify(file, out _));
+            Assert.Throws<ImageFormatException>(() => Image.Load(file));
+        }
+
+        [Fact]
         public void ShortStripThrows()
         {
             byte[] file = Tiff(false, new byte[10], Basic(2, 2, 3, 2, 1));

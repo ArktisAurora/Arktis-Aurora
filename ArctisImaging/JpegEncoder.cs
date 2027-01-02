@@ -1,8 +1,12 @@
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Arctis.Imaging
 {
@@ -17,12 +21,17 @@ namespace Arctis.Imaging
         private const int QuantAt = 0, CodeAt = 2 * 64, SizeAt = CodeAt + 4 * 256, CodeSizeAt = SizeAt + 4 * 256;
         private const int OthersAt = CodeSizeAt + 257, BitsAt = OthersAt + 257, TablesLength = BitsAt + 257;
 
+        // for the baseline encoder, after the shared tables: per quantiser table 8 rows of 16-bit bias, reciprocal and scale,
+        // each row twice; then per symbol its code with room for its extra bits, and at LengthShift the length of both
+        private const int DividersAt = TablesLength, DividersLength = 3 * 64, EntriesAt = DividersAt + 2 * DividersLength, LengthShift = 27;
+
         // a Huffman spec per table: 16 counts per length, then up to 256 symbols
         private const int SpecLength = 16 + 256;
 
         private struct Component
         {
-            public int h, v, width, height, blocksX, blocksY, planeStart, table;
+            // blocks an MCU, one MCU row's plane, blocks in the picture, the first block in an MCU
+            public int h, v, width, height, planeStart, blocksX, blocksY, firstBlock, table;
         }
 
         [InlineArray(3)]
@@ -37,7 +46,16 @@ namespace Arctis.Imaging
             35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
         };
 
-        internal static void Encode(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in JpegSettings settings)
+        // Natural the other way round
+        private static ReadOnlySpan<byte> ZigZag => new byte[]
+        {
+            0, 1, 5, 6, 14, 15, 27, 28, 2, 4, 7, 13, 16, 26, 29, 42, 3, 8, 12, 17, 25, 30, 41, 43, 9, 11, 18, 24, 31, 40, 44, 53,
+            10, 19, 23, 32, 39, 45, 52, 54, 20, 22, 33, 38, 46, 51, 55, 60, 21, 34, 37, 47, 50, 56, 59, 61, 35, 36, 48, 49, 57, 58, 62, 63
+        };
+
+        // One MCU row at a time: samples into planes, planes into coefficients, coefficients into bits. Optimal tables need
+        // every symbol counted first, so with them the whole picture's coefficients are kept.
+        internal static unsafe void Encode(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, Stream output, in JpegSettings settings)
         {
             bool grey = layout == PixelLayout.R8 || layout == PixelLayout.RG8;
             int count = grey ? 1 : 3;
@@ -45,51 +63,67 @@ namespace Arctis.Imaging
             int vmax = grey || settings.Subsampling != ChromaSubsampling.S420 ? 1 : 2;
             int mcusX = (width + 8 * hmax - 1) / (8 * hmax), mcusY = (height + 8 * vmax - 1) / (8 * vmax);
             Components comps = default;
-            int planeBytes = 0, blockCount = 0;
+            int planeBytes = 0, mcuBlocks = 0;
             for (int i = 0; i < count; i++)
             {
                 ref Component c = ref comps[i];
                 c.h = i == 0 ? hmax : 1;
                 c.v = i == 0 ? vmax : 1;
                 c.width = mcusX * c.h * 8;
-                c.height = mcusY * c.v * 8;
+                c.height = c.v * 8;
                 c.blocksX = (width * c.h + 8 * hmax - 1) / (8 * hmax);
                 c.blocksY = (height * c.v + 8 * vmax - 1) / (8 * vmax);
                 c.planeStart = planeBytes;
+                c.firstBlock = mcuBlocks;
                 c.table = i == 0 ? 0 : 1;
                 planeBytes += c.width * c.height;
-                blockCount += mcusX * mcusY * c.h * c.v;
+                mcuBlocks += c.h * c.v;
             }
 
-            int tableCount = grey ? 1 : 2;
-            byte[] planes = ArrayPool<byte>.Shared.Rent(planeBytes + count * comps[0].width * vmax);
-            short[] coefficients = ArrayPool<short>.Shared.Rent(blockCount * 64);
-            int[] tables = ArrayPool<int>.Shared.Rent(TablesLength);
+            int tableCount = grey ? 1 : 2, rowBlocks = mcusX * mcuBlocks, keptBlocks = settings.Optimize ? rowBlocks * mcusY : rowBlocks;
+            byte[] planes = ArrayPool<byte>.Shared.Rent(planeBytes + 4 * comps[0].width + 8);
+            short[] coefficients = ArrayPool<short>.Shared.Rent(keptBlocks * 64);
+            ulong[] masks = ArrayPool<ulong>.Shared.Rent(keptBlocks);
+            int[] tables = ArrayPool<int>.Shared.Rent(EntriesAt + 4 * 256);
             byte[] specs = ArrayPool<byte>.Shared.Rent(4 * SpecLength);
             byte[] chunk = ArrayPool<byte>.Shared.Rent(1 << 16);
             long[]? freq = null;
             try
             {
-                Sample(pixels, width, height, pitch, layout, ref comps, count, vmax, planes, planeBytes);
                 Quantisers(tables, settings.Quality, tableCount);
-                TransformAll(planes, coefficients, tables, ref comps, count, mcusX, mcusY);
-                if (settings.Optimize)
-                {
-                    freq = ArrayPool<long>.Shared.Rent(4 * 257);
-                    Array.Clear(freq, 0, 4 * 257);
-                    Writer none = default;
-                    Scan(coefficients, ref comps, count, mcusX * mcusY, tables, freq, ref none);
-                    for (int s = 0; s < 2 * tableCount; s++) Optimal(freq.AsSpan(s * 257, 257), tables, specs.AsSpan(s * SpecLength, SpecLength));
-                }
-                else
-                {
-                    for (int s = 0; s < 2 * tableCount; s++) Standard(s, specs.AsSpan(s * SpecLength, SpecLength));
-                }
-                for (int s = 0; s < 2 * tableCount; s++) Codes(specs.AsSpan(s * SpecLength, SpecLength), tables.AsSpan(CodeAt + s * 256, 256), tables.AsSpan(SizeAt + s * 256, 256));
-
                 Writer w = new Writer(output, chunk);
-                Headers(ref w, width, height, ref comps, count, tableCount, tables, specs);
-                Scan(coefficients, ref comps, count, mcusX * mcusY, tables, null, ref w);
+                fixed (byte* source = pixels, plane = planes)
+                fixed (short* blocks = coefficients)
+                fixed (ulong* nonzero = masks)
+                {
+                    if (settings.Optimize)
+                    {
+                        for (int row = 0; row < mcusY; row++)
+                        {
+                            Sample(source, width, height, pitch, layout, ref comps, count, vmax, row, plane, plane + planeBytes);
+                            TransformRow(plane, blocks + row * rowBlocks * 64, nonzero + row * rowBlocks, tables, ref comps, count, mcuBlocks, mcusX, row);
+                        }
+                        freq = ArrayPool<long>.Shared.Rent(4 * 257);
+                        Array.Clear(freq, 0, 4 * 257);
+                        CountSymbols(blocks, nonzero, ref comps, count, mcusX * mcusY, freq);
+                        for (int s = 0; s < 2 * tableCount; s++) Optimal(freq.AsSpan(s * 257, 257), tables, specs.AsSpan(s * SpecLength, SpecLength));
+                    }
+                    else
+                    {
+                        for (int s = 0; s < 2 * tableCount; s++) Standard(s, specs.AsSpan(s * SpecLength, SpecLength));
+                    }
+                    Entries(tables, specs, 2 * tableCount);
+                    Headers(ref w, width, height, ref comps, count, tableCount, tables, specs);
+
+                    int* predictions = stackalloc int[3] { 0, 0, 0 };
+                    if (settings.Optimize) WriteBlocks(blocks, nonzero, ref comps, count, mcusX * mcusY, tables, predictions, ref w);
+                    else for (int row = 0; row < mcusY; row++)
+                    {
+                        Sample(source, width, height, pitch, layout, ref comps, count, vmax, row, plane, plane + planeBytes);
+                        TransformRow(plane, blocks, nonzero, tables, ref comps, count, mcuBlocks, mcusX, row);
+                        WriteBlocks(blocks, nonzero, ref comps, count, mcusX, tables, predictions, ref w);
+                    }
+                }
                 w.Pad();
                 w.Word(0xFFD9);
                 w.Flush();
@@ -98,6 +132,7 @@ namespace Arctis.Imaging
             {
                 ArrayPool<byte>.Shared.Return(planes);
                 ArrayPool<short>.Shared.Return(coefficients);
+                ArrayPool<ulong>.Shared.Return(masks);
                 ArrayPool<int>.Shared.Return(tables);
                 ArrayPool<byte>.Shared.Return(specs);
                 ArrayPool<byte>.Shared.Return(chunk);
@@ -106,70 +141,117 @@ namespace Arctis.Imaging
         }
 
         #region sampling
-        // Converts one row group (vmax rows, the last image row repeated past the bottom, the last column past the right)
-        // at a time, downsamples it into the planes, then repeats each plane's last row down to its height.
-        private static void Sample(ReadOnlySpan<byte> pixels, int width, int height, int pitch, PixelLayout layout, ref Components comps, int count, int vmax, byte[] planes, int scratchAt)
+        // One MCU row's planes: every image row converted, its last pixel repeated to the plane's width, chroma averaged from
+        // full-size rows in scratch. Below the picture the last image row fills up a row pair, then the last plane row repeats.
+        private static unsafe void Sample(byte* pixels, int width, int height, int pitch, PixelLayout layout, ref Components comps, int count, int vmax, int mcuRow, byte* planes, byte* scratch)
         {
-            int bpp = ImageCodec.BytesPerPixel(layout);
-            int fullWidth = comps[0].width;
-            int groupBytes = fullWidth * vmax;
-            int red = layout == PixelLayout.BGRA8 ? 2 : 0, blue = 2 - red;
-            int groups = (height + vmax - 1) / vmax;
+            int fullWidth = comps[0].width, top = mcuRow * 8 * vmax, groups = Math.Min(8, (height - top + vmax - 1) / vmax);
+            bool halved = count == 3 && comps[1].width != fullWidth;
+            byte* luma = planes, blue = planes + comps[1].planeStart, red = planes + comps[2].planeStart;
             for (int g = 0; g < groups; g++)
             {
-                for (int r = 0; r < vmax; r++)
+                for (int r = 0; r < vmax; r++, luma += fullWidth)
                 {
-                    ReadOnlySpan<byte> source = pixels.Slice(Math.Min(g * vmax + r, height - 1) * pitch);
-                    int row = scratchAt + r * fullWidth;
-                    for (int x = 0; x < fullWidth; x++)
+                    byte* source = pixels + (long)Math.Min(top + g * vmax + r, height - 1) * pitch;
+                    if (count == 1)
                     {
-                        int at = Math.Min(x, width - 1) * bpp;
-                        if (count == 1)
-                        {
-                            planes[row + x] = source[at];
-                            continue;
-                        }
-                        int R = source[at + red], G = source[at + 1], B = source[at + blue];
-                        planes[row + x] = (byte)((19595 * R + 38470 * G + 7471 * B + 32768) >> 16);
-                        planes[row + groupBytes + x] = (byte)((-11059 * R - 21709 * G + 32768 * B + 8421375) >> 16);
-                        planes[row + 2 * groupBytes + x] = (byte)((32768 * R - 27439 * G - 5329 * B + 8421375) >> 16);
+                        if (layout == PixelLayout.R8) new ReadOnlySpan<byte>(source, width).CopyTo(new Span<byte>(luma, width));
+                        else PixelRows.FromGreyAlpha(new ReadOnlySpan<byte>(source, width * 2), new Span<byte>(luma, width), width, true);
                     }
+                    else
+                    {
+                        byte* cb = halved ? scratch + r * fullWidth : blue + g * fullWidth, cr = halved ? cb + 2 * fullWidth : red + g * fullWidth;
+                        ConvertRow(source, width, layout == PixelLayout.BGRA8, luma, cb, cr);
+                        new Span<byte>(cb + width, fullWidth - width).Fill(cb[width - 1]);
+                        new Span<byte>(cr + width, fullWidth - width).Fill(cr[width - 1]);
+                    }
+                    new Span<byte>(luma + width, fullWidth - width).Fill(luma[width - 1]);
                 }
-                for (int i = 0; i < count; i++)
-                {
-                    ref Component c = ref comps[i];
-                    Downsample(planes, scratchAt + i * groupBytes, fullWidth, c.planeStart + g * c.v * c.width, c.width, fullWidth / c.width, vmax / c.v, c.v);
-                }
+                if (!halved) continue;
+                Halve(scratch, scratch + (vmax - 1) * fullWidth, blue + g * comps[1].width, comps[1].width, vmax);
+                Halve(scratch + 2 * fullWidth, scratch + (vmax + 1) * fullWidth, red + g * comps[1].width, comps[1].width, vmax);
             }
             for (int i = 0; i < count; i++)
             {
                 ref Component c = ref comps[i];
-                Span<byte> plane = planes.AsSpan(c.planeStart, c.width * c.height);
-                ReadOnlySpan<byte> last = plane.Slice((groups * c.v - 1) * c.width, c.width);
-                for (int y = groups * c.v; y < c.height; y++) last.CopyTo(plane.Slice(y * c.width));
+                ReadOnlySpan<byte> last = new ReadOnlySpan<byte>(planes + c.planeStart + (groups * c.v - 1) * c.width, c.width);
+                for (int y = groups * c.v; y < c.height; y++) last.CopyTo(new Span<byte>(planes + c.planeStart + y * c.width, c.width));
             }
         }
 
-        // libjpeg's h2v1 (bias 0, 1, ...) and h2v2 (bias 1, 2, ...) averages, or a copy at full size.
-        private static void Downsample(byte[] planes, int input, int inputWidth, int output, int outputWidth, int fx, int fy, int rows)
+        // libjpeg's 16.16 RGB to YCbCr. Green's luminance weight does not fit a signed word, so it is split over two.
+        private static unsafe void ConvertRow(byte* source, int width, bool bgra, byte* luma, byte* blue, byte* red)
         {
-            for (int r = 0; r < rows; r++)
+            int x = 0;
+            if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
             {
-                int top = input + r * fy * inputWidth, below = top + (fy - 1) * inputWidth, target = output + r * outputWidth;
-                if (fx == 1)
+                Vector256<int> order = Vector256.Create(0, 4, 1, 5, 2, 6, 3, 7);
+                for (; x + 32 <= width; x += 32)
                 {
-                    planes.AsSpan(top, outputWidth).CopyTo(planes.AsSpan(target));
-                    continue;
-                }
-                int bias = fy == 1 ? 0 : 1, flip = fy == 1 ? 1 : 3;
-                for (int x = 0; x < outputWidth; x++)
-                {
-                    int sum = planes[top + 2 * x] + planes[top + 2 * x + 1];
-                    if (fy == 2) sum += planes[below + 2 * x] + planes[below + 2 * x + 1];
-                    planes[target + x] = (byte)((sum + bias) >> fy);
-                    bias ^= flip;
+                    Convert8(source + x * 4, bgra, out Vector256<int> y0, out Vector256<int> b0, out Vector256<int> r0);
+                    Convert8(source + x * 4 + 32, bgra, out Vector256<int> y1, out Vector256<int> b1, out Vector256<int> r1);
+                    Convert8(source + x * 4 + 64, bgra, out Vector256<int> y2, out Vector256<int> b2, out Vector256<int> r2);
+                    Convert8(source + x * 4 + 96, bgra, out Vector256<int> y3, out Vector256<int> b3, out Vector256<int> r3);
+                    Avx2.PermuteVar8x32(Avx2.PackUnsignedSaturate(Avx2.PackSignedSaturate(y0, y1), Avx2.PackSignedSaturate(y2, y3)).AsInt32(), order).AsByte().Store(luma + x);
+                    Avx2.PermuteVar8x32(Avx2.PackUnsignedSaturate(Avx2.PackSignedSaturate(b0, b1), Avx2.PackSignedSaturate(b2, b3)).AsInt32(), order).AsByte().Store(blue + x);
+                    Avx2.PermuteVar8x32(Avx2.PackUnsignedSaturate(Avx2.PackSignedSaturate(r0, r1), Avx2.PackSignedSaturate(r2, r3)).AsInt32(), order).AsByte().Store(red + x);
                 }
             }
+            int first = bgra ? 2 : 0;
+            for (byte* p = source + x * 4; x < width; x++, p += 4)
+            {
+                int R = p[first], G = p[1], B = p[2 - first];
+                luma[x] = (byte)((19595 * R + 38470 * G + 7471 * B + 32768) >> 16);
+                blue[x] = (byte)((-11059 * R - 21709 * G + 32768 * B + 8421375) >> 16);
+                red[x] = (byte)((32768 * R - 27439 * G - 5329 * B + 8421375) >> 16);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void Convert8(byte* source, bool bgra, out Vector256<int> luma, out Vector256<int> blue, out Vector256<int> red)
+        {
+            // per pixel the first or third byte and the green one, as two words
+            Vector256<byte> pixels = Vector256.Load(source);
+            Vector256<short> firstGreen = Avx2.Shuffle(pixels, Vector256.Create(0x80018000u, 0x80058004u, 0x80098008u, 0x800D800Cu, 0x80018000u, 0x80058004u, 0x80098008u, 0x800D800Cu).AsByte()).AsInt16();
+            Vector256<short> thirdGreen = Avx2.Shuffle(pixels, Vector256.Create(0x80018002u, 0x80058006u, 0x8009800Au, 0x800D800Eu, 0x80018002u, 0x80058006u, 0x8009800Au, 0x800D800Eu).AsByte()).AsInt16();
+            Vector256<short> redGreen = bgra ? thirdGreen : firstGreen, blueGreen = bgra ? firstGreen : thirdGreen;
+            Vector256<int> half = Vector256.Create(8421375);
+            luma = Avx2.MultiplyAddAdjacent(redGreen, Vector256.Create(19235 << 16 | 19595).AsInt16()) + Avx2.MultiplyAddAdjacent(blueGreen, Vector256.Create(19235 << 16 | 7471).AsInt16()) + Vector256.Create(32768) >>> 16;
+            blue = Avx2.MultiplyAddAdjacent(redGreen, Vector256.Create(-21709 << 16 | -11059 & 0xFFFF).AsInt16()) + (blueGreen.AsInt32() << 16 >>> 1) + half >>> 16;
+            red = Avx2.MultiplyAddAdjacent(blueGreen, Vector256.Create(-27439 << 16 | -5329 & 0xFFFF).AsInt16()) + (redGreen.AsInt32() << 16 >>> 1) + half >>> 16;
+        }
+
+        // libjpeg's h2v1 (bias 0, 1, ...) and h2v2 (bias 1, 2, ...) averages, over one row or two.
+        private static unsafe void Halve(byte* top, byte* below, byte* target, int width, int rows)
+        {
+            int x = 0, bias = rows == 1 ? 0 : 1, flip = rows == 1 ? 1 : 3;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<ushort> biases = Vector256.Create((uint)((bias ^ flip) << 16 | bias)).AsUInt16();
+                for (; x + 32 <= width; x += 32)
+                {
+                    Vector256<ushort> a = Pairs(top + 2 * x), b = Pairs(top + 2 * x + 32);
+                    if (rows == 2)
+                    {
+                        a += Pairs(below + 2 * x);
+                        b += Pairs(below + 2 * x + 32);
+                    }
+                    Vector256.Narrow(a + biases >> rows, b + biases >> rows).Store(target + x);
+                }
+            }
+            for (; x < width; x++, bias ^= flip)
+            {
+                int sum = top[2 * x] + top[2 * x + 1];
+                if (rows == 2) sum += below[2 * x] + below[2 * x + 1];
+                target[x] = (byte)((sum + bias) >> rows);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector256<ushort> Pairs(byte* row)
+        {
+            Vector256<ushort> v = Vector256.Load(row).AsUInt16();
+            return (v & Vector256.Create((ushort)255)) + (v >> 8);
         }
         #endregion
 
@@ -179,35 +261,164 @@ namespace Arctis.Imaging
             int scale = quality < 50 ? 5000 / quality : 200 - quality * 2;
             ReadOnlySpan<byte> basic = BasicQuantisers;
             for (int i = 0; i < tableCount * 64; i++) tables[QuantAt + i] = Math.Clamp((basic[i] * scale + 50) / 100, 1, 255);
+
+            // libjpeg-turbo's reciprocals: (x + bias) * reciprocal >> 16, then * scale >> 16, rounds x / 8q to nearest
+            Span<ushort> dividers = MemoryMarshal.Cast<int, ushort>(tables.AsSpan(DividersAt, 2 * DividersLength));
+            for (int i = 0; i < tableCount * 64; i++)
+            {
+                int d = tables[QuantAt + i] << 3, shift = 16 + BitOperations.Log2((uint)d), bias = d >> 1;
+                int reciprocal = (1 << shift) / d, rest = (1 << shift) % d;
+                if (rest == 0)
+                {
+                    reciprocal >>= 1;
+                    shift--;
+                }
+                else if (rest <= bias) bias++;
+                else reciprocal++;
+                int at = (i >> 6) * 2 * DividersLength + (i & 63) + (i & 56);
+                for (int lane = 0; lane < 16; lane += 8)
+                {
+                    dividers[at + lane] = (ushort)bias;
+                    dividers[at + lane + 128] = (ushort)reciprocal;
+                    dividers[at + lane + 256] = (ushort)(1 << (32 - shift));
+                }
+            }
         }
 
-        // Every block in MCU order, coefficients quantised and in zig-zag order. Blocks past a component's edge are
-        // libjpeg's dummies: no AC, and the DC of the block before them.
-        private static void TransformAll(byte[] planes, short[] coefficients, int[] tables, ref Components comps, int count, int mcusX, int mcusY)
+        // One MCU row's blocks in MCU order, quantised: the nonzero coefficients in zig-zag order, and a bit for each. Blocks
+        // past a component's edge are libjpeg's dummies: no AC, and the DC of the block before them.
+        private static unsafe void TransformRow(byte* planes, short* blocks, ulong* masks, int[] tables, ref Components comps, int count, int mcuBlocks, int mcusX, int mcuRow)
         {
             Span<int> ws = stackalloc int[64];
-            int k = 0;
-            for (int my = 0; my < mcusY; my++)
-                for (int mx = 0; mx < mcusX; mx++)
-                    for (int i = 0; i < count; i++)
-                    {
-                        ref Component c = ref comps[i];
-                        ReadOnlySpan<int> quant = tables.AsSpan(QuantAt + c.table * 64, 64);
-                        for (int by = 0; by < c.v; by++)
-                            for (int bx = 0; bx < c.h; bx++, k++)
+            short* natural = stackalloc short[2 * 64];
+            for (int i = 0; i < count; i++)
+            {
+                ref Component c = ref comps[i];
+                ReadOnlySpan<int> quant = tables.AsSpan(QuantAt + c.table * 64, 64);
+                for (int by = 0; by < c.v; by++)
+                {
+                    int first = c.firstBlock + by * c.h, blocksX = mcuRow * c.v + by < c.blocksY ? c.blocksX : 0, bx = 0;
+                    byte* plane = planes + c.planeStart + by * 8 * c.width;
+                    if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+                        fixed (int* dividers = tables)
+                            for (; bx < blocksX; bx += 2)
                             {
-                                Span<short> block = coefficients.AsSpan(k * 64, 64);
-                                int blockX = mx * c.h + bx, blockY = my * c.v + by;
-                                if (blockY >= c.blocksY || blockX >= c.blocksX)
-                                {
-                                    block.Clear();
-                                    block[0] = coefficients[(k - 1) * 64];
-                                    continue;
-                                }
-                                Fdct(planes.AsSpan(c.planeStart + blockY * 8 * c.width + blockX * 8), c.width, ws);
-                                Quantise(ws, quant, block);
+                                TransformPair(plane + bx * 8, c.width, (ushort*)(dividers + DividersAt + c.table * DividersLength), natural, out ulong left, out ulong right);
+                                int k = bx / c.h * mcuBlocks + first + bx % c.h, next = (bx + 1) / c.h * mcuBlocks + first + (bx + 1) % c.h;
+                                masks[k] = Order(natural, left, blocks + k * 64);
+                                if (bx + 1 < blocksX) masks[next] = Order(natural + 8, right, blocks + next * 64);
                             }
+                    for (; bx < blocksX; bx++)
+                    {
+                        Fdct(new ReadOnlySpan<byte>(plane + bx * 8, 7 * c.width + 8), c.width, ws);
+                        ulong nonzero = Quantise(ws, quant, natural);
+                        int k = bx / c.h * mcuBlocks + first + bx % c.h;
+                        masks[k] = Order(natural, nonzero, blocks + k * 64);
                     }
+                    for (bx = blocksX; bx < mcusX * c.h; bx++)
+                    {
+                        int k = bx / c.h * mcuBlocks + first + bx % c.h;
+                        masks[k] = 0;
+                        blocks[k * 64] = blocks[(k - 1) * 64];
+                    }
+                }
+            }
+        }
+
+        // Stores a block's nonzero coefficients, and its DC, at their zig-zag places; rows of natural are 16 apart.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe ulong Order(short* natural, ulong nonzero, short* block)
+        {
+            ref byte zigzag = ref MemoryMarshal.GetReference(ZigZag);
+            ulong mask = 0;
+            block[0] = natural[0];
+            for (; nonzero != 0; nonzero &= nonzero - 1)
+            {
+                int n = BitOperations.TrailingZeroCount(nonzero), z = Unsafe.Add(ref zigzag, n);
+                block[z] = natural[n + (n & 56)];
+                mask |= 1UL << z;
+            }
+            return mask;
+        }
+
+        // Fdct and Quantise for two blocks side by side, one in each 128-bit lane, in 16 bits as libjpeg-turbo does it.
+        private static unsafe void TransformPair(byte* samples, int stride, ushort* dividers, short* natural, out ulong left, out ulong right)
+        {
+            Vector256<short> centre = Vector256.Create((short)128);
+            Vector256<short> r0 = Avx2.ConvertToVector256Int16(samples) - centre, r1 = Avx2.ConvertToVector256Int16(samples + stride) - centre;
+            Vector256<short> r2 = Avx2.ConvertToVector256Int16(samples + 2 * stride) - centre, r3 = Avx2.ConvertToVector256Int16(samples + 3 * stride) - centre;
+            samples += 4 * stride;
+            Vector256<short> r4 = Avx2.ConvertToVector256Int16(samples) - centre, r5 = Avx2.ConvertToVector256Int16(samples + stride) - centre;
+            Vector256<short> r6 = Avx2.ConvertToVector256Int16(samples + 2 * stride) - centre, r7 = Avx2.ConvertToVector256Int16(samples + 3 * stride) - centre;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                // the lines a pass runs over become the lanes
+                Vector256<int> a0 = Avx2.UnpackLow(r0, r1).AsInt32(), a1 = Avx2.UnpackHigh(r0, r1).AsInt32(), a2 = Avx2.UnpackLow(r2, r3).AsInt32(), a3 = Avx2.UnpackHigh(r2, r3).AsInt32();
+                Vector256<int> a4 = Avx2.UnpackLow(r4, r5).AsInt32(), a5 = Avx2.UnpackHigh(r4, r5).AsInt32(), a6 = Avx2.UnpackLow(r6, r7).AsInt32(), a7 = Avx2.UnpackHigh(r6, r7).AsInt32();
+                Vector256<long> b0 = Avx2.UnpackLow(a0, a2).AsInt64(), b1 = Avx2.UnpackHigh(a0, a2).AsInt64(), b2 = Avx2.UnpackLow(a1, a3).AsInt64(), b3 = Avx2.UnpackHigh(a1, a3).AsInt64();
+                Vector256<long> b4 = Avx2.UnpackLow(a4, a6).AsInt64(), b5 = Avx2.UnpackHigh(a4, a6).AsInt64(), b6 = Avx2.UnpackLow(a5, a7).AsInt64(), b7 = Avx2.UnpackHigh(a5, a7).AsInt64();
+                r0 = Avx2.UnpackLow(b0, b4).AsInt16();
+                r1 = Avx2.UnpackHigh(b0, b4).AsInt16();
+                r2 = Avx2.UnpackLow(b1, b5).AsInt16();
+                r3 = Avx2.UnpackHigh(b1, b5).AsInt16();
+                r4 = Avx2.UnpackLow(b2, b6).AsInt16();
+                r5 = Avx2.UnpackHigh(b2, b6).AsInt16();
+                r6 = Avx2.UnpackLow(b3, b7).AsInt16();
+                r7 = Avx2.UnpackHigh(b3, b7).AsInt16();
+
+                Vector256<short> tmp0 = r0 + r7, tmp7 = r0 - r7, tmp1 = r1 + r6, tmp6 = r1 - r6, tmp2 = r2 + r5, tmp5 = r2 - r5, tmp3 = r3 + r4, tmp4 = r3 - r4;
+                Vector256<short> tmp10 = tmp0 + tmp3, tmp13 = tmp0 - tmp3, tmp11 = tmp1 + tmp2, tmp12 = tmp1 - tmp2;
+                if (pass == 0)
+                {
+                    r0 = tmp10 + tmp11 << Pass1Bits;
+                    r4 = tmp10 - tmp11 << Pass1Bits;
+                }
+                else
+                {
+                    r0 = tmp10 + tmp11 + Vector256.Create((short)2) >> Pass1Bits;
+                    r4 = tmp10 - tmp11 + Vector256.Create((short)2) >> Pass1Bits;
+                }
+
+                // Fdct's sums of products, gathered by their two inputs
+                int shift = pass == 0 ? ConstBits - Pass1Bits : ConstBits + Pass1Bits;
+                Vector256<int> round = Vector256.Create(1 << (shift - 1)), zero = Vector256<int>.Zero;
+                Vector128<int> by = Vector128.CreateScalar(shift);
+                r2 = Rotate(tmp12, tmp13, 4433, 10703, round, round, by);
+                r6 = Rotate(tmp12, tmp13, -10704, 4433, round, round, by);
+                Vector256<short> z3 = tmp4 + tmp6, z4 = tmp5 + tmp7;
+                Vector256<short> zLow = Avx2.UnpackLow(z3, z4), zHigh = Avx2.UnpackHigh(z3, z4);
+                Vector256<int> z3Low = Products(zLow, -6436, 9633) + round, z3High = Products(zHigh, -6436, 9633) + round;
+                Vector256<int> z4Low = Products(zLow, 9633, 6437) + round, z4High = Products(zHigh, 9633, 6437) + round;
+                r7 = Rotate(tmp4, tmp7, -4927, -7373, z3Low, z3High, by);
+                r1 = Rotate(tmp4, tmp7, -7373, 4926, z4Low, z4High, by);
+                r5 = Rotate(tmp5, tmp6, -4176, -20995, z4Low, z4High, by);
+                r3 = Rotate(tmp5, tmp6, -20995, 4177, z3Low, z3High, by);
+            }
+
+            Vector256<byte> n0 = Divide(r0, r1, dividers, natural), n1 = Divide(r2, r3, dividers + 32, natural + 32);
+            Vector256<byte> n2 = Divide(r4, r5, dividers + 64, natural + 64), n3 = Divide(r6, r7, dividers + 96, natural + 96);
+            uint m0 = ~n0.ExtractMostSignificantBits(), m1 = ~n1.ExtractMostSignificantBits(), m2 = ~n2.ExtractMostSignificantBits(), m3 = ~n3.ExtractMostSignificantBits();
+            left = m0 & 0xFFFF | m1 << 16 | (ulong)(m2 & 0xFFFF | m3 << 16) << 32;
+            right = m0 >> 16 | m1 & 0xFFFF0000 | (ulong)(m2 >> 16 | m3 & 0xFFFF0000) << 32;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<int> Products(Vector256<short> pairs, int first, int second) => Avx2.MultiplyAddAdjacent(pairs, Vector256.Create(second << 16 | first & 0xFFFF).AsInt16());
+
+        // (a * first + b * second + low or high) >> by
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<short> Rotate(Vector256<short> a, Vector256<short> b, int first, int second, Vector256<int> low, Vector256<int> high, Vector128<int> by) =>
+            Avx2.PackSignedSaturate(Avx2.ShiftRightArithmetic(Products(Avx2.UnpackLow(a, b), first, second) + low, by), Avx2.ShiftRightArithmetic(Products(Avx2.UnpackHigh(a, b), first, second) + high, by));
+
+        // Quantises two rows of both blocks and stores them; gives a byte for each coefficient, all ones where it is 0.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector256<byte> Divide(Vector256<short> r0, Vector256<short> r1, ushort* dividers, short* natural)
+        {
+            Vector256<ushort> a = Avx2.MultiplyHigh(Avx2.MultiplyHigh(Avx2.Abs(r0) + Vector256.Load(dividers), Vector256.Load(dividers + 128)), Vector256.Load(dividers + 256));
+            Vector256<ushort> b = Avx2.MultiplyHigh(Avx2.MultiplyHigh(Avx2.Abs(r1) + Vector256.Load(dividers + 16), Vector256.Load(dividers + 144)), Vector256.Load(dividers + 272));
+            Avx2.Sign(a.AsInt16(), r0).Store(natural);
+            Avx2.Sign(b.AsInt16(), r1).Store(natural + 16);
+            return Avx2.PackSignedSaturate(Vector256.Equals(a, Vector256<ushort>.Zero).AsInt16(), Vector256.Equals(b, Vector256<ushort>.Zero).AsInt16()).AsByte();
         }
 
         // libjpeg's jfdctint (islow): output scaled up by 8.
@@ -265,66 +476,135 @@ namespace Arctis.Imaging
 
         private static int Descale(int x, int n) => (x + (1 << (n - 1))) >> n;
 
-        // Rounds |x| / 8q to nearest, half away from zero, into zig-zag order.
-        private static void Quantise(ReadOnlySpan<int> ws, ReadOnlySpan<int> quant, Span<short> block)
+        // Rounds |x| / 8q to nearest, half away from zero, into rows 16 apart; gives a bit for each one that is not 0.
+        private static unsafe ulong Quantise(ReadOnlySpan<int> ws, ReadOnlySpan<int> quant, short* natural)
         {
-            ReadOnlySpan<byte> natural = Natural;
-            for (int z = 0; z < 64; z++)
+            ulong nonzero = 0;
+            for (int n = 0; n < 64; n++)
             {
-                int n = natural[z], d = quant[n] << 3, x = ws[n];
-                block[z] = (short)(x < 0 ? -((-x + (d >> 1)) / d) : (x + (d >> 1)) / d);
+                int d = quant[n] << 3, x = ws[n], q = (Math.Abs(x) + (d >> 1)) / d;
+                natural[n + (n & 56)] = (short)(x < 0 ? -q : q);
+                if (q != 0) nonzero |= 1UL << n;
             }
+            return nonzero;
         }
         #endregion
 
         #region entropy coding
-        // Walks the blocks in order: counts symbols into freq when it is given, writes them otherwise.
-        private static void Scan(short[] coefficients, ref Components comps, int count, int mcus, int[] tables, long[]? freq, ref Writer w)
+        // Counts the symbols WriteBlocks will write.
+        private static unsafe void CountSymbols(short* blocks, ulong* masks, ref Components comps, int count, int mcus, long[] freq)
         {
-            Span<int> pred = stackalloc int[3];
-            pred.Clear();
-            int k = 0;
-            for (int m = 0; m < mcus; m++)
+            int* predictions = stackalloc int[3] { 0, 0, 0 };
+            for (; mcus > 0; mcus--)
                 for (int i = 0; i < count; i++)
                 {
                     ref Component c = ref comps[i];
-                    int dc = 2 * c.table, ac = dc + 1;
-                    for (int b = c.h * c.v; b > 0; b--, k++)
+                    Span<long> dc = freq.AsSpan(2 * c.table * 257, 257), ac = freq.AsSpan((2 * c.table + 1) * 257, 257);
+                    for (int b = c.h * c.v; b > 0; b--, blocks += 64)
                     {
-                        ReadOnlySpan<short> block = coefficients.AsSpan(k * 64, 64);
-                        int diff = block[0] - pred[i];
-                        pred[i] = block[0];
-                        Symbol(dc, Length(diff), diff, tables, freq, ref w);
-                        int run = 0;
-                        for (int z = 1; z < 64; z++)
+                        dc[Length(blocks[0] - predictions[i])]++;
+                        predictions[i] = blocks[0];
+                        int last = 0;
+                        for (ulong rest = *masks++ & ~1UL; rest != 0; rest &= rest - 1)
                         {
-                            int v = block[z];
-                            if (v == 0)
-                            {
-                                run++;
-                                continue;
-                            }
-                            for (; run > 15; run -= 16) Symbol(ac, 0xF0, 0, tables, freq, ref w);
-                            int length = Length(v);
-                            Symbol(ac, (run << 4) | length, v, tables, freq, ref w);
-                            run = 0;
+                            int z = BitOperations.TrailingZeroCount(rest), run = z - last - 1;
+                            last = z;
+                            ac[0xF0] += run >> 4;
+                            ac[(run & 15) << 4 | Length(blocks[z])]++;
                         }
-                        if (run > 0) Symbol(ac, 0, 0, tables, freq, ref w);
+                        if (last != 63) ac[0]++;
                     }
                 }
         }
 
-        // A symbol's code, then the low (symbol & 15) bits of the value, one less when it is negative.
-        private static void Symbol(int table, int symbol, int value, int[] tables, long[]? freq, ref Writer w)
+        // Per symbol its code moved up past its extra bits, and the length of both.
+        private static void Entries(int[] tables, byte[] specs, int tableCount)
         {
-            if (freq != null)
+            for (int s = 0; s < tableCount; s++)
             {
-                freq[table * 257 + symbol]++;
+                Span<int> code = tables.AsSpan(CodeAt + s * 256, 256), size = tables.AsSpan(SizeAt + s * 256, 256), entries = tables.AsSpan(EntriesAt + s * 256, 256);
+                Codes(specs.AsSpan(s * SpecLength, SpecLength), code, size);
+                for (int symbol = 0; symbol < 256; symbol++) entries[symbol] = code[symbol] << (symbol & 15) | (size[symbol] + (symbol & 15)) << LengthShift;
+            }
+        }
+
+        // Writes blocks in order: a symbol is its code, then the low bits of the value, one less when it is negative.
+        private static unsafe void WriteBlocks(short* blocks, ulong* masks, ref Components comps, int count, int mcus, int[] tables, int* predictions, ref Writer w)
+        {
+            const int BlockBytes = 2 * 8 * 64;
+            ulong bits = w.bits;
+            int filled = w.count, at = w.at;
+            fixed (byte* chunk = w.chunk)
+            fixed (int* entries = &tables[EntriesAt])
+            {
+                for (; mcus > 0; mcus--)
+                    for (int i = 0; i < count; i++)
+                    {
+                        ref Component c = ref comps[i];
+                        uint* dc = (uint*)entries + 2 * c.table * 256, ac = dc + 256;
+                        for (int b = c.h * c.v; b > 0; b--, blocks += 64)
+                        {
+                            if (at + BlockBytes > w.chunk.Length)
+                            {
+                                w.at = at;
+                                w.Flush();
+                                at = 0;
+                            }
+                            int v = blocks[0] - predictions[i], negative = v >> 31, size = 32 - BitOperations.LeadingZeroCount((uint)((v ^ negative) - negative));
+                            predictions[i] = blocks[0];
+                            uint e = dc[size];
+                            Put(e & (1 << LengthShift) - 1 | (uint)(v + negative & (1 << size) - 1), (int)(e >> LengthShift), ref bits, ref filled, chunk, ref at);
+                            int last = 0;
+                            for (ulong rest = *masks++ & ~1UL; rest != 0; rest &= rest - 1)
+                            {
+                                int z = BitOperations.TrailingZeroCount(rest), run = z - last - 1;
+                                last = z;
+                                for (; run > 15; run -= 16) Put(ac[0xF0] & (1 << LengthShift) - 1, (int)(ac[0xF0] >> LengthShift), ref bits, ref filled, chunk, ref at);
+                                v = blocks[z];
+                                negative = v >> 31;
+                                size = 32 - BitOperations.LeadingZeroCount((uint)((v ^ negative) - negative));
+                                e = ac[run << 4 | size];
+                                Put(e & (1 << LengthShift) - 1 | (uint)(v + negative & (1 << size) - 1), (int)(e >> LengthShift), ref bits, ref filled, chunk, ref at);
+                            }
+                            if (last != 63) Put(ac[0] & (1 << LengthShift) - 1, (int)(ac[0] >> LengthShift), ref bits, ref filled, chunk, ref at);
+                        }
+                    }
+            }
+            w.at = at;
+            w.bits = bits;
+            w.count = filled;
+            w.Put(0, 0);
+        }
+
+        // Adds up to 32 bits to fewer than 32, and writes 4 bytes once there are as many.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void Put(uint value, int length, ref ulong bits, ref int filled, byte* chunk, ref int at)
+        {
+            bits = bits << length | value;
+            filled += length;
+            if (filled < 32) return;
+            filled -= 32;
+            uint four = (uint)(bits >> filled);
+            if ((~four - 0x01010101u & four & 0x80808080u) != 0)
+            {
+                at += PutStuffed(four, chunk + at);
                 return;
             }
-            w.Put(tables[CodeAt + table * 256 + symbol], tables[SizeAt + table * 256 + symbol]);
-            int extra = symbol & 15;
-            if (extra != 0) w.Put((value < 0 ? value - 1 : value) & ((1 << extra) - 1), extra);
+            Unsafe.WriteUnaligned(chunk + at, BitConverter.IsLittleEndian ? BinaryPrimitives.ReverseEndianness(four) : four);
+            at += 4;
+        }
+
+        // Four bytes, a 0 after each 0xFF.
+        private static unsafe int PutStuffed(uint four, byte* target)
+        {
+            int n = 0;
+            for (int shift = 24; shift >= 0; shift -= 8)
+            {
+                byte b = (byte)(four >> shift);
+                target[n++] = b;
+                if (b == 0xFF) target[n++] = 0;
+            }
+            return n;
         }
 
         private static int Length(int v) => v == 0 ? 0 : 32 - BitOperations.LeadingZeroCount((uint)Math.Abs(v));
@@ -342,29 +622,31 @@ namespace Arctis.Imaging
         {
             Span<int> codeSize = tables.AsSpan(CodeSizeAt, 257), others = tables.AsSpan(OthersAt, 257), bits = tables.AsSpan(BitsAt, 257);
             codeSize.Clear();
-            bits.Clear();
             others.Fill(-1);
             freq[256] = 1;
+            // the symbols still to merge, in order; the later of two equal counts is the smaller
+            Span<int> live = bits;
+            int left = 0;
+            for (int i = 0; i <= 256; i++)
+                if (freq[i] != 0) live[left++] = i;
             while (true)
             {
-                int c1 = -1, c2 = -1;
-                long v = 1000000000L;
-                for (int i = 0; i <= 256; i++)
-                    if (freq[i] != 0 && freq[i] <= v)
+                int c1 = -1, c2 = -1, second = 0, first = 0;
+                long v1 = 1000000000L, v2 = v1;
+                for (int i = 0; i < left; i++)
+                {
+                    long f = freq[live[i]];
+                    if (f <= v1)
                     {
-                        v = freq[i];
-                        c1 = i;
+                        (v2, c2, second) = (v1, c1, first);
+                        (v1, c1, first) = (f, live[i], i);
                     }
-                v = 1000000000L;
-                for (int i = 0; i <= 256; i++)
-                    if (freq[i] != 0 && freq[i] <= v && i != c1)
-                    {
-                        v = freq[i];
-                        c2 = i;
-                    }
+                    else if (f <= v2) (v2, c2, second) = (f, live[i], i);
+                }
                 if (c2 < 0) break;
                 freq[c1] += freq[c2];
-                freq[c2] = 0;
+                left--;
+                live.Slice(second + 1, left - second).CopyTo(live.Slice(second));
                 codeSize[c1]++;
                 while (others[c1] >= 0)
                 {
@@ -380,6 +662,7 @@ namespace Arctis.Imaging
                 }
             }
 
+            bits.Clear();
             int symbols = 0;
             for (int i = 0; i <= 256; i++)
             {
@@ -476,9 +759,9 @@ namespace Arctis.Imaging
         private ref struct Writer
         {
             private readonly Stream output;
-            private readonly byte[] chunk;
-            private int at, count;
-            private ulong bits;
+            public readonly byte[] chunk;
+            public int at, count;
+            public ulong bits;
 
             public Writer(Stream output, byte[] chunk)
             {

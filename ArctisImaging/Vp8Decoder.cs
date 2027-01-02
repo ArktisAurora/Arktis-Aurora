@@ -3,6 +3,10 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 
 namespace Arctis.Imaging
 {
@@ -15,6 +19,9 @@ namespace Arctis.Imaging
         private const int DcNoTop = 10, DcNoLeft = 11, DcNoTopLeft = 12;
         private const int TypeI16Ac = 0, TypeY2 = 1, TypeChroma = 2, TypeI4 = 3;
         private const int ProbaCount = 4 * 8 * 3 * 11;
+
+        // rows of the sample window, the ones kept from the macroblock row above first, and the spare samples beside each row
+        private const int LumaKept = 8, ChromaKept = 4, LumaRows = LumaKept + 16, ChromaRows = ChromaKept + 8, Margin = 32;
 
         private static ReadOnlySpan<byte> DcTable => new byte[]
         {
@@ -34,8 +41,13 @@ namespace Arctis.Imaging
 
         private static ReadOnlySpan<byte> Zigzag => new byte[] { 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
 
-        // the band of each coefficient position, with a sentinel for the position past the last
-        private static ReadOnlySpan<byte> Bands => new byte[] { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
+        // where the band of each coefficient position starts in its type's probabilities, with a sentinel past the last
+        private static ReadOnlySpan<byte> Bands => new byte[] { 0, 33, 66, 99, 198, 132, 165, 198, 198, 198, 198, 198, 198, 198, 198, 231, 0 };
+        private const int TypeSize = 8 * 3 * 11;
+
+        // the non-zero flags above and left of each block: Y2, 16 luma, 4 u, 4 v
+        private static ReadOnlySpan<byte> AboveAt => new byte[] { 8, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7 };
+        private static ReadOnlySpan<byte> LeftAt => new byte[] { 8, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7 };
 
         // extra-bit probabilities of the DCT_CAT3..6 tokens, one run each
         private static ReadOnlySpan<byte> CatProbas => new byte[] { 173, 148, 140, 176, 155, 140, 135, 180, 157, 141, 134, 130, 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129 };
@@ -174,7 +186,8 @@ namespace Arctis.Imaging
                 Load(data);
             }
 
-            private void Load(ReadOnlySpan<byte> data)
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public void Load(ReadOnlySpan<byte> data)
             {
                 if (pos + 8 <= end)
                 {
@@ -198,23 +211,15 @@ namespace Arctis.Imaging
 
             public int GetBit(ReadOnlySpan<byte> data, int prob)
             {
-                uint r = range;
                 if (bits < 0) Load(data);
-                int p = bits;
-                uint split = r * (uint)prob >> 8;
-                int bit = 0;
-                if ((uint)(value >> p) > split)
-                {
-                    r -= split;
-                    value -= (ulong)(split + 1) << p;
-                    bit = 1;
-                }
-                else r = split + 1;
-                int shift = 7 ^ BitOperations.Log2(r);
-                r <<= shift;
+                uint split = range * (uint)prob >> 8;
+                int one = (int)(split - (uint)(value >> bits)) >> 31;
+                uint r = split + 1 + ((uint)one & (range - 2 * split - 1));
+                value -= (ulong)(split + 1 & (uint)one) << bits;
+                int shift = BitOperations.LeadingZeroCount(r) - 24;
                 bits -= shift;
-                range = r - 1;
-                return bit;
+                range = (r << shift) - 1;
+                return -one;
             }
 
             public int GetValue(ReadOnlySpan<byte> data, int count)
@@ -231,9 +236,21 @@ namespace Arctis.Imaging
             }
         }
 
-        // Decodes a VP8 key frame of the given size into RGBA8 rows at the pitch, alpha opaque.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        internal static void Decode(ReadOnlySpan<byte> data, int width, int height, Span<byte> rgba, int pitch)
+        // One macroblock row of samples under the last rows of the one above, which still wait for its filter and for the
+        // chroma below them. The samples above a macroblock are kept apart, as prediction reads them unfiltered.
+        private unsafe struct Window
+        {
+            public byte* y, u, v, yTop, uTop, vTop;
+            public nint ys, cs;
+
+            // two rows of full-width u, two of v, a row of RGBA8 pixels, and the filter settings of each macroblock
+            public byte* lines, pixels;
+            public FilterInfo* filters;
+        }
+
+        // Decodes a VP8 key frame of the given size into rows of the layout at the pitch. alpha holds a byte per pixel, or
+        // nothing for an opaque image.
+        internal static unsafe void Decode(ReadOnlySpan<byte> data, int width, int height, ReadOnlySpan<byte> alpha, Span<byte> destination, int pitch, PixelLayout layout)
         {
             if (data.Length < 10) throw new ImageFormatException("WebP lossy frame header is truncated");
             uint tag = data[0] | (uint)data[1] << 8 | (uint)data[2] << 16;
@@ -247,15 +264,12 @@ namespace Arctis.Imaging
             if (part0 > data.Length - 10) throw new ImageFormatException("WebP lossy first partition is longer than the chunk");
 
             int mbw = (width + 15) >> 4, mbh = (height + 15) >> 4;
-            int ys = mbw * 16 + 5, cs = mbw * 8 + 1;
+            int ys = mbw * 16 + 2 * Margin, cs = mbw * 8 + 2 * Margin;
             byte[] probas = ArrayPool<byte>.Shared.Rent(ProbaCount);
-            byte[] yPlane = ArrayPool<byte>.Shared.Rent(ys * (mbh * 16 + 1));
-            byte[] uPlane = ArrayPool<byte>.Shared.Rent(cs * (mbh * 8 + 1));
-            byte[] vPlane = ArrayPool<byte>.Shared.Rent(cs * (mbh * 8 + 1));
+            byte[] samples = ArrayPool<byte>.Shared.Rent(ys * (LumaRows + 11) + cs * (2 * ChromaRows + 2));
             byte[] intraTop = ArrayPool<byte>.Shared.Rent(mbw * 4);
             byte[] nzTop = ArrayPool<byte>.Shared.Rent(mbw * 9);
-            short[] coeffs = ArrayPool<short>.Shared.Rent(384);
-            FilterInfo[] filters = ArrayPool<FilterInfo>.Shared.Rent(mbw * mbh);
+            fixed (byte* start = samples, proba = probas, nzRow = nzTop)
             try
             {
                 Span<BoolDecoder> parts = stackalloc BoolDecoder[9];
@@ -265,29 +279,25 @@ namespace Arctis.Imaging
                 br.Init(data, 10, part0);
                 Header hdr = ReadHeader(data, ref br, parts, 10 + part0, quants, strengths, probas);
 
-                // planes with a top border row of 127, a left border column of 129 and four spare columns on the right
-                yPlane.AsSpan(0, ys).Fill(127);
-                uPlane.AsSpan(0, cs).Fill(127);
-                vPlane.AsSpan(0, cs).Fill(127);
-                for (int y = 1; y <= mbh * 16; y++) yPlane[y * ys] = 129;
-                for (int y = 1; y <= mbh * 8; y++)
-                {
-                    uPlane[y * cs] = 129;
-                    vPlane[y * cs] = 129;
-                }
                 Array.Clear(intraTop, 0, mbw * 4);
                 Array.Clear(nzTop, 0, mbw * 9);
 
                 Span<byte> intraLeft = stackalloc byte[4];
-                Span<byte> nzLeft = stackalloc byte[9];
+                byte* nzLeft = stackalloc byte[9];
                 Span<byte> modes = stackalloc byte[16];
-                Span<byte> codes = stackalloc byte[24];
-                Span<short> dc = stackalloc short[16];
+                byte* codes = stackalloc byte[24];
+                short* coeffs = stackalloc short[400];
+
+                // samples above the picture are 127, those left of it 129
+                Window window = Layout(start, ys, cs);
+                new Span<byte>(window.yTop - Margin, ys + 2 * cs).Fill(127);
                 for (int mby = 0; mby < mbh; mby++)
                 {
                     ref BoolDecoder tokens = ref parts[mby & hdr.partitionMask];
                     intraLeft.Clear();
-                    nzLeft.Clear();
+                    new Span<byte>(nzLeft, 9).Clear();
+                    for (int y = 0; y < 16; y++) window.y[(LumaKept + y) * ys - 1] = 129;
+                    for (int y = 0; y < 8; y++) window.u[(ChromaKept + y) * cs - 1] = window.v[(ChromaKept + y) * cs - 1] = 129;
                     for (int mbx = 0; mbx < mbw; mbx++)
                     {
                         // modes, from the first partition
@@ -304,64 +314,68 @@ namespace Arctis.Imaging
                             top.Fill((byte)ymode);
                             intraLeft.Fill((byte)ymode);
                         }
-                        else
-                        {
-                            for (int y = 0; y < 4; y++)
-                            {
-                                int ymode = intraLeft[y];
-                                for (int x = 0; x < 4; x++)
-                                {
-                                    ReadOnlySpan<byte> prob = ModeProbas.Slice((top[x] * 10 + ymode) * 9, 9);
-                                    int i = ModeTree[br.GetBit(data, prob[0])];
-                                    while (i > 0) i = ModeTree[2 * i + br.GetBit(data, prob[i])];
-                                    ymode = -i;
-                                    top[x] = (byte)ymode;
-                                }
-                                top.CopyTo(modes.Slice(y * 4));
-                                intraLeft[y] = (byte)ymode;
-                            }
-                        }
+                        else ReadModes(data, ref br, top, intraLeft, modes);
                         int uvMode = br.GetBit(data, 142) == 0 ? DcPred : br.GetBit(data, 114) == 0 ? VePred : br.GetBit(data, 183) == 1 ? TmPred : HePred;
 
                         // coefficients, from this row's token partition
-                        Span<byte> nzAbove = nzTop.AsSpan(mbx * 9, 9);
+                        byte* nzAbove = nzRow + mbx * 9;
                         bool nonZero = false;
-                        if (!skip) nonZero = ReadResiduals(data, ref tokens, probas, quants[segment], i4x4, nzAbove, nzLeft, coeffs, codes, dc);
+                        if (!skip) nonZero = ReadResiduals(data, ref tokens, proba, quants[segment], i4x4, nzAbove, nzLeft, coeffs, codes);
                         else
                         {
-                            nzAbove.Slice(0, 8).Clear();
-                            nzLeft.Slice(0, 8).Clear();
+                            *(ulong*)nzAbove = *(ulong*)nzLeft = 0;
                             if (!i4x4) nzAbove[8] = nzLeft[8] = 0;
-                            codes.Clear();
                         }
                         if (tokens.eof) throw new ImageFormatException("WebP lossy token partition ends early");
                         if (hdr.filterType > 0)
                         {
                             FilterInfo f = strengths[segment * 2 + (i4x4 ? 1 : 0)];
                             f.inner |= nonZero;
-                            filters[mby * mbw + mbx] = f;
+                            window.filters[mbx] = f;
                         }
-
-                        Reconstruct(yPlane, uPlane, vPlane, ys, cs, mbx, mby, mbw, i4x4, modes, uvMode, coeffs, codes);
+                        Reconstruct(window, mbx, mby, mbw, i4x4, modes, uvMode, coeffs, codes, nonZero);
                     }
                     if (br.eof) throw new ImageFormatException("WebP lossy first partition ends early");
-                }
 
-                if (hdr.filterType > 0) Filter(yPlane, uPlane, vPlane, ys, cs, mbw, mbh, hdr.filterType == 1, filters);
-                Upsample(yPlane, uPlane, vPlane, ys, cs, width, height, rgba, pitch);
+                    // keep the last rows, unfiltered for prediction and then filtered for the next macroblock row
+                    Copy(window.y + (LumaRows - 1) * ys, window.yTop, mbw * 16);
+                    Copy(window.u + (ChromaRows - 1) * cs, window.uTop, mbw * 8);
+                    Copy(window.v + (ChromaRows - 1) * cs, window.vTop, mbw * 8);
+                    window.yTop[-1] = window.uTop[-1] = window.vTop[-1] = 129;
+                    if (hdr.filterType > 0) FilterRow(window, mby > 0, hdr.filterType == 1, mbw);
+                    WriteRows(window, mby, mby == mbh - 1, width, height, alpha, destination, pitch, layout);
+                    Copy(window.y + 16 * ys, window.y, LumaKept * ys - Margin);
+                    Copy(window.u + 8 * cs, window.u, ChromaKept * cs - Margin);
+                    Copy(window.v + 8 * cs, window.v, ChromaKept * cs - Margin);
+                }
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(probas);
-                ArrayPool<byte>.Shared.Return(yPlane);
-                ArrayPool<byte>.Shared.Return(uPlane);
-                ArrayPool<byte>.Shared.Return(vPlane);
+                ArrayPool<byte>.Shared.Return(samples);
                 ArrayPool<byte>.Shared.Return(intraTop);
                 ArrayPool<byte>.Shared.Return(nzTop);
-                ArrayPool<short>.Shared.Return(coeffs);
-                ArrayPool<FilterInfo>.Shared.Return(filters);
             }
         }
+
+        private static unsafe Window Layout(byte* start, int ys, int cs)
+        {
+            Window w = default;
+            w.ys = ys;
+            w.cs = cs;
+            w.y = start + Margin;
+            w.u = w.y + LumaRows * ys;
+            w.v = w.u + ChromaRows * cs;
+            w.yTop = w.v + ChromaRows * cs;
+            w.uTop = w.yTop + ys;
+            w.vTop = w.uTop + cs;
+            w.lines = w.vTop + cs;
+            w.pixels = w.lines + 4 * ys;
+            w.filters = (FilterInfo*)(w.pixels + 4 * ys);
+            return w;
+        }
+
+        private static unsafe void Copy(byte* from, byte* to, int count) => new ReadOnlySpan<byte>(from, count).CopyTo(new Span<byte>(to, count));
 
         #region frame header
         // Segment, filter, partition, quantiser and probability headers, in stream order.
@@ -497,113 +511,250 @@ namespace Arctis.Imaging
         private static int Clip(int v, int max) => v < 0 ? 0 : v > max ? max : v;
         #endregion
 
-        #region coefficients
-        // Reads one macroblock's coefficients and records per block whether it needs a full transform (2), the DC only
-        // (1) or nothing (0); true when any block is non-zero.
-        private static bool ReadResiduals(ReadOnlySpan<byte> data, ref BoolDecoder br, byte[] probas, in Quant q, bool i4x4, Span<byte> nzAbove,
-            Span<byte> nzLeft, short[] coeffs, Span<byte> codes, Span<short> dc)
+        #region modes and coefficients
+        // Reads the 16 modes of a macroblock predicted in 4x4 blocks.
+        private static void ReadModes(ReadOnlySpan<byte> data, ref BoolDecoder br, Span<byte> top, Span<byte> left, Span<byte> modes)
         {
-            Array.Clear(coeffs, 0, 384);
-            int first, type;
-            if (!i4x4)
+            ref byte probas = ref MemoryMarshal.GetReference(ModeProbas);
+            ref sbyte tree = ref MemoryMarshal.GetReference(ModeTree);
+            TokenReader r = new TokenReader(br);
+            for (int n = 0; n < 16; n++)
             {
-                dc.Clear();
-                int nz = ReadCoeffs(data, ref br, probas, TypeY2, nzAbove[8] + nzLeft[8], q.y2Dc, q.y2Ac, 0, dc);
-                nzAbove[8] = nzLeft[8] = (byte)(nz > 0 ? 1 : 0);
-                if (nz > 1) InverseWht(dc, coeffs);
-                else
+                ref byte above = ref top[n & 3], before = ref left[n >> 2];
+                ref byte prob = ref Unsafe.Add(ref probas, (above * 10 + before) * 9);
+                int i = 0;
+                do
                 {
-                    short dc0 = (short)((dc[0] + 3) >> 3);
-                    for (int i = 0; i < 256; i += 16) coeffs[i] = dc0;
-                }
-                first = 1;
-                type = TypeI16Ac;
-            }
-            else
-            {
-                first = 0;
-                type = TypeI4;
-            }
-
-            bool nonZero = false;
-            for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++)
-                {
-                    int n = y * 4 + x;
-                    Span<short> block = coeffs.AsSpan(n * 16, 16);
-                    int nz = ReadCoeffs(data, ref br, probas, type, nzLeft[y] + nzAbove[x], q.y1Dc, q.y1Ac, first, block);
-                    nzLeft[y] = nzAbove[x] = (byte)(nz > first ? 1 : 0);
-                    codes[n] = (byte)(nz > 1 ? 2 : block[0] != 0 ? 1 : 0);
-                    nonZero |= codes[n] != 0;
-                }
-            for (int ch = 0; ch < 2; ch++)
-                for (int y = 0; y < 2; y++)
-                    for (int x = 0; x < 2; x++)
+                    if (r.IsOne(ref br, data, Unsafe.Add(ref prob, i)))
                     {
-                        int n = 16 + ch * 4 + y * 2 + x;
-                        Span<short> block = coeffs.AsSpan(n * 16, 16);
-                        int nz = ReadCoeffs(data, ref br, probas, TypeChroma, nzLeft[4 + ch * 2 + y] + nzAbove[4 + ch * 2 + x], q.uvDc, q.uvAc, 0, block);
-                        nzLeft[4 + ch * 2 + y] = nzAbove[4 + ch * 2 + x] = (byte)(nz > 0 ? 1 : 0);
-                        codes[n] = (byte)(nz > 1 ? 2 : block[0] != 0 ? 1 : 0);
-                        nonZero |= codes[n] != 0;
+                        r.One();
+                        i = Unsafe.Add(ref tree, 2 * i + 1);
                     }
-            return nonZero;
+                    else
+                    {
+                        r.Zero();
+                        i = Unsafe.Add(ref tree, 2 * i);
+                    }
+                }
+                while (i > 0);
+                modes[n] = above = before = (byte)-i;
+            }
+            r.Keep(ref br);
         }
 
-        // Reads one block's tokens from position n into dequantised zigzag order; returns one past the last non-zero.
-        private static int ReadCoeffs(ReadOnlySpan<byte> data, ref BoolDecoder br, byte[] probas, int type, int ctx, int dcq, int acq, int n, Span<short> output)
+        // A boolean decoder held in registers. A caller branches on IsOne, then takes that side of the split.
+        private struct TokenReader
         {
-            ReadOnlySpan<byte> bands = Bands, zigzag = Zigzag;
-            int p = ((type * 8 + bands[n]) * 3 + ctx) * 11;
-            for (; n < 16; n++)
+            public ulong value;
+            public int bits;
+            public uint range, split;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TokenReader(in BoolDecoder br)
             {
-                if (br.GetBit(data, probas[p]) == 0) return n;
-                while (br.GetBit(data, probas[p + 1]) == 0)
+                value = br.value;
+                bits = br.bits;
+                range = br.range;
+                split = 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Keep(ref BoolDecoder br)
+            {
+                br.value = value;
+                br.bits = bits;
+                br.range = range;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool IsOne(ref BoolDecoder br, ReadOnlySpan<byte> data, uint prob)
+            {
+                if (bits < 0) Load(ref br, data);
+                split = range * prob >> 8;
+                return (uint)(value >> bits) > split;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private void Load(ref BoolDecoder br, ReadOnlySpan<byte> data)
+            {
+                br.value = value;
+                br.bits = bits;
+                br.Load(data);
+                value = br.value;
+                bits = br.bits;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Zero()
+            {
+                uint r = split + 1;
+                int shift = BitOperations.LeadingZeroCount(r) - 24;
+                range = (r << shift) - 1;
+                bits -= shift;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void One()
+            {
+                value -= (ulong)(split + 1) << bits;
+                uint r = range - split;
+                int shift = BitOperations.LeadingZeroCount(r) - 24;
+                range = (r << shift) - 1;
+                bits -= shift;
+            }
+
+            // A bit as a number, without a branch on it.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int GetBit(ref BoolDecoder br, ReadOnlySpan<byte> data, uint prob)
+            {
+                if (bits < 0) Load(ref br, data);
+                uint s = range * prob >> 8;
+                int one = (int)(s - (uint)(value >> bits)) >> 31;
+                uint r = s + 1 + ((uint)one & (range - 2 * s - 1));
+                value -= (ulong)(s + 1 & (uint)one) << bits;
+                int shift = BitOperations.LeadingZeroCount(r) - 24;
+                range = (r << shift) - 1;
+                bits -= shift;
+                return -one;
+            }
+
+            // v or -v by an even-odds bit, which always shifts by one.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Signed(ref BoolDecoder br, ReadOnlySpan<byte> data, int v)
+            {
+                if (bits < 0) Load(ref br, data);
+                uint s = range >> 1;
+                int one = (int)(s - (uint)(value >> bits)) >> 31;
+                value -= (ulong)(s + 1 & (uint)one) << bits;
+                range = range + (uint)one | 1;
+                bits--;
+                return (v ^ one) - one;
+            }
+        }
+
+        // Reads one macroblock's coefficients, dequantised, the Y2 block's first and then the 24 others. Records per block
+        // whether it needs a full transform (2), the DC only (1) or nothing (0); true when any block is non-zero.
+        private static unsafe bool ReadResiduals(ReadOnlySpan<byte> data, ref BoolDecoder br, byte* probas, in Quant q, bool i4x4, byte* nzAbove, byte* nzLeft, short* coeffs,
+            byte* codes)
+        {
+            new Span<short>(coeffs, 400).Clear();
+            byte* tree = probas + (i4x4 ? TypeI4 : TypeY2) * TypeSize;
+            int first = 0, dcq = i4x4 ? q.y1Dc : q.y2Dc, acq = i4x4 ? q.y1Ac : q.y2Ac, any = 0;
+            for (int b = i4x4 ? 1 : 0; b < 25; b++)
+            {
+                if (b == 17)
                 {
-                    if (++n == 16) return 16;
-                    p = (type * 8 + bands[n]) * 33;
+                    tree = probas + TypeChroma * TypeSize;
+                    first = 0;
+                    dcq = q.uvDc;
+                    acq = q.uvAc;
                 }
-                int next = (type * 8 + bands[n + 1]) * 33, v;
-                if (br.GetBit(data, probas[p + 2]) == 0)
+                byte* above = nzAbove + AboveAt[b], left = nzLeft + LeftAt[b];
+                short* block = coeffs + b * 16;
+                int n = first;
+                byte* p = tree + Bands[first] + (*above + *left) * 11;
+                if (br.GetBit(data, p[0]) != 0) n = ReadTokens(data, ref br, tree, p, first, dcq, acq, block);
+                *above = *left = (byte)(n > first ? 1 : 0);
+                if (b == 0)
                 {
-                    v = 1;
-                    p = next + 11;
+                    if (n > 1) InverseWht(coeffs, coeffs + 16);
+                    else
+                    {
+                        short dc = (short)((coeffs[0] + 3) >> 3);
+                        for (int i = 16; i < 272; i += 16) coeffs[i] = dc;
+                    }
+                    tree = probas + TypeI16Ac * TypeSize;
+                    first = 1;
+                    dcq = q.y1Dc;
+                    acq = q.y1Ac;
+                    continue;
+                }
+                int code = n > 1 ? 2 : block[0] != 0 ? 1 : 0;
+                codes[b - 1] = (byte)code;
+                any |= code;
+            }
+            return any != 0;
+        }
+
+        // Reads the tokens of a block that is not empty, from position n, into dequantised coefficients; returns one past the
+        // last non-zero. p is the position's probabilities.
+        private static unsafe int ReadTokens(ReadOnlySpan<byte> data, ref BoolDecoder br, byte* tree, byte* p, int n, int dcq, int acq, short* block)
+        {
+            ref byte bands = ref MemoryMarshal.GetReference(Bands), zigzag = ref MemoryMarshal.GetReference(Zigzag);
+            TokenReader r = new TokenReader(br);
+            while (true)
+            {
+                while (!r.IsOne(ref br, data, p[1]))
+                {
+                    r.Zero();
+                    if (++n == 16) goto done;
+                    p = tree + Unsafe.Add(ref bands, n);
+                }
+                r.One();
+                int v = 1;
+                if (!r.IsOne(ref br, data, p[2]))
+                {
+                    r.Zero();
+                    p = tree + Unsafe.Add(ref bands, n + 1) + 11;
                 }
                 else
                 {
-                    v = ReadLargeValue(data, ref br, probas, p);
-                    p = next + 22;
+                    // the token tree past ONE, then the extra bits
+                    r.One();
+                    if (!r.IsOne(ref br, data, p[3]))
+                    {
+                        r.Zero();
+                        v = 2;
+                        if (r.IsOne(ref br, data, p[4]))
+                        {
+                            r.One();
+                            v = 3 + r.GetBit(ref br, data, p[5]);
+                        }
+                        else r.Zero();
+                    }
+                    else
+                    {
+                        r.One();
+                        if (!r.IsOne(ref br, data, p[6]))
+                        {
+                            r.Zero();
+                            if (!r.IsOne(ref br, data, p[7]))
+                            {
+                                r.Zero();
+                                v = 5 + r.GetBit(ref br, data, 159);
+                            }
+                            else
+                            {
+                                r.One();
+                                v = 7 + 2 * r.GetBit(ref br, data, 165);
+                                v += r.GetBit(ref br, data, 145);
+                            }
+                        }
+                        else
+                        {
+                            r.One();
+                            int high = r.GetBit(ref br, data, p[8]);
+                            int cat = 2 * high + r.GetBit(ref br, data, p[9 + high]);
+                            v = 0;
+                            for (int i = CatStarts[cat]; i < CatStarts[cat + 1]; i++) v += v + r.GetBit(ref br, data, CatProbas[i]);
+                            v += 3 + (8 << cat);
+                        }
+                    }
+                    p = tree + Unsafe.Add(ref bands, n + 1) + 22;
                 }
-                if (br.GetBit(data, 0x80) == 1) v = -v;
-                output[zigzag[n]] = (short)(v * (n > 0 ? acq : dcq));
+                block[Unsafe.Add(ref zigzag, n)] = (short)(r.Signed(ref br, data, v) * (n > 0 ? acq : dcq));
+                if (++n == 16) goto done;
+                if (!r.IsOne(ref br, data, p[0])) break;
+                r.One();
             }
-            return 16;
-        }
-
-        // A coefficient of 2 or more: the token tree past ONE, then the DCT_CAT extra bits.
-        private static int ReadLargeValue(ReadOnlySpan<byte> data, ref BoolDecoder br, byte[] probas, int p)
-        {
-            if (br.GetBit(data, probas[p + 3]) == 0)
-            {
-                if (br.GetBit(data, probas[p + 4]) == 0) return 2;
-                return 3 + br.GetBit(data, probas[p + 5]);
-            }
-            if (br.GetBit(data, probas[p + 6]) == 0)
-            {
-                if (br.GetBit(data, probas[p + 7]) == 0) return 5 + br.GetBit(data, 159);
-                int v = 7 + 2 * br.GetBit(data, 165);
-                return v + br.GetBit(data, 145);
-            }
-            int bit1 = br.GetBit(data, probas[p + 8]);
-            int cat = 2 * bit1 + br.GetBit(data, probas[p + 9 + bit1]);
-            ReadOnlySpan<byte> tab = CatProbas.Slice(CatStarts[cat], CatStarts[cat + 1] - CatStarts[cat]);
-            int extra = 0;
-            for (int i = 0; i < tab.Length; i++) extra += extra + br.GetBit(data, tab[i]);
-            return extra + 3 + (8 << cat);
+            r.Zero();
+        done:
+            r.Keep(ref br);
+            return n;
         }
 
         // Inverse Walsh-Hadamard of the Y2 block into the DC of each of the 16 luma blocks.
-        private static void InverseWht(ReadOnlySpan<short> input, short[] coeffs)
+        private static unsafe void InverseWht(short* input, short* coeffs)
         {
             Span<int> tmp = stackalloc int[16];
             for (int i = 0; i < 4; i++)
@@ -629,39 +780,41 @@ namespace Arctis.Imaging
         #endregion
 
         #region reconstruction
-        // Predicts one macroblock into the planes and adds its residuals.
-        private static void Reconstruct(byte[] yPlane, byte[] uPlane, byte[] vPlane, int ys, int cs, int mbx, int mby, int mbw, bool i4x4,
-            ReadOnlySpan<byte> modes, int uvMode, short[] coeffs, ReadOnlySpan<byte> codes)
+        // Predicts one macroblock into the window and adds its residuals.
+        private static unsafe void Reconstruct(in Window w, int mbx, int mby, int mbw, bool i4x4, ReadOnlySpan<byte> modes, int uvMode, short* coeffs, byte* codes, bool nonZero)
         {
-            int yAt = (mby * 16 + 1) * ys + mbx * 16 + 1;
+            nint ys = w.ys, cs = w.cs;
+            byte* y = w.y + LumaKept * ys + mbx * 16, top = w.yTop + mbx * 16;
             if (i4x4)
             {
-                // the top-right samples of the macroblock, repeated beside rows 3, 7 and 11 for the right column of blocks
-                int topRight = yAt - ys + 16;
-                if (mby > 0 && mbx == mbw - 1) yPlane.AsSpan(topRight, 4).Fill(yPlane[topRight - 1]);
-                for (int r = 4; r < 16; r += 4) yPlane.AsSpan(topRight, 4).CopyTo(yPlane.AsSpan(topRight + r * ys));
+                // the samples above and right of the macroblock, repeated beside rows 3, 7 and 11 for the right column of blocks
+                if (mby > 0 && mbx == mbw - 1) *(uint*)(top + 16) = top[15] * 0x01010101u;
+                for (int r = 3; r < 15; r += 4) *(uint*)(y + r * ys + 16) = *(uint*)(top + 16);
                 for (int n = 0; n < 16; n++)
                 {
-                    int at = yAt + (n >> 2) * 4 * ys + (n & 3) * 4;
-                    Predict4(yPlane, at, ys, modes[n]);
-                    AddResidual(coeffs.AsSpan(n * 16, 16), codes[n], yPlane, at, ys);
+                    byte* at = y + (n >> 2) * 4 * ys + (n & 3) * 4;
+                    Vector128<byte> block = Predict4(n < 4 ? top + n * 4 : at - ys, at, ys, modes[n]);
+                    if (nonZero && codes[n] != 0) block = AddResidual(block, coeffs + 16 + n * 16, codes[n]);
+                    StoreBlock(block, at, ys);
                 }
             }
             else
             {
-                Predict16(yPlane, yAt, ys, EdgeMode(mbx, mby, modes[0]), 16);
-                for (int n = 0; n < 16; n++) AddResidual(coeffs.AsSpan(n * 16, 16), codes[n], yPlane, yAt + (n >> 2) * 4 * ys + (n & 3) * 4, ys);
+                Predict(top, y, ys, EdgeMode(mbx, mby, modes[0]), 16);
+                if (nonZero)
+                    for (int n = 0; n < 16; n++) AddResidual(coeffs + 16 + n * 16, codes[n], y + (n >> 2) * 4 * ys + (n & 3) * 4, ys);
             }
 
-            int cAt = (mby * 8 + 1) * cs + mbx * 8 + 1;
+            byte* u = w.u + ChromaKept * cs + mbx * 8, v = w.v + ChromaKept * cs + mbx * 8;
             int chromaMode = EdgeMode(mbx, mby, uvMode);
-            Predict16(uPlane, cAt, cs, chromaMode, 8);
-            Predict16(vPlane, cAt, cs, chromaMode, 8);
+            Predict(w.uTop + mbx * 8, u, cs, chromaMode, 8);
+            Predict(w.vTop + mbx * 8, v, cs, chromaMode, 8);
+            if (!nonZero) return;
             for (int n = 0; n < 4; n++)
             {
-                int at = cAt + (n >> 1) * 4 * cs + (n & 1) * 4;
-                AddResidual(coeffs.AsSpan((16 + n) * 16, 16), codes[16 + n], uPlane, at, cs);
-                AddResidual(coeffs.AsSpan((20 + n) * 16, 16), codes[20 + n], vPlane, at, cs);
+                nint at = (n >> 1) * 4 * cs + (n & 1) * 4;
+                AddResidual(coeffs + 272 + n * 16, codes[16 + n], u + at, cs);
+                AddResidual(coeffs + 336 + n * 16, codes[20 + n], v + at, cs);
             }
         }
 
@@ -674,408 +827,666 @@ namespace Arctis.Imaging
         }
 
         // 16x16 luma or 8x8 chroma prediction.
-        private static void Predict16(byte[] plane, int at, int stride, int mode, int size)
+        private static unsafe void Predict(byte* top, byte* at, nint stride, int mode, int size)
         {
-            int shift = size == 16 ? 4 : 3;
+            Vector128<byte> above = Vector128.Load(top);
             switch (mode)
             {
                 case VePred:
-                    for (int y = 0; y < size; y++) plane.AsSpan(at - stride, size).CopyTo(plane.AsSpan(at + y * stride));
+                    for (int y = 0; y < size; y++) StoreRow(above, at + y * stride, size);
                     break;
                 case HePred:
-                    for (int y = 0; y < size; y++) plane.AsSpan(at + y * stride, size).Fill(plane[at + y * stride - 1]);
+                    for (int y = 0; y < size; y++) StoreRow(Vector128.Create(at[y * stride - 1]), at + y * stride, size);
                     break;
                 case TmPred:
-                    TrueMotion(plane, at, stride, size);
+                    for (int y = 0; y < size; y++) StoreRow(AddClamped(above, at[y * stride - 1] - top[-1]), at + y * stride, size);
                     break;
                 default:
-                    int sum = 0;
-                    if (mode == DcPred || mode == DcNoLeft)
-                        for (int i = 0; i < size; i++) sum += plane[at - stride + i];
+                    int sum = 0, shift = size == 16 ? 4 : 3;
+                    if (mode == DcPred || mode == DcNoLeft) sum = Vector128.Sum(Vector128.WidenLower(above) + (size == 16 ? Vector128.WidenUpper(above) : Vector128<ushort>.Zero));
                     if (mode == DcPred || mode == DcNoTop)
-                        for (int i = 0; i < size; i++) sum += plane[at + i * stride - 1];
+                        for (int i = 0; i < size; i++) sum += at[i * stride - 1];
                     int value = mode == DcPred ? (sum + size) >> (shift + 1) : mode == DcNoTopLeft ? 0x80 : (sum + (size >> 1)) >> shift;
-                    for (int y = 0; y < size; y++) plane.AsSpan(at + y * stride, size).Fill((byte)value);
+                    for (int y = 0; y < size; y++) StoreRow(Vector128.Create((byte)value), at + y * stride, size);
                     break;
             }
         }
 
-        private static void TrueMotion(byte[] plane, int at, int stride, int size)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void StoreRow(Vector128<byte> row, byte* at, int size)
         {
-            int topLeft = plane[at - stride - 1];
-            for (int y = 0; y < size; y++)
-            {
-                int row = at + y * stride, left = plane[row - 1] - topLeft;
-                for (int x = 0; x < size; x++) plane[row + x] = Clip255(plane[at - stride + x] + left);
-            }
+            if (size == 16) row.Store(at);
+            else *(ulong*)at = row.AsUInt64().ToScalar();
         }
 
-        // 4x4 luma prediction from the row above (with four top-right samples) and the column to the left.
-        private static void Predict4(byte[] p, int at, int s, int mode)
+        // 4x4 luma prediction from the row above (with four top-right samples) and the column to the left, as four rows.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector128<byte> Predict4(byte* top, byte* at, nint stride, int mode)
         {
-            int t = at - s;
-            switch (mode)
+            uint i = at[-1], j = at[stride - 1], k = at[2 * stride - 1], l = at[3 * stride - 1];
+            if (mode == DcPred) return Vector128.Create((byte)((top[0] + top[1] + top[2] + top[3] + i + j + k + l + 4) >> 3));
+            if (mode == TmPred)
             {
-                case DcPred:
-                {
-                    int dc = 4;
-                    for (int n = 0; n < 4; n++) dc += p[t + n] + p[at + n * s - 1];
-                    for (int y = 0; y < 4; y++) p.AsSpan(at + y * s, 4).Fill((byte)(dc >> 3));
-                    break;
-                }
-                case TmPred:
-                    TrueMotion(p, at, s, 4);
-                    break;
-                case VePred:
-                {
-                    byte v0 = Avg3(p[t - 1], p[t], p[t + 1]), v1 = Avg3(p[t], p[t + 1], p[t + 2]);
-                    byte v2 = Avg3(p[t + 1], p[t + 2], p[t + 3]), v3 = Avg3(p[t + 2], p[t + 3], p[t + 4]);
-                    for (int y = 0; y < 4; y++)
-                    {
-                        int r = at + y * s;
-                        p[r] = v0;
-                        p[r + 1] = v1;
-                        p[r + 2] = v2;
-                        p[r + 3] = v3;
-                    }
-                    break;
-                }
-                case HePred:
-                {
-                    int a = p[t - 1], b = p[at - 1], c = p[at + s - 1], d = p[at + 2 * s - 1], e = p[at + 3 * s - 1];
-                    p.AsSpan(at, 4).Fill(Avg3(a, b, c));
-                    p.AsSpan(at + s, 4).Fill(Avg3(b, c, d));
-                    p.AsSpan(at + 2 * s, 4).Fill(Avg3(c, d, e));
-                    p.AsSpan(at + 3 * s, 4).Fill(Avg3(d, e, e));
-                    break;
-                }
-                case RdPred:
-                {
-                    int i = p[at - 1], j = p[at + s - 1], k = p[at + 2 * s - 1], l = p[at + 3 * s - 1];
-                    int x = p[t - 1], a = p[t], b = p[t + 1], c = p[t + 2], d = p[t + 3];
-                    p[at + 3 * s] = Avg3(j, k, l);
-                    p[at + 3 * s + 1] = p[at + 2 * s] = Avg3(i, j, k);
-                    p[at + 3 * s + 2] = p[at + 2 * s + 1] = p[at + s] = Avg3(x, i, j);
-                    p[at + 3 * s + 3] = p[at + 2 * s + 2] = p[at + s + 1] = p[at] = Avg3(a, x, i);
-                    p[at + 2 * s + 3] = p[at + s + 2] = p[at + 1] = Avg3(b, a, x);
-                    p[at + s + 3] = p[at + 2] = Avg3(c, b, a);
-                    p[at + 3] = Avg3(d, c, b);
-                    break;
-                }
-                case LdPred:
-                {
-                    int a = p[t], b = p[t + 1], c = p[t + 2], d = p[t + 3], e = p[t + 4], f = p[t + 5], g = p[t + 6], h = p[t + 7];
-                    p[at] = Avg3(a, b, c);
-                    p[at + 1] = p[at + s] = Avg3(b, c, d);
-                    p[at + 2] = p[at + s + 1] = p[at + 2 * s] = Avg3(c, d, e);
-                    p[at + 3] = p[at + s + 2] = p[at + 2 * s + 1] = p[at + 3 * s] = Avg3(d, e, f);
-                    p[at + s + 3] = p[at + 2 * s + 2] = p[at + 3 * s + 1] = Avg3(e, f, g);
-                    p[at + 2 * s + 3] = p[at + 3 * s + 2] = Avg3(f, g, h);
-                    p[at + 3 * s + 3] = Avg3(g, h, h);
-                    break;
-                }
-                case VrPred:
-                {
-                    int i = p[at - 1], j = p[at + s - 1], k = p[at + 2 * s - 1];
-                    int x = p[t - 1], a = p[t], b = p[t + 1], c = p[t + 2], d = p[t + 3];
-                    p[at] = p[at + 2 * s + 1] = Avg2(x, a);
-                    p[at + 1] = p[at + 2 * s + 2] = Avg2(a, b);
-                    p[at + 2] = p[at + 2 * s + 3] = Avg2(b, c);
-                    p[at + 3] = Avg2(c, d);
-                    p[at + 3 * s] = Avg3(k, j, i);
-                    p[at + 2 * s] = Avg3(j, i, x);
-                    p[at + s] = p[at + 3 * s + 1] = Avg3(i, x, a);
-                    p[at + s + 1] = p[at + 3 * s + 2] = Avg3(x, a, b);
-                    p[at + s + 2] = p[at + 3 * s + 3] = Avg3(a, b, c);
-                    p[at + s + 3] = Avg3(b, c, d);
-                    break;
-                }
-                case VlPred:
-                {
-                    int a = p[t], b = p[t + 1], c = p[t + 2], d = p[t + 3], e = p[t + 4], f = p[t + 5], g = p[t + 6], h = p[t + 7];
-                    p[at] = Avg2(a, b);
-                    p[at + 1] = p[at + 2 * s] = Avg2(b, c);
-                    p[at + 2] = p[at + 2 * s + 1] = Avg2(c, d);
-                    p[at + 3] = p[at + 2 * s + 2] = Avg2(d, e);
-                    p[at + s] = Avg3(a, b, c);
-                    p[at + s + 1] = p[at + 3 * s] = Avg3(b, c, d);
-                    p[at + s + 2] = p[at + 3 * s + 1] = Avg3(c, d, e);
-                    p[at + s + 3] = p[at + 3 * s + 2] = Avg3(d, e, f);
-                    p[at + 2 * s + 3] = Avg3(e, f, g);
-                    p[at + 3 * s + 3] = Avg3(f, g, h);
-                    break;
-                }
-                case HdPred:
-                {
-                    int i = p[at - 1], j = p[at + s - 1], k = p[at + 2 * s - 1], l = p[at + 3 * s - 1];
-                    int x = p[t - 1], a = p[t], b = p[t + 1], c = p[t + 2];
-                    p[at] = p[at + s + 2] = Avg2(i, x);
-                    p[at + s] = p[at + 2 * s + 2] = Avg2(j, i);
-                    p[at + 2 * s] = p[at + 3 * s + 2] = Avg2(k, j);
-                    p[at + 3 * s] = Avg2(l, k);
-                    p[at + 3] = Avg3(a, b, c);
-                    p[at + 2] = Avg3(x, a, b);
-                    p[at + 1] = p[at + s + 3] = Avg3(i, x, a);
-                    p[at + s + 1] = p[at + 2 * s + 3] = Avg3(j, i, x);
-                    p[at + 2 * s + 1] = p[at + 3 * s + 3] = Avg3(k, j, i);
-                    p[at + 3 * s + 1] = Avg3(l, k, j);
-                    break;
-                }
-                default:
-                {
-                    int i = p[at - 1], j = p[at + s - 1], k = p[at + 2 * s - 1], l = p[at + 3 * s - 1];
-                    p[at] = Avg2(i, j);
-                    p[at + 2] = p[at + s] = Avg2(j, k);
-                    p[at + s + 2] = p[at + 2 * s] = Avg2(k, l);
-                    p[at + 1] = Avg3(i, j, k);
-                    p[at + 3] = p[at + s + 1] = Avg3(j, k, l);
-                    p[at + s + 3] = p[at + 2 * s + 1] = Avg3(k, l, l);
-                    p[at + 2 * s + 3] = p[at + 2 * s + 2] = p[at + 3 * s] = p[at + 3 * s + 1] = p[at + 3 * s + 2] = p[at + 3 * s + 3] = (byte)l;
-                    break;
-                }
+                Vector128<short> above = Vector128.WidenLower(Vector128.CreateScalarUnsafe(*(uint*)top).AsByte()).AsInt16() - Vector128.Create((short)top[-1]);
+                above = Vector128.Create(above.GetLower(), above.GetLower());
+                const ulong Four = 0x0001000100010001;
+                return PackUnsigned(above + Vector128.Create(i * Four, j * Four).AsInt16(), above + Vector128.Create(k * Four, l * Four).AsInt16());
             }
+
+            // left column upwards, corner, row above, with both ends repeated: L L K J I X A B C D E F G H H
+            ulong row = *(ulong*)top;
+            Vector128<byte> edge = Vector128.Create(l * 0x0101 | k << 16 | j << 24 | (ulong)i << 32 | (ulong)top[-1] << 40 | row << 48, row >> 16 | row >> 56 << 48).AsByte();
+            Vector128<byte> before = Vector128.Shuffle(edge, Vector128.Create((byte)0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14));
+            Vector128<byte> after = Vector128.Shuffle(edge, Vector128.Create((byte)1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15));
+            Vector128<byte> two = Average(edge, after), three = Average(edge, Average(before, after) - ((before ^ after) & Vector128<byte>.One));
+            ref byte pick = ref Unsafe.Add(ref MemoryMarshal.GetReference(DirectionalPicks), (mode - VePred) * 32);
+            return Pick(three, Vector128.LoadUnsafe(ref pick)) | Pick(two, Vector128.LoadUnsafe(ref pick, 16));
         }
 
-        private static byte Avg3(int a, int b, int c) => (byte)((a + 2 * b + c + 2) >> 2);
+        // Each sample of a directional 4x4 mode, by row: its place among the three-tap averages of the edge, then among the
+        // two-tap ones.
+        private static ReadOnlySpan<byte> DirectionalPicks => new byte[]
+        {
+            6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9, 6, 7, 8, 9, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            5, 6, 7, 8, 4, 5, 6, 7, 3, 4, 5, 6, 2, 3, 4, 5, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 5, 6, 7, 8, 4, 255, 255, 255, 3, 5, 6, 7, 5, 6, 7, 8, 255, 255, 255, 255, 255, 5, 6, 7, 255, 255, 255, 255,
+            7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+            255, 255, 255, 255, 7, 8, 9, 10, 255, 255, 255, 11, 8, 9, 10, 12, 6, 7, 8, 9, 255, 255, 255, 255, 7, 8, 9, 255, 255, 255, 255, 255,
+            255, 5, 6, 7, 255, 4, 255, 5, 255, 3, 255, 4, 255, 2, 255, 3, 4, 255, 255, 255, 3, 255, 4, 255, 2, 255, 3, 255, 1, 255, 2, 255,
+            255, 3, 255, 2, 255, 2, 255, 1, 255, 1, 255, 255, 255, 255, 255, 255, 3, 255, 2, 255, 2, 255, 1, 255, 1, 255, 0, 0, 0, 0, 0, 0
+        };
 
-        private static byte Avg2(int a, int b) => (byte)((a + b + 1) >> 1);
-
-        private static byte Clip255(int v) => (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
-
-        // Adds one block's inverse DCT to the prediction under it.
-        private static void AddResidual(ReadOnlySpan<short> input, int code, byte[] plane, int dst, int stride)
+        // Adds one block's residual to the prediction under it.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void AddResidual(short* input, int code, byte* at, nint stride)
         {
             if (code == 0) return;
-            if (code == 1)
-            {
-                int dc = (input[0] + 4) >> 3;
-                for (int y = 0; y < 4; y++)
-                    for (int x = 0; x < 4; x++) plane[dst + y * stride + x] = Clip255(plane[dst + y * stride + x] + dc);
-                return;
-            }
-            Span<int> tmp = stackalloc int[16];
-            for (int i = 0; i < 4; i++)
-            {
-                int a = input[i] + input[8 + i], b = input[i] - input[8 + i];
-                int c = Mul2(input[4 + i]) - Mul1(input[12 + i]), d = Mul1(input[4 + i]) + Mul2(input[12 + i]);
-                tmp[i * 4] = a + d;
-                tmp[i * 4 + 1] = b + c;
-                tmp[i * 4 + 2] = b - c;
-                tmp[i * 4 + 3] = a - d;
-            }
-            for (int i = 0; i < 4; i++)
-            {
-                int dc = tmp[i] + 4;
-                int a = dc + tmp[8 + i], b = dc - tmp[8 + i];
-                int c = Mul2(tmp[4 + i]) - Mul1(tmp[12 + i]), d = Mul1(tmp[4 + i]) + Mul2(tmp[12 + i]);
-                int row = dst + i * stride;
-                plane[row] = Clip255(plane[row] + ((a + d) >> 3));
-                plane[row + 1] = Clip255(plane[row + 1] + ((b + c) >> 3));
-                plane[row + 2] = Clip255(plane[row + 2] + ((b - c) >> 3));
-                plane[row + 3] = Clip255(plane[row + 3] + ((a - d) >> 3));
-            }
+            Vector128<byte> block = Vector128.Create(*(uint*)at, *(uint*)(at + stride), *(uint*)(at + 2 * stride), *(uint*)(at + 3 * stride)).AsByte();
+            StoreBlock(AddResidual(block, input, code), at, stride);
         }
 
-        private static int Mul1(int a) => ((a * 20091) >> 16) + a;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void StoreBlock(Vector128<byte> block, byte* at, nint stride)
+        {
+            *(uint*)at = block.AsUInt32().ToScalar();
+            *(uint*)(at + stride) = block.AsUInt32().GetElement(1);
+            *(uint*)(at + 2 * stride) = block.AsUInt32().GetElement(2);
+            *(uint*)(at + 3 * stride) = block.AsUInt32().GetElement(3);
+        }
 
-        private static int Mul2(int a) => (a * 35468) >> 16;
+        // Adds the inverse DCT of a block, or of its DC alone, to four rows of four samples.
+        private static unsafe Vector128<byte> AddResidual(Vector128<byte> block, short* input, int code)
+        {
+            if (code == 1) return AddClamped(block, (input[0] + 4) >> 3);
+            Vector128<short> top = Vector128.Load(input), bottom = Vector128.Load(input + 8);
+            Vector128<int> r0 = Vector128.WidenLower(top), r1 = Vector128.WidenUpper(top), r2 = Vector128.WidenLower(bottom), r3 = Vector128.WidenUpper(bottom);
+            Butterfly(ref r0, ref r1, ref r2, ref r3);
+            Transpose(ref r0, ref r1, ref r2, ref r3);
+            r0 += Vector128.Create(4);
+            Butterfly(ref r0, ref r1, ref r2, ref r3);
+            Transpose(ref r0, ref r1, ref r2, ref r3);
+            Vector128<short> low = PackSigned(Vector128.ShiftRightArithmetic(r0, 3), Vector128.ShiftRightArithmetic(r1, 3));
+            Vector128<short> high = PackSigned(Vector128.ShiftRightArithmetic(r2, 3), Vector128.ShiftRightArithmetic(r3, 3));
+            return PackUnsigned(AddSaturate(Vector128.WidenLower(block).AsInt16(), low), AddSaturate(Vector128.WidenUpper(block).AsInt16(), high));
+        }
+
+        // One pass of the inverse DCT down four columns.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Butterfly(ref Vector128<int> r0, ref Vector128<int> r1, ref Vector128<int> r2, ref Vector128<int> r3)
+        {
+            Vector128<int> k1 = Vector128.Create(20091), k2 = Vector128.Create(35468);
+            Vector128<int> a = r0 + r2, b = r0 - r2;
+            Vector128<int> c = Vector128.ShiftRightArithmetic(r1 * k2, 16) - Vector128.ShiftRightArithmetic(r3 * k1, 16) - r3;
+            Vector128<int> d = Vector128.ShiftRightArithmetic(r1 * k1, 16) + r1 + Vector128.ShiftRightArithmetic(r3 * k2, 16);
+            r0 = a + d;
+            r1 = b + c;
+            r2 = b - c;
+            r3 = a - d;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Transpose(ref Vector128<int> r0, ref Vector128<int> r1, ref Vector128<int> r2, ref Vector128<int> r3)
+        {
+            Vector128<int> a = ZipLow(r0, r2), b = ZipHigh(r0, r2), c = ZipLow(r1, r3), d = ZipHigh(r1, r3);
+            r0 = ZipLow(a, c);
+            r1 = ZipHigh(a, c);
+            r2 = ZipLow(b, d);
+            r3 = ZipHigh(b, d);
+        }
+        #endregion
+
+        #region vector primitives
+        // The low or high halves of two vectors, interleaved by element.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<T> ZipLow<T>(Vector128<T> a, Vector128<T> b) where T : unmanaged
+        {
+            if (Unsafe.SizeOf<T>() == 8) return Vector128.Create(a.GetLower(), b.GetLower());
+            if (Unsafe.SizeOf<T>() == 4)
+            {
+                if (Sse2.IsSupported) return Sse2.UnpackLow(a.AsInt32(), b.AsInt32()).As<int, T>();
+                return (Vector128.WidenLower(a.AsUInt32()) | Vector128.WidenLower(b.AsUInt32()) << 32).As<ulong, T>();
+            }
+            if (Unsafe.SizeOf<T>() == 2)
+            {
+                if (Sse2.IsSupported) return Sse2.UnpackLow(a.AsInt16(), b.AsInt16()).As<short, T>();
+                return (Vector128.WidenLower(a.AsUInt16()) | Vector128.WidenLower(b.AsUInt16()) << 16).As<uint, T>();
+            }
+            if (Sse2.IsSupported) return Sse2.UnpackLow(a.AsByte(), b.AsByte()).As<byte, T>();
+            return (Vector128.WidenLower(a.AsByte()) | Vector128.WidenLower(b.AsByte()) << 8).As<ushort, T>();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<T> ZipHigh<T>(Vector128<T> a, Vector128<T> b) where T : unmanaged
+        {
+            if (Unsafe.SizeOf<T>() == 8) return Vector128.Create(a.GetUpper(), b.GetUpper());
+            if (Unsafe.SizeOf<T>() == 4)
+            {
+                if (Sse2.IsSupported) return Sse2.UnpackHigh(a.AsInt32(), b.AsInt32()).As<int, T>();
+                return (Vector128.WidenUpper(a.AsUInt32()) | Vector128.WidenUpper(b.AsUInt32()) << 32).As<ulong, T>();
+            }
+            if (Unsafe.SizeOf<T>() == 2)
+            {
+                if (Sse2.IsSupported) return Sse2.UnpackHigh(a.AsInt16(), b.AsInt16()).As<short, T>();
+                return (Vector128.WidenUpper(a.AsUInt16()) | Vector128.WidenUpper(b.AsUInt16()) << 16).As<uint, T>();
+            }
+            if (Sse2.IsSupported) return Sse2.UnpackHigh(a.AsByte(), b.AsByte()).As<byte, T>();
+            return (Vector128.WidenUpper(a.AsByte()) | Vector128.WidenUpper(b.AsByte()) << 8).As<ushort, T>();
+        }
+
+        // Bytes of v by index, zero where the index is 255.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Pick(Vector128<byte> v, Vector128<byte> index)
+        {
+            if (Ssse3.IsSupported) return Ssse3.Shuffle(v, index);
+            if (AdvSimd.Arm64.IsSupported) return AdvSimd.Arm64.VectorTableLookup(v, index);
+            return Vector128.Shuffle(v, index);
+        }
+
+        // The mean of two bytes, rounded up.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Average(Vector128<byte> a, Vector128<byte> b)
+        {
+            if (Sse2.IsSupported) return Sse2.Average(a, b);
+            return (a | b) - (Vector128.ShiftRightLogical((a ^ b).AsUInt16(), 1).AsByte() & Vector128.Create((byte)0x7F));
+        }
+
+        // Adds a number to every byte, clamped to 0..255.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> AddClamped(Vector128<byte> v, int add)
+        {
+            Vector128<byte> up = Vector128.Create((byte)Math.Clamp(add, 0, 255)), down = Vector128.Create((byte)Math.Clamp(-add, 0, 255));
+            Vector128<byte> raised = v + Vector128.Min(up, ~v);
+            return raised - Vector128.Min(raised, down);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<short> AddSaturate(Vector128<short> a, Vector128<short> b)
+        {
+            if (Sse2.IsSupported) return Sse2.AddSaturate(a, b);
+            if (AdvSimd.IsSupported) return AdvSimd.AddSaturate(a, b);
+            return PackSigned(Vector128.WidenLower(a) + Vector128.WidenLower(b), Vector128.WidenUpper(a) + Vector128.WidenUpper(b));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<sbyte> AddSaturate(Vector128<sbyte> a, Vector128<sbyte> b)
+        {
+            if (Sse2.IsSupported) return Sse2.AddSaturate(a, b);
+            if (AdvSimd.IsSupported) return AdvSimd.AddSaturate(a, b);
+            return PackSigned(Vector128.WidenLower(a) + Vector128.WidenLower(b), Vector128.WidenUpper(a) + Vector128.WidenUpper(b));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<sbyte> SubtractSaturate(Vector128<sbyte> a, Vector128<sbyte> b)
+        {
+            if (Sse2.IsSupported) return Sse2.SubtractSaturate(a, b);
+            if (AdvSimd.IsSupported) return AdvSimd.SubtractSaturate(a, b);
+            return PackSigned(Vector128.WidenLower(a) - Vector128.WidenLower(b), Vector128.WidenUpper(a) - Vector128.WidenUpper(b));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<short> PackSigned(Vector128<int> a, Vector128<int> b)
+        {
+            if (Sse2.IsSupported) return Sse2.PackSignedSaturate(a, b);
+            Vector128<int> low = Vector128.Create((int)short.MinValue), high = Vector128.Create((int)short.MaxValue);
+            return Vector128.Narrow(Vector128.Min(Vector128.Max(a, low), high), Vector128.Min(Vector128.Max(b, low), high));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<sbyte> PackSigned(Vector128<short> a, Vector128<short> b)
+        {
+            if (Sse2.IsSupported) return Sse2.PackSignedSaturate(a, b);
+            Vector128<short> low = Vector128.Create((short)sbyte.MinValue), high = Vector128.Create((short)sbyte.MaxValue);
+            return Vector128.Narrow(Vector128.Min(Vector128.Max(a, low), high), Vector128.Min(Vector128.Max(b, low), high));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> PackUnsigned(Vector128<short> a, Vector128<short> b)
+        {
+            if (Sse2.IsSupported) return Sse2.PackUnsignedSaturate(a, b);
+            Vector128<short> low = Vector128<short>.Zero, high = Vector128.Create((short)255);
+            return Vector128.Narrow(Vector128.Min(Vector128.Max(a, low), high).AsUInt16(), Vector128.Min(Vector128.Max(b, low), high).AsUInt16());
+        }
+
+        // The high halves of the 32-bit products.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<ushort> MultiplyHigh(Vector128<ushort> a, ushort k)
+        {
+            if (Sse2.IsSupported) return Sse2.MultiplyHigh(a, Vector128.Create(k));
+            Vector128<uint> wide = Vector128.Create((uint)k);
+            return Vector128.Narrow(Vector128.WidenLower(a) * wide >> 16, Vector128.WidenUpper(a) * wide >> 16);
+        }
         #endregion
 
         #region loop filter
-        // Filters every macroblock in raster order: left edge, inner vertical edges, top edge, inner horizontal edges.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void Filter(byte[] yPlane, byte[] uPlane, byte[] vPlane, int ys, int cs, int mbw, int mbh, bool simple, FilterInfo[] filters)
+        // Filters a row of macroblocks from left to right: left edge, inner vertical edges, top edge, inner horizontal edges.
+        // Vertical edges are filtered as rows of a transposed copy.
+        private static unsafe void FilterRow(in Window w, bool below, bool simple, int mbw)
         {
-            for (int mby = 0; mby < mbh; mby++)
-                for (int mbx = 0; mbx < mbw; mbx++)
+            nint ys = w.ys, cs = w.cs, uv = (nint)(w.v - w.u);
+            byte* columns = stackalloc byte[20 * 16];
+            Vector128<byte>* rows = stackalloc Vector128<byte>[16];
+            for (int mbx = 0; mbx < mbw; mbx++)
+            {
+                FilterInfo f = w.filters[mbx];
+                if (f.limit == 0) continue;
+                byte* y = w.y + LumaKept * ys + mbx * 16;
+                int end = f.inner ? 16 : 4, chromaEnd = f.inner ? 8 : 4;
+                if (f.inner)
                 {
-                    FilterInfo f = filters[mby * mbw + mbx];
-                    int limit = f.limit;
-                    if (limit == 0) continue;
-                    int y = (mby * 16 + 1) * ys + mbx * 16 + 1;
-                    if (simple)
+                    if (mbx > 0) LoadFour(y - 4, 2 * ys, ys, columns);
+                    LoadEight(y, 2 * ys, ys, columns + 64);
+                    LoadEight(y + 8, 2 * ys, ys, columns + 192);
+                    FilterEdges(columns + 64, 16, f, mbx > 0, end, simple);
+                    if (mbx > 0) StoreFour(y - 4, 2 * ys, ys, columns);
+                    ToRows(columns + 64, rows);
+                    ToRows(columns + 192, rows + 8);
+                    for (int i = 0; i < 8; i++)
                     {
-                        if (mbx > 0) SimpleEdge(yPlane, y, 1, ys, limit + 4);
-                        if (f.inner)
-                            for (int k = 4; k < 16; k += 4) SimpleEdge(yPlane, y + k, 1, ys, limit);
-                        if (mby > 0) SimpleEdge(yPlane, y, ys, 1, limit + 4);
-                        if (f.inner)
-                            for (int k = 4; k < 16; k += 4) SimpleEdge(yPlane, y + k * ys, ys, 1, limit);
-                        continue;
-                    }
-                    int c = (mby * 8 + 1) * cs + mbx * 8 + 1, interior = f.interior, hev = f.hevThreshold;
-                    if (mbx > 0)
-                    {
-                        MacroblockEdge(yPlane, y, 1, ys, 16, limit + 4, interior, hev);
-                        MacroblockEdge(uPlane, c, 1, cs, 8, limit + 4, interior, hev);
-                        MacroblockEdge(vPlane, c, 1, cs, 8, limit + 4, interior, hev);
-                    }
-                    if (f.inner)
-                    {
-                        for (int k = 4; k < 16; k += 4) InnerEdge(yPlane, y + k, 1, ys, 16, limit, interior, hev);
-                        InnerEdge(uPlane, c + 4, 1, cs, 8, limit, interior, hev);
-                        InnerEdge(vPlane, c + 4, 1, cs, 8, limit, interior, hev);
-                    }
-                    if (mby > 0)
-                    {
-                        MacroblockEdge(yPlane, y, ys, 1, 16, limit + 4, interior, hev);
-                        MacroblockEdge(uPlane, c, cs, 1, 8, limit + 4, interior, hev);
-                        MacroblockEdge(vPlane, c, cs, 1, 8, limit + 4, interior, hev);
-                    }
-                    if (f.inner)
-                    {
-                        for (int k = 4; k < 16; k += 4) InnerEdge(yPlane, y + k * ys, ys, 1, 16, limit, interior, hev);
-                        InnerEdge(uPlane, c + 4 * cs, cs, 1, 8, limit, interior, hev);
-                        InnerEdge(vPlane, c + 4 * cs, cs, 1, 8, limit, interior, hev);
+                        ZipLow(rows[i].AsUInt64(), rows[i + 8].AsUInt64()).AsByte().Store(y + 2 * i * ys);
+                        ZipHigh(rows[i].AsUInt64(), rows[i + 8].AsUInt64()).AsByte().Store(y + (2 * i + 1) * ys);
                     }
                 }
-        }
+                else if (mbx > 0)
+                {
+                    LoadEight(y - 4, 2 * ys, ys, columns);
+                    FilterEdges(columns + 64, 16, f, true, end, simple);
+                    ToRows(columns, rows);
+                    for (int i = 0; i < 8; i++) StoreHalves(rows[i], y - 4 + 2 * i * ys, ys);
+                }
+                FilterEdges(y, ys, f, below, end, simple);
+                if (simple) continue;
 
-        // The simple filter across 16 samples of one edge; step crosses the edge, along walks it.
-        private static void SimpleEdge(byte[] b, int p, int step, int along, int threshold)
-        {
-            int t2 = 2 * threshold + 1;
-            for (int i = 0; i < 16; i++, p += along)
-                if (4 * Math.Abs(b[p - step] - b[p]) + Math.Abs(b[p - 2 * step] - b[p + step]) <= t2) Filter2(b, p, step);
-        }
-
-        // The normal filter on a macroblock edge: six taps where the edge is smooth, two where it has high variance.
-        private static void MacroblockEdge(byte[] b, int p, int step, int along, int size, int threshold, int interior, int hev)
-        {
-            int t2 = 2 * threshold + 1;
-            for (int i = 0; i < size; i++, p += along)
-            {
-                if (!NeedsFilter(b, p, step, t2, interior)) continue;
-                if (HasHighVariance(b, p, step, hev)) Filter2(b, p, step);
-                else Filter6(b, p, step);
+                // u and v side by side, four rows from above and then their own eight
+                byte* u = w.u + ChromaKept * cs + mbx * 8;
+                if (mbx > 0 || f.inner)
+                {
+                    if (mbx > 0) LoadFour(u - 4, cs, uv, columns);
+                    LoadEight(u, cs, uv, columns + 64);
+                    FilterEdges(columns + 64, 16, f, mbx > 0, chromaEnd, false);
+                    if (mbx > 0) StoreFour(u - 4, cs, uv, columns);
+                    ToRows(columns + 64, rows + 4);
+                }
+                else
+                    for (int i = 0; i < 8; i++) rows[i + 4] = LoadHalves(u + i * cs, uv);
+                if (below)
+                    for (int i = 0; i < 4; i++) rows[i] = LoadHalves(u + (i - 4) * cs, uv);
+                FilterEdges((byte*)(rows + 4), 16, f, below, chromaEnd, false);
+                for (int i = below ? 1 : 4; i < 12; i++) StoreHalves(rows[i], u + (i - 4) * cs, uv);
             }
         }
 
-        // The normal filter on an edge inside the macroblock: four taps, or two where it has high variance.
-        private static void InnerEdge(byte[] b, int p, int step, int along, int size, int threshold, int interior, int hev)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector128<byte> LoadHalves(byte* low, nint high) => Vector128.Create(*(ulong*)low, *(ulong*)(low + high)).AsByte();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void StoreHalves(Vector128<byte> v, byte* low, nint high)
         {
-            int t2 = 2 * threshold + 1;
-            for (int i = 0; i < size; i++, p += along)
+            *(ulong*)low = v.AsUInt64().ToScalar();
+            *(ulong*)(low + high) = v.AsUInt64().GetElement(1);
+        }
+
+        // One step of a transpose: interleaves the first half of the vectors with the second.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Weave(ref Vector128<byte> a, ref Vector128<byte> b, ref Vector128<byte> c, ref Vector128<byte> d)
+        {
+            Vector128<byte> t0 = ZipLow(a, c), t1 = ZipHigh(a, c), t2 = ZipLow(b, d), t3 = ZipHigh(b, d);
+            a = t0;
+            b = t1;
+            c = t2;
+            d = t3;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Weave(ref Vector128<byte> a, ref Vector128<byte> b, ref Vector128<byte> c, ref Vector128<byte> d, ref Vector128<byte> e, ref Vector128<byte> f,
+            ref Vector128<byte> g, ref Vector128<byte> h)
+        {
+            Vector128<byte> t0 = ZipLow(a, e), t1 = ZipHigh(a, e), t2 = ZipLow(b, f), t3 = ZipHigh(b, f), t4 = ZipLow(c, g), t5 = ZipHigh(c, g), t6 = ZipLow(d, h), t7 = ZipHigh(d, h);
+            a = t0;
+            b = t1;
+            c = t2;
+            d = t3;
+            e = t4;
+            f = t5;
+            g = t6;
+            h = t7;
+        }
+
+        // Eight columns of 16 rows as eight vectors. Even rows are step apart, and each odd row lies pair after the one before.
+        private static unsafe void LoadEight(byte* s, nint step, nint pair, byte* columns)
+        {
+            Vector128<byte> a = LoadHalves(s, pair), b = LoadHalves(s + step, pair), c = LoadHalves(s + 2 * step, pair), d = LoadHalves(s + 3 * step, pair);
+            Vector128<byte> e = LoadHalves(s + 4 * step, pair), f = LoadHalves(s + 5 * step, pair), g = LoadHalves(s + 6 * step, pair), h = LoadHalves(s + 7 * step, pair);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            a.Store(columns);
+            b.Store(columns + 16);
+            c.Store(columns + 32);
+            d.Store(columns + 48);
+            e.Store(columns + 64);
+            f.Store(columns + 80);
+            g.Store(columns + 96);
+            h.Store(columns + 112);
+        }
+
+        // The inverse of LoadEight: each vector holds an even row and the odd row paired with it.
+        private static unsafe void ToRows(byte* columns, Vector128<byte>* rows)
+        {
+            Vector128<byte> a = Vector128.Load(columns), b = Vector128.Load(columns + 16), c = Vector128.Load(columns + 32), d = Vector128.Load(columns + 48);
+            Vector128<byte> e = Vector128.Load(columns + 64), f = Vector128.Load(columns + 80), g = Vector128.Load(columns + 96), h = Vector128.Load(columns + 112);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            Weave(ref a, ref b, ref c, ref d, ref e, ref f, ref g, ref h);
+            rows[0] = a;
+            rows[1] = b;
+            rows[2] = c;
+            rows[3] = d;
+            rows[4] = e;
+            rows[5] = f;
+            rows[6] = g;
+            rows[7] = h;
+        }
+
+        // Four columns of the same 16 rows.
+        private static unsafe void LoadFour(byte* s, nint step, nint pair, byte* columns)
+        {
+            Vector128<byte> a = LoadQuarters(s, step, pair), b = LoadQuarters(s + 2 * step, step, pair);
+            Vector128<byte> c = LoadQuarters(s + 4 * step, step, pair), d = LoadQuarters(s + 6 * step, step, pair);
+            Weave(ref a, ref b, ref c, ref d);
+            Weave(ref a, ref b, ref c, ref d);
+            Weave(ref a, ref b, ref c, ref d);
+            Weave(ref a, ref b, ref c, ref d);
+            a.Store(columns);
+            b.Store(columns + 16);
+            c.Store(columns + 32);
+            d.Store(columns + 48);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe Vector128<byte> LoadQuarters(byte* s, nint step, nint pair) =>
+            Vector128.Create(*(uint*)s, *(uint*)(s + pair), *(uint*)(s + step), *(uint*)(s + step + pair)).AsByte();
+
+        private static unsafe void StoreFour(byte* s, nint step, nint pair, byte* columns)
+        {
+            Vector128<byte> a = Vector128.Load(columns), b = Vector128.Load(columns + 16), c = Vector128.Load(columns + 32), d = Vector128.Load(columns + 48);
+            Weave(ref a, ref b, ref c, ref d);
+            Weave(ref a, ref b, ref c, ref d);
+            StoreQuarters(a, s, step, pair);
+            StoreQuarters(b, s + 2 * step, step, pair);
+            StoreQuarters(c, s + 4 * step, step, pair);
+            StoreQuarters(d, s + 6 * step, step, pair);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void StoreQuarters(Vector128<byte> v, byte* s, nint step, nint pair)
+        {
+            *(uint*)s = v.AsUInt32().ToScalar();
+            *(uint*)(s + pair) = v.AsUInt32().GetElement(1);
+            *(uint*)(s + step) = v.AsUInt32().GetElement(2);
+            *(uint*)(s + step + pair) = v.AsUInt32().GetElement(3);
+        }
+
+        // Filters a macroblock's outer edge, if it has one, and then the inner edges every four rows before end.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static unsafe void FilterEdges(byte* q, nint stride, in FilterInfo f, bool outer, int end, bool simple)
+        {
+            if (outer) FilterEdge(q, stride, f, true, simple);
+            for (int k = 4; k < end; k += 4) FilterEdge(q + k * stride, stride, f, false, simple);
+        }
+
+        // Filters across the edge above row q, 16 samples along it. The simple filter moves two samples; the normal one two
+        // where the variance is high, and otherwise six on a macroblock's edge and four on an inner one.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void FilterEdge(byte* q, nint stride, in FilterInfo f, bool outer, bool simple)
+        {
+            Vector128<byte> sign = Vector128.Create((byte)0x80);
+            Vector128<byte> p1 = Vector128.Load(q - 2 * stride), p0 = Vector128.Load(q - stride), q0 = Vector128.Load(q), q1 = Vector128.Load(q + stride);
+            Vector128<byte> half = Vector128.ShiftRightLogical(Distance(p1, q1).AsUInt16(), 1).AsByte() & Vector128.Create((byte)0x7F), step = Distance(p0, q0);
+            step = step + Vector128.Min(step, ~step);
+            half = half + Vector128.Min(step, ~half);
+            Vector128<byte> mask = AtMost(half, (byte)(outer ? f.limit + 4 : f.limit)), smooth = Vector128<byte>.Zero;
+            Vector128<byte> p2 = default, q2 = default;
+            if (!simple)
             {
-                if (!NeedsFilter(b, p, step, t2, interior)) continue;
-                if (HasHighVariance(b, p, step, hev)) Filter2(b, p, step);
-                else Filter4(b, p, step);
+                p2 = Vector128.Load(q - 3 * stride);
+                q2 = Vector128.Load(q + 2 * stride);
+                Vector128<byte> near = Vector128.Max(Distance(p1, p0), Distance(q1, q0));
+                Vector128<byte> far = Vector128.Max(Distance(p2, p1), Distance(q2, q1));
+                far = Vector128.Max(far, Vector128.Max(Distance(Vector128.Load(q - 4 * stride), p2), Distance(Vector128.Load(q + 3 * stride), q2)));
+                mask &= AtMost(Vector128.Max(near, far), f.interior);
+                smooth = AtMost(near, f.hevThreshold);
             }
+
+            Vector128<sbyte> sp1 = (p1 ^ sign).AsSByte(), sp0 = (p0 ^ sign).AsSByte(), sq0 = (q0 ^ sign).AsSByte(), sq1 = (q1 ^ sign).AsSByte();
+            Vector128<sbyte> delta = SubtractSaturate(sp1, sq1), rise = SubtractSaturate(sq0, sp0);
+            if (!outer) delta = Vector128.AndNot(delta, smooth.AsSByte());
+            delta = AddSaturate(AddSaturate(AddSaturate(delta, rise), rise), rise) & mask.AsSByte();
+
+            // the two samples at the edge, by an eighth of the difference; five bits of it, sixteen too high
+            Vector128<sbyte> narrow = outer ? Vector128.AndNot(delta, smooth.AsSByte()) : delta, sixteen = Vector128.Create((sbyte)16);
+            Vector128<byte> down = Eighth(AddSaturate(narrow, Vector128.Create((sbyte)4))), up = Eighth(AddSaturate(narrow, Vector128.Create((sbyte)3)));
+            sq0 = SubtractSaturate(sq0, down.AsSByte() - sixteen);
+            sp0 = AddSaturate(sp0, up.AsSByte() - sixteen);
+            if (outer && !simple)
+            {
+                Vector128<sbyte> wide = delta & smooth.AsSByte();
+                Vector128<short> low = Vector128.WidenLower(wide) * Vector128.Create((short)9), high = Vector128.WidenUpper(wide) * Vector128.Create((short)9);
+                Vector128<short> lowSum = low + Vector128.Create((short)63), highSum = high + Vector128.Create((short)63);
+                Vector128<sbyte> a3 = Vector128.Narrow(Vector128.ShiftRightArithmetic(lowSum, 7), Vector128.ShiftRightArithmetic(highSum, 7));
+                lowSum += low;
+                highSum += high;
+                Vector128<sbyte> a2 = Vector128.Narrow(Vector128.ShiftRightArithmetic(lowSum, 7), Vector128.ShiftRightArithmetic(highSum, 7));
+                lowSum += low;
+                highSum += high;
+                Vector128<sbyte> a1 = Vector128.Narrow(Vector128.ShiftRightArithmetic(lowSum, 7), Vector128.ShiftRightArithmetic(highSum, 7));
+                (AddSaturate((p2 ^ sign).AsSByte(), a3).AsByte() ^ sign).Store(q - 3 * stride);
+                (SubtractSaturate((q2 ^ sign).AsSByte(), a3).AsByte() ^ sign).Store(q + 2 * stride);
+                sp1 = AddSaturate(sp1, a2);
+                sq1 = SubtractSaturate(sq1, a2);
+                sp0 = AddSaturate(sp0, a1);
+                sq0 = SubtractSaturate(sq0, a1);
+            }
+            else if (!simple)
+            {
+                Vector128<sbyte> outside = (Vector128.ShiftRightLogical((down + Vector128<byte>.One).AsUInt16(), 1).AsByte() & Vector128.Create((byte)0x7F)).AsSByte() - Vector128.Create((sbyte)8);
+                outside &= smooth.AsSByte();
+                sp1 = AddSaturate(sp1, outside);
+                sq1 = SubtractSaturate(sq1, outside);
+            }
+            (sp0.AsByte() ^ sign).Store(q - stride);
+            (sq0.AsByte() ^ sign).Store(q);
+            if (simple) return;
+            (sp1.AsByte() ^ sign).Store(q - 2 * stride);
+            (sq1.AsByte() ^ sign).Store(q + stride);
         }
 
-        private static bool NeedsFilter(byte[] b, int p, int step, int t2, int interior)
-        {
-            int p3 = b[p - 4 * step], p2 = b[p - 3 * step], p1 = b[p - 2 * step], p0 = b[p - step];
-            int q0 = b[p], q1 = b[p + step], q2 = b[p + 2 * step], q3 = b[p + 3 * step];
-            if (4 * Math.Abs(p0 - q0) + Math.Abs(p1 - q1) > t2) return false;
-            return Math.Abs(p3 - p2) <= interior && Math.Abs(p2 - p1) <= interior && Math.Abs(p1 - p0) <= interior
-                && Math.Abs(q3 - q2) <= interior && Math.Abs(q2 - q1) <= interior && Math.Abs(q1 - q0) <= interior;
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Distance(Vector128<byte> a, Vector128<byte> b) => Vector128.Max(a, b) - Vector128.Min(a, b);
 
-        private static bool HasHighVariance(byte[] b, int p, int step, int hev) =>
-            Math.Abs(b[p - 2 * step] - b[p - step]) > hev || Math.Abs(b[p + step] - b[p]) > hev;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> AtMost(Vector128<byte> v, byte limit) => Vector128.Equals(Vector128.Min(v, Vector128.Create(limit)), v);
 
-        private static void Filter2(byte[] b, int p, int step)
-        {
-            int p1 = b[p - 2 * step], p0 = b[p - step], q0 = b[p], q1 = b[p + step];
-            int a = 3 * (q0 - p0) + Clamp(p1 - q1, -128, 127);
-            int a1 = Clamp((a + 4) >> 3, -16, 15), a2 = Clamp((a + 3) >> 3, -16, 15);
-            b[p - step] = Clip255(p0 + a2);
-            b[p] = Clip255(q0 - a1);
-        }
-
-        private static void Filter4(byte[] b, int p, int step)
-        {
-            int p1 = b[p - 2 * step], p0 = b[p - step], q0 = b[p], q1 = b[p + step];
-            int a = 3 * (q0 - p0);
-            int a1 = Clamp((a + 4) >> 3, -16, 15), a2 = Clamp((a + 3) >> 3, -16, 15), a3 = (a1 + 1) >> 1;
-            b[p - 2 * step] = Clip255(p1 + a3);
-            b[p - step] = Clip255(p0 + a2);
-            b[p] = Clip255(q0 - a1);
-            b[p + step] = Clip255(q1 - a3);
-        }
-
-        private static void Filter6(byte[] b, int p, int step)
-        {
-            int p2 = b[p - 3 * step], p1 = b[p - 2 * step], p0 = b[p - step], q0 = b[p], q1 = b[p + step], q2 = b[p + 2 * step];
-            int a = Clamp(3 * (q0 - p0) + Clamp(p1 - q1, -128, 127), -128, 127);
-            int a1 = (27 * a + 63) >> 7, a2 = (18 * a + 63) >> 7, a3 = (9 * a + 63) >> 7;
-            b[p - 3 * step] = Clip255(p2 + a3);
-            b[p - 2 * step] = Clip255(p1 + a2);
-            b[p - step] = Clip255(p0 + a1);
-            b[p] = Clip255(q0 - a1);
-            b[p + step] = Clip255(q1 - a2);
-            b[p + 2 * step] = Clip255(q2 - a3);
-        }
-
-        private static int Clamp(int v, int min, int max) => v < min ? min : v > max ? max : v;
+        // Signed bytes over eight, rounded down, plus 16.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<byte> Eighth(Vector128<sbyte> v) =>
+            Vector128.ShiftRightLogical((v.AsByte() ^ Vector128.Create((byte)0x80)).AsUInt16(), 3).AsByte() & Vector128.Create((byte)0x1F);
         #endregion
 
         #region upsampling
-        // libwebp's fancy upsampler: each output row pairs its own chroma row with the nearest other one, weighted 3:1
-        // and 9:3:3:1, into RGBA rows.
-        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void Upsample(byte[] yPlane, byte[] uPlane, byte[] vPlane, int ys, int cs, int width, int height, Span<byte> rgba, int pitch)
+        // Writes the picture rows that a macroblock row completes, up to eight above its end, or all that are left. libwebp's
+        // fancy upsampler: the rows 2k - 1 and 2k lie between the chroma rows k - 1 and k, weighted 9:3:3:1.
+        private static unsafe void WriteRows(in Window w, int mby, bool last, int width, int height, ReadOnlySpan<byte> alpha, Span<byte> destination, int pitch, PixelLayout layout)
         {
-            int y0 = ys + 1, c0 = cs + 1;
-            UpsampleRows(yPlane, y0, -1, uPlane, vPlane, c0, c0, width, rgba, 0, -1);
-            for (int y = 1; y + 1 < height; y += 2)
-                UpsampleRows(yPlane, y0 + y * ys, y0 + (y + 1) * ys, uPlane, vPlane, c0 + ((y - 1) >> 1) * cs, c0 + ((y + 1) >> 1) * cs, width, rgba, y * pitch, (y + 1) * pitch);
-            if ((height & 1) == 0)
+            int half = (width + 1) >> 1, lastChroma = (height - 1) >> 1, size = ImageCodec.BytesPerPixel(layout);
+            for (int k = mby == 0 ? 0 : 8 * mby - ChromaKept + 1, end = last ? height >> 1 : 8 * mby + ChromaKept; k <= end; k++)
             {
-                int c = c0 + ((height - 1) >> 1) * cs;
-                UpsampleRows(yPlane, y0 + (height - 1) * ys, -1, uPlane, vPlane, c, c, width, rgba, (height - 1) * pitch, -1);
-            }
-        }
-
-        // One or two output rows between a top chroma row (near the top row) and a current one (near the bottom row);
-        // u and v travel packed in the halves of one word.
-        private static void UpsampleRows(byte[] yPlane, int topY, int bottomY, byte[] uPlane, byte[] vPlane, int topUv, int curUv, int len, Span<byte> rgba,
-            int topDst, int bottomDst)
-        {
-            int lastPair = (len - 1) >> 1;
-            uint tl = (uint)(uPlane[topUv] | vPlane[topUv] << 16), l = (uint)(uPlane[curUv] | vPlane[curUv] << 16);
-            uint uv0 = (3 * tl + l + 0x00020002u) >> 2;
-            ToRgba(yPlane[topY], uv0, rgba, topDst);
-            if (bottomY >= 0)
-            {
-                uv0 = (3 * l + tl + 0x00020002u) >> 2;
-                ToRgba(yPlane[bottomY], uv0, rgba, bottomDst);
-            }
-            for (int x = 1; x <= lastPair; x++)
-            {
-                uint t = (uint)(uPlane[topUv + x] | vPlane[topUv + x] << 16), uv = (uint)(uPlane[curUv + x] | vPlane[curUv + x] << 16);
-                uint avg = tl + t + l + uv + 0x00080008u;
-                uint diag12 = (avg + 2 * (t + l)) >> 3, diag03 = (avg + 2 * (tl + uv)) >> 3;
-                ToRgba(yPlane[topY + 2 * x - 1], (diag12 + tl) >> 1, rgba, topDst + (2 * x - 1) * 4);
-                ToRgba(yPlane[topY + 2 * x], (diag03 + t) >> 1, rgba, topDst + 2 * x * 4);
-                if (bottomY >= 0)
+                nint above = (Math.Max(k - 1, 0) - 8 * mby + ChromaKept) * w.cs, below = (Math.Min(k, lastChroma) - 8 * mby + ChromaKept) * w.cs;
+                Upsample(w.u + above, w.u + below, half, w.lines, w.lines + w.ys);
+                Upsample(w.v + above, w.v + below, half, w.lines + 2 * w.ys, w.lines + 3 * w.ys);
+                for (int y = Math.Max(2 * k - 1, 0); y <= 2 * k && y < height; y++)
                 {
-                    ToRgba(yPlane[bottomY + 2 * x - 1], (diag03 + l) >> 1, rgba, bottomDst + (2 * x - 1) * 4);
-                    ToRgba(yPlane[bottomY + 2 * x], (diag12 + uv) >> 1, rgba, bottomDst + 2 * x * 4);
+                    // an even row lies nearer to the chroma row below
+                    byte* u = w.lines + ((y & 1) == 0 ? w.ys : 0) + 1;
+                    ReadOnlySpan<byte> opacity = alpha.IsEmpty ? default : alpha.Slice(y * width, width);
+                    Span<byte> row = destination.Slice(y * pitch, width * size);
+                    fixed (byte* a = opacity, d = row)
+                        WritePixels(w.y + (y - 16 * mby + LumaKept) * w.ys, u, u + 2 * w.ys, a, size == 4 ? d : w.pixels, width, layout == PixelLayout.BGRA8);
+                    if (size != 4) PixelRows.FromRgba(new ReadOnlySpan<byte>(w.pixels, width * 4), row, width, layout);
                 }
-                tl = t;
-                l = uv;
-            }
-            if ((len & 1) == 0)
-            {
-                ToRgba(yPlane[topY + len - 1], (3 * tl + l + 0x00020002u) >> 2, rgba, topDst + (len - 1) * 4);
-                if (bottomY >= 0) ToRgba(yPlane[bottomY + len - 1], (3 * l + tl + 0x00020002u) >> 2, rgba, bottomDst + (len - 1) * 4);
             }
         }
 
-        // BT.601 limited-range YUV to RGB in libwebp's 14-bit fixed point.
-        private static void ToRgba(int y, uint uv, Span<byte> rgba, int at)
+        // Doubles two chroma rows of count samples in both directions; sample x lands on 2x and 2x + 1 of the upper and lower
+        // rows, which start one sample left of the picture.
+        private static unsafe void Upsample(byte* top, byte* bottom, int count, byte* upper, byte* lower)
         {
-            int u = (int)(uv & 0xFF), v = (int)(uv >> 16);
-            int luma = (y * 19077) >> 8;
-            rgba[at] = Clip8(luma + ((v * 26149) >> 8) - 14234);
-            rgba[at + 1] = Clip8(luma - ((u * 6419) >> 8) - ((v * 13320) >> 8) + 8708);
-            rgba[at + 2] = Clip8(luma + ((u * 33050) >> 8) - 17685);
-            rgba[at + 3] = 255;
+            top[-1] = top[0];
+            top[count] = top[count - 1];
+            bottom[-1] = bottom[0];
+            bottom[count] = bottom[count - 1];
+            int x = 0;
+            if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+                for (; x <= count; x += 32)
+                {
+                    Vector256<byte> a = Vector256.Load(top + x - 1), b = Vector256.Load(top + x), c = Vector256.Load(bottom + x - 1), d = Vector256.Load(bottom + x);
+                    Vector256<byte> s = Avx2.Average(a, d), t = Avx2.Average(b, c), st = s ^ t, ad = a ^ d, bc = b ^ c;
+                    Vector256<byte> mean = Avx2.Average(s, t) - ((ad | bc | st) & Vector256<byte>.One);
+                    Vector256<byte> inner = Avx2.Average(mean, t) - (((bc & st) | (mean ^ t)) & Vector256<byte>.One);
+                    Vector256<byte> outer = Avx2.Average(mean, s) - (((ad & st) | (mean ^ s)) & Vector256<byte>.One);
+                    Vector256<byte> left = Avx2.Average(a, inner), right = Avx2.Average(b, outer);
+                    StoreHalves(Avx2.UnpackLow(left, right), Avx2.UnpackHigh(left, right), upper + 2 * x);
+                    left = Avx2.Average(c, outer);
+                    right = Avx2.Average(d, inner);
+                    StoreHalves(Avx2.UnpackLow(left, right), Avx2.UnpackHigh(left, right), lower + 2 * x);
+                }
+            for (; x <= count; x += 16)
+            {
+                Vector128<byte> a = Vector128.Load(top + x - 1), b = Vector128.Load(top + x), c = Vector128.Load(bottom + x - 1), d = Vector128.Load(bottom + x);
+                Vector128<byte> s = Average(a, d), t = Average(b, c), st = s ^ t, ad = a ^ d, bc = b ^ c;
+                Vector128<byte> mean = Average(s, t) - ((ad | bc | st) & Vector128<byte>.One);
+                Vector128<byte> inner = Average(mean, t) - (((bc & st) | (mean ^ t)) & Vector128<byte>.One);
+                Vector128<byte> outer = Average(mean, s) - (((ad & st) | (mean ^ s)) & Vector128<byte>.One);
+                Vector128<byte> left = Average(a, inner), right = Average(b, outer);
+                ZipLow(left, right).Store(upper + 2 * x);
+                ZipHigh(left, right).Store(upper + 2 * x + 16);
+                left = Average(c, outer);
+                right = Average(d, inner);
+                ZipLow(left, right).Store(lower + 2 * x);
+                ZipHigh(left, right).Store(lower + 2 * x + 16);
+            }
         }
 
-        private static byte Clip8(int v) => (byte)((v & ~16383) == 0 ? v >> 6 : v < 0 ? 0 : 255);
+        // One row of full-width y, u and v into RGBA8 or BGRA8, opaque when there is no alpha row. The samples may be read
+        // past the width; alpha and the target are not touched there.
+        private static unsafe void WritePixels(byte* y, byte* u, byte* v, byte* alpha, byte* target, int width, bool bgra)
+        {
+            byte* spare = stackalloc byte[80];
+            int x = 0;
+            if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+                for (; x + 32 <= width; x += 32)
+                {
+                    Vector256<byte> opacity = alpha == null ? Vector256<byte>.AllBitsSet : Vector256.Load(alpha + x);
+                    WriteThirtyTwo(Vector256.Load(y + x), Vector256.Load(u + x), Vector256.Load(v + x), opacity, target + x * 4, bgra);
+                }
+            for (; x < width; x += 16)
+            {
+                byte* d = target + x * 4, a = alpha == null ? null : alpha + x;
+                if (x + 16 > width)
+                {
+                    d = spare;
+                    if (a != null) new ReadOnlySpan<byte>(a, width - x).CopyTo(new Span<byte>(a = spare + 64, 16));
+                }
+                WriteSixteen(Vector128.Load(y + x), Vector128.Load(u + x), Vector128.Load(v + x), a == null ? Vector128<byte>.AllBitsSet : Vector128.Load(a), d, bgra);
+                if (d == spare) new ReadOnlySpan<byte>(spare, (width - x) * 4).CopyTo(new Span<byte>(target + x * 4, (width - x) * 4));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void WriteSixteen(Vector128<byte> y, Vector128<byte> u, Vector128<byte> v, Vector128<byte> alpha, byte* target, bool bgra)
+        {
+            Vector128<byte> zero = Vector128<byte>.Zero;
+            ToRgb(ZipLow(zero, y).AsUInt16(), ZipLow(zero, u).AsUInt16(), ZipLow(zero, v).AsUInt16(), out Vector128<short> r0, out Vector128<short> g0, out Vector128<short> b0);
+            ToRgb(ZipHigh(zero, y).AsUInt16(), ZipHigh(zero, u).AsUInt16(), ZipHigh(zero, v).AsUInt16(), out Vector128<short> r1, out Vector128<short> g1, out Vector128<short> b1);
+            Vector128<byte> r = PackUnsigned(r0, r1), g = PackUnsigned(g0, g1), b = PackUnsigned(b0, b1);
+            if (bgra) (r, b) = (b, r);
+            Vector128<ushort> rgLow = ZipLow(r, g).AsUInt16(), rgHigh = ZipHigh(r, g).AsUInt16(), baLow = ZipLow(b, alpha).AsUInt16(), baHigh = ZipHigh(b, alpha).AsUInt16();
+            ZipLow(rgLow, baLow).AsByte().Store(target);
+            ZipHigh(rgLow, baLow).AsByte().Store(target + 16);
+            ZipLow(rgHigh, baHigh).AsByte().Store(target + 32);
+            ZipHigh(rgHigh, baHigh).AsByte().Store(target + 48);
+        }
+
+        // BT.601 limited-range YUV to RGB in libwebp's 14-bit fixed point; the samples sit in the high bytes.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ToRgb(Vector128<ushort> y, Vector128<ushort> u, Vector128<ushort> v, out Vector128<short> r, out Vector128<short> g, out Vector128<short> b)
+        {
+            Vector128<ushort> luma = MultiplyHigh(y, 19077), blue = Vector128.Create((ushort)17685);
+            r = Vector128.ShiftRightArithmetic((luma + MultiplyHigh(v, 26149)).AsInt16() - Vector128.Create((short)14234), 6);
+            g = Vector128.ShiftRightArithmetic((luma - MultiplyHigh(u, 6419) - MultiplyHigh(v, 13320)).AsInt16() + Vector128.Create((short)8708), 6);
+            b = Vector128.ShiftRightLogical(Vector128.Max(luma + MultiplyHigh(u, 33050), blue) - blue, 6).AsInt16();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void WriteThirtyTwo(Vector256<byte> y, Vector256<byte> u, Vector256<byte> v, Vector256<byte> alpha, byte* target, bool bgra)
+        {
+            // quarters in the order 0, 2, 1, 3, so that interleaving within each half keeps the pixels in order
+            Vector256<byte> zero = Vector256<byte>.Zero;
+            y = Avx2.Permute4x64(y.AsUInt64(), 0xD8).AsByte();
+            u = Avx2.Permute4x64(u.AsUInt64(), 0xD8).AsByte();
+            v = Avx2.Permute4x64(v.AsUInt64(), 0xD8).AsByte();
+            alpha = Avx2.Permute4x64(alpha.AsUInt64(), 0xD8).AsByte();
+            ToRgb(Avx2.UnpackLow(zero, y).AsUInt16(), Avx2.UnpackLow(zero, u).AsUInt16(), Avx2.UnpackLow(zero, v).AsUInt16(), out Vector256<short> r0, out Vector256<short> g0, out Vector256<short> b0);
+            ToRgb(Avx2.UnpackHigh(zero, y).AsUInt16(), Avx2.UnpackHigh(zero, u).AsUInt16(), Avx2.UnpackHigh(zero, v).AsUInt16(), out Vector256<short> r1, out Vector256<short> g1, out Vector256<short> b1);
+            Vector256<byte> r = Avx2.PackUnsignedSaturate(r0, r1), g = Avx2.PackUnsignedSaturate(g0, g1), b = Avx2.PackUnsignedSaturate(b0, b1);
+            if (bgra) (r, b) = (b, r);
+            Vector256<ushort> rg = Avx2.UnpackLow(r, g).AsUInt16(), ba = Avx2.UnpackLow(b, alpha).AsUInt16();
+            StoreHalves(Avx2.UnpackLow(rg, ba).AsByte(), Avx2.UnpackHigh(rg, ba).AsByte(), target);
+            rg = Avx2.UnpackHigh(r, g).AsUInt16();
+            ba = Avx2.UnpackHigh(b, alpha).AsUInt16();
+            StoreHalves(Avx2.UnpackLow(rg, ba).AsByte(), Avx2.UnpackHigh(rg, ba).AsByte(), target + 64);
+        }
+
+        // Stores two vectors interleaved by half.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe void StoreHalves(Vector256<byte> a, Vector256<byte> b, byte* target)
+        {
+            Avx2.Permute2x128(a, b, 0x20).Store(target);
+            Avx2.Permute2x128(a, b, 0x31).Store(target + 32);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ToRgb(Vector256<ushort> y, Vector256<ushort> u, Vector256<ushort> v, out Vector256<short> r, out Vector256<short> g, out Vector256<short> b)
+        {
+            Vector256<ushort> luma = MultiplyHigh(y, 19077), blue = Vector256.Create((ushort)17685);
+            r = Vector256.ShiftRightArithmetic((luma + MultiplyHigh(v, 26149)).AsInt16() - Vector256.Create((short)14234), 6);
+            g = Vector256.ShiftRightArithmetic((luma - MultiplyHigh(u, 6419) - MultiplyHigh(v, 13320)).AsInt16() + Vector256.Create((short)8708), 6);
+            b = Vector256.ShiftRightLogical(Avx2.SubtractSaturate(luma + MultiplyHigh(u, 33050), blue), 6).AsInt16();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<ushort> MultiplyHigh(Vector256<ushort> a, ushort k) => Avx2.MultiplyHigh(a, Vector256.Create(k));
         #endregion
     }
 }

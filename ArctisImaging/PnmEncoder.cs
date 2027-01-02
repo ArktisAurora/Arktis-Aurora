@@ -1,7 +1,6 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Buffers.Text;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -20,7 +19,7 @@ namespace Arctis.Imaging
             PamTupleType tuple = kind == PnmKind.Pam ? settings.TupleTypeFor(layout) : PamTupleType.Auto;
             int maxval = settings.MaxVal;
             bool plain = settings.Plain, wide = maxval > 255;
-            // samples per pixel, and whether they are luminance or carry alpha
+            // samples per pixel
             int depth = kind switch
             {
                 PnmKind.Pbm or PnmKind.Pgm => 1,
@@ -33,124 +32,102 @@ namespace Arctis.Imaging
                     _ => 4
                 }
             };
-            bool grey = depth <= 2;
             WriteHeader(output, kind, tuple, plain, width, height, depth, maxval);
 
-            Span<ushort> scale = stackalloc ushort[256];
-            for (int v = 0; v < 256; v++) scale[v] = (ushort)((v * maxval + 127) / 255);
-            int sampleBytes = wide ? 2 : 1;
-            int rowBytes = kind == PnmKind.Pbm && !plain ? (width + 7) / 8
-                : plain ? width * depth * 6 + width * depth * 6 / (PlainLine - 6) + 2
-                : width * depth * sampleBytes;
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
-            byte[] samples = ArrayPool<byte>.Shared.Rent(width * 4 * 2);
+            bool bits = kind == PnmKind.Pbm, asIs = !plain && maxval == 255;
+            int count = width * depth;
+            int rowBytes = asIs ? 0 : plain ? count * 6 + count * 6 / (PlainLine - 6) + 2 : bits ? (width + 7) / 8 : wide ? count * 2 : count;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(width * 4 * 2);
             byte[] line = ArrayPool<byte>.Shared.Rent(rowBytes + 8);
-            bool colour = layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8;
-            bool direct = !plain && maxval == 255 && (kind switch
-            {
-                PnmKind.Ppm => colour,
-                PnmKind.Pgm => true,
-                PnmKind.Pam => tuple == PamTupleType.RgbAlpha && layout == PixelLayout.RGBA8,
-                _ => false
-            });
-            bool text = plain && (kind == PnmKind.Ppm ? colour : kind == PnmKind.Pgm);
-            ulong[] tokens = text ? ArrayPool<ulong>.Shared.Rent(256) : Array.Empty<ulong>();
-            if (text)
-                for (int v = 0; v < 256; v++) tokens[v] = Token(scale[v]);
+            // what each 8-bit value is written as: its token in a plain file, its scaled sample in file order in a raw one
+            byte[] entries = ArrayPool<byte>.Shared.Rent(256 * 8);
+            Span<ulong> table = MemoryMarshal.Cast<byte, ulong>(entries.AsSpan(0, 256 * 8));
             try
             {
+                if (!asIs && !bits) FillTable(table, maxval, plain);
                 for (int y = 0; y < height; y++)
                 {
-                    if (text)
+                    ReadOnlySpan<byte> samples = Samples(pixels.Slice(y * pitch), buffer, width, layout, depth);
+                    if (asIs)
                     {
-                        WriteDirect(pixels.Slice(y * pitch), samples, width, layout, kind);
-                        output.Write(line, 0, WriteTokens(samples.AsSpan(0, width * depth), tokens, line));
+                        output.Write(samples);
                         continue;
                     }
-                    if (direct)
-                    {
-                        WriteDirect(pixels.Slice(y * pitch), line, width, layout, kind);
-                        output.Write(line, 0, rowBytes);
-                        continue;
-                    }
-                    PixelRows.ToRgba(pixels.Slice(y * pitch), rgba, width, layout);
-                    Span<ushort> row = MemoryMarshal.Cast<byte, ushort>(samples.AsSpan(0, width * depth * 2));
-                    for (int x = 0; x < width; x++)
-                    {
-                        int r = rgba[x * 4], g = rgba[x * 4 + 1], b = rgba[x * 4 + 2], a = rgba[x * 4 + 3];
-                        if (grey)
-                        {
-                            int luma = layout == PixelLayout.R8 || layout == PixelLayout.RG8 ? r : PixelRows.Luma(r, g, b);
-                            if (kind == PnmKind.Pbm) row[x] = luma < 128 ? (ushort)1 : (ushort)0;
-                            else
-                            {
-                                row[x * depth] = scale[luma];
-                                if (depth == 2) row[x * 2 + 1] = scale[a];
-                            }
-                        }
-                        else
-                        {
-                            row[x * depth] = scale[r];
-                            row[x * depth + 1] = scale[g];
-                            row[x * depth + 2] = scale[b];
-                            if (depth == 4) row[x * 4 + 3] = scale[a];
-                        }
-                    }
-
-                    int at = 0;
-                    if (plain) at = WritePlain(row, line, kind == PnmKind.Pbm);
-                    else if (kind == PnmKind.Pbm)
-                    {
-                        Array.Clear(line, 0, rowBytes);
-                        for (int x = 0; x < width; x++)
-                            if (row[x] != 0) line[x >> 3] |= (byte)(0x80 >> (x & 7));
-                        at = rowBytes;
-                    }
-                    else if (wide)
-                    {
-                        for (int i = 0; i < row.Length; i++) BinaryPrimitives.WriteUInt16BigEndian(line.AsSpan(i * 2), row[i]);
-                        at = rowBytes;
-                    }
-                    else
-                    {
-                        for (int i = 0; i < row.Length; i++) line[i] = (byte)row[i];
-                        at = rowBytes;
-                    }
-                    output.Write(line, 0, at);
+                    int length = rowBytes;
+                    if (plain) length = bits ? WritePlainBits(samples, line) : WriteTokens(samples, table, line);
+                    else if (bits) PackBits(samples, line);
+                    else WriteScaled(samples, table, line, wide);
+                    output.Write(line, 0, length);
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(rgba);
-                ArrayPool<byte>.Shared.Return(samples);
+                ArrayPool<byte>.Shared.Return(buffer);
                 ArrayPool<byte>.Shared.Return(line);
-                if (text) ArrayPool<ulong>.Shared.Return(tokens);
+                ArrayPool<byte>.Shared.Return(entries);
             }
         }
 
-        // One row of 8-bit samples converted straight from the source.
-        private static void WriteDirect(ReadOnlySpan<byte> src, Span<byte> line, int width, PixelLayout layout, PnmKind kind)
+        // One row as 8-bit samples of the given depth: the source itself where it already holds them, else in buffer.
+        private static ReadOnlySpan<byte> Samples(ReadOnlySpan<byte> src, Span<byte> buffer, int width, PixelLayout layout, int depth)
         {
-            switch (kind)
+            int channels = layout == PixelLayout.R8 ? 1 : layout == PixelLayout.RG8 ? 2 : 4;
+            if (depth == channels && layout != PixelLayout.BGRA8) return src.Slice(0, width * depth);
+            if (depth == 4) PixelRows.ToRgba(src, buffer, width, layout);
+            else if (depth == 3 && channels == 4) PixelRows.ToRgb(src, buffer, width, layout);
+            else if (depth == 2 && channels == 1) PixelRows.OpaqueGrey(src, buffer, width);
+            else if (depth == 1 && channels == 2) PixelRows.FromGreyAlpha(src, buffer, width, true);
+            else
             {
-                case PnmKind.Ppm:
-                    PixelRows.ToRgb(src, line, width, layout);
-                    break;
-                case PnmKind.Pam:
-                    src.Slice(0, width * 4).CopyTo(line);
-                    break;
-                default:
-                    if (layout == PixelLayout.R8) src.Slice(0, width).CopyTo(line);
-                    else if (layout == PixelLayout.RG8)
-                        for (int x = 0; x < width; x++) line[x] = src[x * 2];
-                    else
-                    {
-                        int first = layout == PixelLayout.RGBA8 ? 0 : 2, last = 2 - first;
-                        for (int x = 0; x < width; x++) line[x] = PixelRows.Luma(src[x * 4 + first], src[x * 4 + 1], src[x * 4 + last]);
-                    }
-                    break;
+                if (layout != PixelLayout.RGBA8)
+                {
+                    Span<byte> rgba = buffer.Slice(width * 4);
+                    PixelRows.ToRgba(src, rgba, width, layout);
+                    src = rgba;
+                    buffer = buffer.Slice(0, width * 4);
+                }
+                if (depth == 3) PixelRows.ToRgb(src, buffer, width, PixelLayout.RGBA8);
+                else PixelRows.FromRgba(src, buffer, width, depth == 1 ? PixelLayout.R8 : PixelLayout.RG8);
+            }
+            return buffer.Slice(0, width * depth);
+        }
+
+        private static void FillTable(Span<ulong> table, int maxval, bool plain)
+        {
+            for (int v = 0; v < 256; v++)
+            {
+                int sample = (v * maxval + 127) / 255;
+                table[v] = plain ? Token(sample) : maxval > 255 ? BinaryPrimitives.ReverseEndianness((ushort)sample) : (ulong)sample;
             }
         }
+
+        // One row of 8-bit values as raw samples through the table, one or two bytes each.
+        private static void WriteScaled(ReadOnlySpan<byte> values, ReadOnlySpan<ulong> table, Span<byte> line, bool wide)
+        {
+            if (wide)
+            {
+                Span<ushort> row = MemoryMarshal.Cast<byte, ushort>(line).Slice(0, values.Length);
+                for (int i = 0; i < values.Length; i++) row[i] = (ushort)table[values[i]];
+                return;
+            }
+            line = line.Slice(0, values.Length);
+            for (int i = 0; i < values.Length; i++) line[i] = (byte)table[values[i]];
+        }
+
+        // One row of luminance as bits, dark ones set, first pixel highest.
+        private static void PackBits(ReadOnlySpan<byte> luma, Span<byte> line)
+        {
+            int x = 0;
+            for (; x + 8 <= luma.Length; x += 8) line[x >> 3] = (byte)(DarkBytes(BinaryPrimitives.ReadUInt64LittleEndian(luma.Slice(x))) * 0x8040201008040201 >> 56);
+            if (x == luma.Length) return;
+            int last = 0;
+            for (int i = x; i < luma.Length; i++)
+                if (luma[i] < 128) last |= 0x80 >> (i & 7);
+            line[x >> 3] = (byte)last;
+        }
+
+        // 1 in each byte below 128.
+        private static ulong DarkBytes(ulong luma) => ~luma >> 7 & 0x0101010101010101;
 
         private static void WriteHeader(Stream output, PnmKind kind, PamTupleType tuple, bool plain, int width, int height, int depth, int maxval)
         {
@@ -179,10 +156,10 @@ namespace Arctis.Imaging
             output.Write(text.Slice(0, written));
         }
 
-        // A sample's ASCII digits in the low bytes, first digit lowest, and their count in the top byte.
+        // A sample's ASCII digits and a space in the low bytes, first digit lowest, and the digit count in the top byte.
         private static ulong Token(int sample)
         {
-            ulong token = 0;
+            ulong token = ' ';
             int count = 0;
             do
             {
@@ -194,69 +171,38 @@ namespace Arctis.Imaging
             return token | (ulong)count << 56;
         }
 
-        // One row of 8-bit values as ASCII through the token table, wrapped the same way as WritePlain.
-        private static int WriteTokens(ReadOnlySpan<byte> values, ulong[] tokens, byte[] line)
+        // One row of 8-bit values as ASCII through the token table, separated by spaces and wrapped before 70 columns.
+        private static int WriteTokens(ReadOnlySpan<byte> values, ReadOnlySpan<ulong> tokens, byte[] line)
         {
             ref byte dst = ref MemoryMarshal.GetArrayDataReference(line);
-            int at = 0, column = 0;
+            int at = 0, start = 0;
             for (int i = 0; i < values.Length; i++)
             {
                 ulong token = tokens[values[i]];
-                int digits = (int)(token >> 56);
-                if (column > 0)
+                int end = at + (int)(token >> 56);
+                if (end - start > PlainLine)
                 {
-                    if (column + 1 + digits > PlainLine)
-                    {
-                        Unsafe.Add(ref dst, at++) = (byte)'\n';
-                        column = 0;
-                    }
-                    else
-                    {
-                        Unsafe.Add(ref dst, at++) = (byte)' ';
-                        column++;
-                    }
+                    Unsafe.Add(ref dst, at - 1) = (byte)'\n';
+                    start = at;
                 }
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref dst, at), token);
-                at += digits;
-                column += digits;
+                at = end + 1;
             }
-            Unsafe.Add(ref dst, at++) = (byte)'\n';
+            Unsafe.Add(ref dst, at - 1) = (byte)'\n';
             return at;
         }
 
-        // One row of samples as ASCII, wrapped before 70 columns: bits without separators, numbers with spaces.
-        private static int WritePlain(ReadOnlySpan<ushort> row, byte[] line, bool bits)
+        // One row of luminance as ASCII bits, 1 for dark, in lines of 70 without separators.
+        private static int WritePlainBits(ReadOnlySpan<byte> luma, Span<byte> line)
         {
-            int at = 0, column = 0;
-            for (int i = 0; i < row.Length; i++)
+            int at = 0;
+            for (int x = 0; x < luma.Length; x += PlainLine)
             {
-                if (bits)
-                {
-                    if (column == PlainLine)
-                    {
-                        line[at++] = (byte)'\n';
-                        column = 0;
-                    }
-                    line[at++] = row[i] != 0 ? (byte)'1' : (byte)'0';
-                    column++;
-                    continue;
-                }
-                int digits = row[i] < 10 ? 1 : row[i] < 100 ? 2 : row[i] < 1000 ? 3 : row[i] < 10000 ? 4 : 5;
-                if (column > 0 && column + 1 + digits > PlainLine)
-                {
-                    line[at++] = (byte)'\n';
-                    column = 0;
-                }
-                else if (column > 0)
-                {
-                    line[at++] = (byte)' ';
-                    column++;
-                }
-                Utf8Formatter.TryFormat(row[i], line.AsSpan(at), out int written);
-                at += written;
-                column += written;
+                int end = Math.Min(x + PlainLine, luma.Length), i = x;
+                for (; i + 8 <= end; i += 8, at += 8) BinaryPrimitives.WriteUInt64LittleEndian(line.Slice(at), DarkBytes(BinaryPrimitives.ReadUInt64LittleEndian(luma.Slice(i))) | 0x3030303030303030);
+                for (; i < end; i++) line[at++] = luma[i] < 128 ? (byte)'1' : (byte)'0';
+                line[at++] = (byte)'\n';
             }
-            line[at++] = (byte)'\n';
             return at;
         }
     }
