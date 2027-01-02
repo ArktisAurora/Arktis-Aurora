@@ -27,6 +27,9 @@ namespace ArctisAurora.Tests
         // note shape and rewrap step
         private const int blockCount = 1000;
         private const int blockChars = 1000;
+        private const int shortCount = 20000;
+        private const int shortChars = 50;
+        private const int paragraphChars = 1000000;
         private const float noteWidth = 800f;
         private const float rewrapStep = 8f;
         private const float pageWidthMm = 210f;
@@ -80,9 +83,18 @@ namespace ArctisAurora.Tests
         }
 
         [A_XSDActionDependency("Perf.TypeLargeNote", "Test")]
-        private static IEnumerator<int> TypeLargeNote(TestContext t)
+        private static IEnumerator<int> TypeLargeNote(TestContext t) => TypeInto(t, blockCount, blockChars);
+
+        [A_XSDActionDependency("Perf.TypeShortLines", "Test")]
+        private static IEnumerator<int> TypeShortLines(TestContext t) => TypeInto(t, shortCount, shortChars);
+
+        [A_XSDActionDependency("Perf.TypeLongParagraph", "Test")]
+        private static IEnumerator<int> TypeLongParagraph(TestContext t) => TypeInto(t, 1, paragraphChars);
+
+        // Types at the end of the first block, one character a tick.
+        private static IEnumerator<int> TypeInto(TestContext t, int blocks, int chars)
         {
-            OpenNote(t);
+            OpenNote(t, blocks, chars);
             yield return 2;
 
             for (int i = 0; i < warmupTicks; i++)
@@ -125,9 +137,14 @@ namespace ArctisAurora.Tests
         }
 
         [A_XSDActionDependency("Perf.ResizeLargeNote", "Test")]
-        private static IEnumerator<int> ResizeLargeNote(TestContext t)
+        private static IEnumerator<int> ResizeLargeNote(TestContext t) => ResizeNote(t, blockCount, blockChars);
+
+        [A_XSDActionDependency("Perf.ResizeShortLines", "Test")]
+        private static IEnumerator<int> ResizeShortLines(TestContext t) => ResizeNote(t, shortCount, shortChars);
+
+        private static IEnumerator<int> ResizeNote(TestContext t, int blocks, int chars)
         {
-            DocumentEditorControl editor = OpenNote(t);
+            DocumentEditorControl editor = OpenNote(t, blocks, chars);
             yield return 2;
 
             for (int i = 0; i < warmupTicks; i++)
@@ -447,15 +464,15 @@ namespace ArctisAurora.Tests
         #endregion
 
         // Shows an editor holding a generated note, caret at the end of the first block.
-        private static DocumentEditorControl OpenNote(TestContext t)
+        private static DocumentEditorControl OpenNote(TestContext t, int blocks = blockCount, int chars = blockChars)
         {
-            StringBuilder builder = new StringBuilder(blockChars);
-            while (builder.Length < blockChars)
+            StringBuilder builder = new StringBuilder(chars);
+            while (builder.Length < chars)
                 builder.Append("The quick brown fox jumps over the lazy dog while every line of the note wraps again. ");
-            string paragraph = builder.ToString(0, blockChars);
+            string paragraph = builder.ToString(0, chars);
 
-            RichTextDocument document = new RichTextDocument { blocks = new NoteNode[blockCount] };
-            for (int i = 0; i < blockCount; i++)
+            RichTextDocument document = new RichTextDocument { blocks = new NoteNode[blocks] };
+            for (int i = 0; i < blocks; i++)
             {
                 NoteBlock block = new NoteBlock();
                 block.AppendRun(new Run { text = paragraph });

@@ -10,6 +10,12 @@
 		<Budget Zone="Step.Main.Logic" P95="1" Max="8" AllocKB="37"/>
 		<Budget Zone="Document.MeasureBlocks" P95="1" Max="8" AllocKB="327"/>
 	</Test>
+	<Test Action="Perf.TypeShortLines">
+		<Budget Zone="Step.Main.Layout" P95="3" Max="8" AllocKB="3"/>
+	</Test>
+	<Test Action="Perf.TypeLongParagraph">
+		<Budget Zone="Step.Main.Layout" P95="3.5" Max="8" AllocKB="1"/>
+	</Test>
 	<Test Action="Perf.AnimationBurst">
 		<Budget Zone="Step.Animation.Step" P95="2.5" Max="8" AllocKB="1"/>
 	</Test>
@@ -25,6 +31,9 @@
 	</Test>
 	<Test Action="Perf.ResizeLargeNote">
 		<Budget Zone="Step.Main.Layout" P95="1.5" Max="8" AllocKB="1"/>
+	</Test>
+	<Test Action="Perf.ResizeShortLines">
+		<Budget Zone="Step.Main.Layout" P95="3" Max="8" AllocKB="1"/>
 	</Test>
 	<Test Action="Perf.SaveLargeNote.InPlace">
 		<Budget Zone="Note.Save" P95="3" Max="8" AllocKB="672"/>

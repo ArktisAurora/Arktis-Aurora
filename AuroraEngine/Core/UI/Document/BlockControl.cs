@@ -332,6 +332,9 @@ namespace ArctisAurora.Core.UI.Document
         // a code block that wraps its lines; .axml only, so Markdown code never wraps
         public bool codeWrap { get => note.codeWrap; set => note.codeWrap = value; }
 
+        // its place in the flow as the document last laid it out
+        internal int flowIndex;
+
         // set by a Paged document: code wraps at the text column whatever codeWrap says
         internal bool pagedWrap
         {

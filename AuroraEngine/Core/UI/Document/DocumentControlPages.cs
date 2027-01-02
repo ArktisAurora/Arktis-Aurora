@@ -66,7 +66,7 @@ namespace ArctisAurora.Core.UI.Document
 
             float y = from == 0 ? top + headerHeight : blockTops[from - 1] + blockHeights[from - 1];
             float textWidth = MathF.Max(0f, paper.X - Mm(page.marginLeft + page.marginRight));
-            floats.RemoveAll(f => f.block.parent != this || blockControls.IndexOf(f.block) is int anchor && (anchor < 0 || anchor >= from));
+            LiftFloats(from);
             int index = 0;
             bool settled = false;
             Entity previous = null;
@@ -214,6 +214,7 @@ namespace ArctisAurora.Core.UI.Document
                     }
                 }
                 float gave = bands.PageOf(blockTop) == gapPage ? shrink : 0f;
+                if (block != null) block.flowIndex = index;
                 if (index < blockControls.Count)
                 {
                     blockTops[index] = blockTop;
@@ -310,8 +311,7 @@ namespace ArctisAurora.Core.UI.Document
             if (settled)
             {
                 y = blockTops[^1] + blockHeights[^1];
-                for (int i = index; i < blockControls.Count; i++)
-                    if (blockControls[i] is BlockControl unchanged) RegisterFloats(unchanged, blockTops[i]);
+                DropFloats(index);
             }
             else if (index < blockControls.Count)
             {
@@ -446,8 +446,6 @@ namespace ArctisAurora.Core.UI.Document
 
         private static bool IsInsert(Entity child) => (child as BlockControl)?.insert != null || TableIn(child)?.insert != null;
 
-        private static bool Remeasured(Control control) => ((ArrangeFlags)control.arrange.flags & ArrangeFlags.Remeasured) != 0;
-
         // Millimetres on the page to design pixels at the current zoom.
         private float Mm(float mm) => mm * PageLayout.PxPerMm * zoom;
 
@@ -477,7 +475,13 @@ namespace ArctisAurora.Core.UI.Document
         }
 
         // Each page sheet's arranged rect, first page first.
-        internal IEnumerable<LayoutRect> PageRects() => pages.Take(pageCount).Select(sheet => sheet.arrangedRect);
+        internal LayoutRect[] PageRects()
+        {
+            FlowOrigin(out float x, out float top, out _, out _);
+            LayoutRect[] rects = new LayoutRect[Math.Min(pageCount, pages.Count)];
+            for (int i = 0; i < rects.Length; i++) rects[i] = PageRect(i, x, top);
+            return rects;
+        }
 
         // Writes each sheet's running head and foot, or its number in the bottom margin, or clears them.
         private void NumberPages()
@@ -656,13 +660,20 @@ namespace ArctisAurora.Core.UI.Document
             }
         }
 
-        private void ArrangePages(float x, float y, float width)
+        // Arranges the sheets touching from..to, measured from the first one's top.
+        private void ArrangePages(float x, float y, float from, float to)
         {
-            for (int i = 0; i < pages.Count; i++)
-                pages[i].Arrange(i < pageCount
-                    ? new LayoutRect(x, y + i * (pageHeight + PageGap * zoom), width, i == pageCount - 1 ? lastPageHeight : pageHeight)
-                    : new LayoutRect(x, y, 0f, 0f));
+            float stride = pageHeight + PageGap * zoom;
+            int sheets = Math.Min(pageCount, pages.Count);
+            for (int i = Math.Max(0, (int)(from / stride)); i < sheets && i * stride < to; i++)
+            {
+                pages[i].Arrange(PageRect(i, x, y));
+                inPlace.Add(pages[i]);
+            }
         }
+
+        private LayoutRect PageRect(int page, float x, float y) =>
+            new LayoutRect(x, y + page * (pageHeight + PageGap * zoom), PaperWidth, page == pageCount - 1 ? lastPageHeight : pageHeight);
         #endregion
     }
 }

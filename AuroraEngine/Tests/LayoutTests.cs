@@ -344,6 +344,65 @@ namespace ArctisAurora.Tests
             yield break;
         }
 
+        // Edits a text at random places; every reused measure equals a fresh one, and the lines past an edit are kept.
+        [A_XSDActionDependency("Layout.EditMatchesFresh", "Test")]
+        private static IEnumerator<int> EditMatchesFresh(TestContext t)
+        {
+            const int edits = 1500;
+            IGlyphMetrics metrics = new FontAssetGlyphMetrics();
+            AtlasMetaData atlas = AssetRegistries.GetRegistryByValueType<string, FontAsset>(typeof(FontAsset))["default"].atlasMetaData;
+            string[] pieces = { "a", " ", "\t", "\u00AD", "\u00A0", "word ", "AV To ", "  ", "Pneumonoultramicroscopicsilicovolcanoconiosis", "two words and more " };
+            string opening = "";
+            for (int i = 0; i < 12; i++) opening += "Lorem ipsum dolor sit amet, con\u00ADsectetur adipiscing\telit, sed do eiusmod tempor. ";
+
+            Random random = new Random(7);
+            foreach ((float width, float indent, bool styled) in new[] { (300f, 0f, false), (300f, 24f, false), (90f, 0f, true), (420f, 24f, true), (float.MaxValue, 0f, false) })
+            {
+                string text = opening;
+                int bold = 100, italic = 260;
+                BlockLayout reused = TextMeasurer.MeasureBlock(EditedRuns(text, bold, italic, styled, atlas), width, metrics, 1.5f, indent);
+                int wrong = 0, kept = 0;
+                for (int i = 0; i < edits; i++)
+                {
+                    int at = random.Next(text.Length + 1);
+                    int removed = random.Next(3) == 0 ? Math.Min(random.Next(1, 20), text.Length - at) : 0;
+                    string added = removed > 0 && random.Next(2) == 0 ? "" : pieces[random.Next(pieces.Length)];
+                    if (text.Length - removed + added.Length < 300) continue;
+
+                    int shift = added.Length - removed;
+                    if (at + removed <= bold) bold += shift;
+                    if (at + removed <= italic) italic += shift;
+                    if (bold < 1 || italic <= bold) (bold, italic) = (100, 260);
+                    text = string.Concat(text.AsSpan(0, at), added, text.AsSpan(at + removed));
+                    if (italic >= text.Length) (bold, italic) = (100, 260);
+
+                    // what pagination and alignment leave on the lines
+                    foreach (TextLine line in reused.lines) (line.top, line.left) = (line.top + 7f, 3f);
+                    TextLine last = reused.lines[^1];
+
+                    List<TextMeasurer.Run> runs = EditedRuns(text, bold, italic, styled, atlas);
+                    reused = TextMeasurer.MeasureBlock(runs, width, metrics, 1.5f, indent, reuse: reused);
+                    if (!Same(reused, TextMeasurer.MeasureBlock(runs, width, metrics, 1.5f, indent))) wrong++;
+                    if (ReferenceEquals(reused.lines[^1], last)) kept++;
+                }
+                t.Check(wrong == 0, $"at {width} px, indent {indent}, {(styled ? "three styles" : "one style")}: {wrong} of {edits} edits measure unlike a fresh one");
+                t.Check(width == float.MaxValue || kept > edits / 3, $"and {kept} keep the last line");
+            }
+            yield break;
+        }
+
+        // one style, or regular, bold 20 and italic
+        private static List<TextMeasurer.Run> EditedRuns(string text, int bold, int italic, bool styled, AtlasMetaData atlas)
+        {
+            if (!styled) return new List<TextMeasurer.Run> { new TextMeasurer.Run(text, 0, text.Length, "default", atlas, 16, FontStyle.Regular) };
+            return new List<TextMeasurer.Run>
+            {
+                new TextMeasurer.Run(text, 0, bold, "default", atlas, 16, FontStyle.Regular),
+                new TextMeasurer.Run(text, bold, italic - bold, "default", atlas, 20, FontStyle.Bold),
+                new TextMeasurer.Run(text, italic, text.Length - italic, "default", atlas, 16, FontStyle.Italic),
+            };
+        }
+
         [A_XSDActionDependency("Layout.LabelShortens", "Test")]
         private static IEnumerator<int> LabelShortens(TestContext t)
         {
@@ -428,7 +487,7 @@ namespace ArctisAurora.Tests
             {
                 TextLine x = a.lines[i], y = b.lines[i];
                 if (x.width != y.width || x.ascent != y.ascent || x.descent != y.descent || x.top != y.top
-                    || x.left != y.left || x.room != y.room || x.segments.Count != y.segments.Count) return false;
+                    || x.left != y.left || x.room != y.room || x.hyphen != y.hyphen || x.segments.Count != y.segments.Count) return false;
                 for (int s = 0; s < x.segments.Count; s++)
                     if (!x.segments[s].Equals(y.segments[s])) return false;
             }
