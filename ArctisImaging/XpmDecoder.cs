@@ -1,7 +1,10 @@
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections.Generic;
+using System.Buffers.Text;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Arctis.Imaging
 {
@@ -10,10 +13,18 @@ namespace Arctis.Imaging
     internal static class XpmDecoder
     {
         private const int MaxCharsPerPixel = 8;
+        private const ulong HashFactor = 0x9E3779B97F4A7C15;
 
         private struct Info
         {
             public int width, height, colours, cpp, tableStart;
+        }
+
+        private struct Slot
+        {
+            public ulong key;
+            public uint pixel;
+            public bool used;
         }
 
         internal static bool TryReadHeader(ReadOnlySpan<byte> data, out ImageHeader header)
@@ -27,43 +38,112 @@ namespace Arctis.Imaging
         internal static void Decode(ReadOnlySpan<byte> data, Span<byte> destination, int pitch, PixelLayout layout)
         {
             if (!TryReadInfo(data, out Info info)) throw new ImageFormatException("XPM header is invalid");
+            switch (layout)
+            {
+                case PixelLayout.R8: DecodeAs<byte>(data, info, destination, pitch, layout); break;
+                case PixelLayout.RG8: DecodeAs<ushort>(data, info, destination, pitch, layout); break;
+                default: DecodeAs<uint>(data, info, destination, pitch, layout); break;
+            }
+        }
+
+        // T is one pixel of the layout; the tables hold colours already converted to it.
+        private static void DecodeAs<T>(ReadOnlySpan<byte> data, in Info info, Span<byte> destination, int pitch, PixelLayout layout) where T : unmanaged
+        {
             int width = info.width, cpp = info.cpp;
             bool direct = cpp <= 2;
-            uint[] table = direct ? ArrayPool<uint>.Shared.Rent(1 << (8 * cpp)) : Array.Empty<uint>();
-            Dictionary<ulong, uint> keyed = direct ? null! : new Dictionary<ulong, uint>(info.colours);
-            byte[] rgba = ArrayPool<byte>.Shared.Rent(width * 4);
+            // a valid colour entry fills at least cpp + 8 bytes of the file, so the hash table is never over half full
+            int bits = direct ? 8 * cpp : BitOperations.Log2((uint)Math.Min(info.colours, data.Length / (cpp + 8)) | 1) + 2;
+            int size = 1 << bits, shift = 64 - bits;
+            uint[] table = direct ? ArrayPool<uint>.Shared.Rent(size) : Array.Empty<uint>();
+            Slot[] hashed = direct ? Array.Empty<Slot>() : ArrayPool<Slot>.Shared.Rent(size);
             try
             {
-                if (direct) table.AsSpan(0, 1 << (8 * cpp)).Clear();
+                if (direct) table.AsSpan(0, size).Clear();
+                else hashed.AsSpan(0, size).Clear();
                 int pos = info.tableStart;
                 for (int i = 0; i < info.colours; i++)
                 {
                     ReadOnlySpan<byte> entry = NextString(data, ref pos);
                     if (entry.Length < cpp) throw new ImageFormatException("XPM colour entry is shorter than its key");
-                    uint colour = ParseColour(entry.Slice(cpp));
-                    if (direct) table[Key(entry, cpp)] = colour;
-                    else keyed[(ulong)Key(entry, cpp) | (ulong)KeyHigh(entry, cpp) << 32] = colour;
+                    uint pixel = ToLayout(ParseColour(entry.Slice(cpp)), layout);
+                    ulong key = KeyEndingAt(ref Unsafe.Add(ref MemoryMarshal.GetReference(entry), cpp), 64 - 8 * cpp);
+                    if (direct)
+                    {
+                        table[(int)key] = pixel;
+                        continue;
+                    }
+                    int at = (int)(key * HashFactor >> shift);
+                    while (hashed[at].used && hashed[at].key != key) at = at + 1 & size - 1;
+                    hashed[at] = new Slot { key = key, pixel = pixel, used = true };
                 }
+
+                ref uint pixels = ref MemoryMarshal.GetArrayDataReference(table);
+                ref Slot slots = ref MemoryMarshal.GetArrayDataReference(hashed);
                 for (int y = 0; y < info.height; y++)
                 {
                     ReadOnlySpan<byte> row = NextString(data, ref pos);
-                    if (row.Length < width * cpp) throw new ImageFormatException("XPM pixel row is short");
-                    for (int x = 0; x < width; x++)
+                    if (row.Length < (long)width * cpp) throw new ImageFormatException("XPM pixel row is short");
+                    Span<byte> line = destination.Slice(y * pitch, width * Unsafe.SizeOf<T>());
+                    ref byte s = ref MemoryMarshal.GetReference(row);
+                    ref T d = ref Unsafe.As<byte, T>(ref MemoryMarshal.GetReference(line));
+                    int x = 0;
+                    if (cpp == 1 && Unsafe.SizeOf<T>() == 4) PixelRows.LookupRow(row, table, width, line);
+                    else if (cpp == 1)
                     {
-                        ReadOnlySpan<byte> k = row.Slice(x * cpp, cpp);
-                        uint c;
-                        if (direct) c = table[Key(k, cpp)];
-                        else if (!keyed.TryGetValue((ulong)Key(k, cpp) | (ulong)KeyHigh(k, cpp) << 32, out c)) c = 0;
-                        BinaryPrimitives.WriteUInt32LittleEndian(rgba.AsSpan(x * 4), c);
+                        for (; x + 4 <= width; x += 4)
+                        {
+                            uint keys = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref s, x));
+                            Unsafe.Add(ref d, x) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(byte)keys));
+                            Unsafe.Add(ref d, x + 1) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(byte)(keys >> 8)));
+                            Unsafe.Add(ref d, x + 2) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(byte)(keys >> 16)));
+                            Unsafe.Add(ref d, x + 3) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(keys >> 24)));
+                        }
+                        for (; x < width; x++) Unsafe.Add(ref d, x) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, Unsafe.Add(ref s, x)));
                     }
-                    PixelRows.FromRgba(rgba, destination.Slice(y * pitch), width, layout);
+                    else if (direct)
+                    {
+                        for (; x + 4 <= width; x += 4)
+                        {
+                            ulong keys = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref s, x * 2));
+                            Unsafe.Add(ref d, x) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(ushort)keys));
+                            Unsafe.Add(ref d, x + 1) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(ushort)(keys >> 16)));
+                            Unsafe.Add(ref d, x + 2) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(ushort)(keys >> 32)));
+                            Unsafe.Add(ref d, x + 3) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, (nuint)(keys >> 48)));
+                        }
+                        for (; x < width; x++) Unsafe.Add(ref d, x) = Unsafe.As<uint, T>(ref Unsafe.Add(ref pixels, Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref s, x * 2))));
+                    }
+                    else
+                    {
+                        int drop = 64 - 8 * cpp;
+                        for (; x < width; x++)
+                        {
+                            s = ref Unsafe.Add(ref s, cpp);
+                            ulong key = KeyEndingAt(ref s, drop);
+                            nuint at = (nuint)(key * HashFactor >> shift);
+                            // an unused slot holds pixel 0, the colour of a key that is not in the table
+                            while (Unsafe.Add(ref slots, at).key != key && Unsafe.Add(ref slots, at).used) at = at + 1 & (nuint)size - 1;
+                            Unsafe.Add(ref d, x) = Unsafe.As<uint, T>(ref Unsafe.Add(ref slots, at).pixel);
+                        }
+                    }
                 }
             }
             finally
             {
                 if (direct) ArrayPool<uint>.Shared.Return(table);
-                ArrayPool<byte>.Shared.Return(rgba);
+                else ArrayPool<Slot>.Shared.Return(hashed);
             }
+        }
+
+        // The key before end, cut from eight bytes; the file's first line keeps them inside the file.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong KeyEndingAt(ref byte end, int drop) => Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref end, -8)) >> drop;
+
+        private static uint ToLayout(uint rgba, PixelLayout layout)
+        {
+            if (layout == PixelLayout.RGBA8) return rgba;
+            byte r = (byte)rgba, g = (byte)(rgba >> 8), b = (byte)(rgba >> 16);
+            if (layout == PixelLayout.BGRA8) return rgba & 0xFF00FF00 | (uint)r << 16 | b;
+            return PixelRows.Luma(r, g, b) | rgba >> 24 << 8;
         }
 
         private static bool TryReadInfo(ReadOnlySpan<byte> data, out Info info)
@@ -120,6 +200,10 @@ namespace Arctis.Imaging
         // The colour for the first of the c, g, g4, m keys present, in that order of preference.
         private static uint ParseColour(ReadOnlySpan<byte> spec)
         {
+            // the common " c #RRGGBB"
+            if (spec.Length == 10 && spec.StartsWith(" c #"u8) && Utf8Parser.TryParse(spec.Slice(4), out uint rgb, out int read, 'x') && read == 6)
+                return 0xFF000000u | BinaryPrimitives.ReverseEndianness(rgb << 8);
+
             ReadOnlySpan<byte> best = default;
             int bestRank = int.MaxValue;
             int p = 0;
@@ -190,20 +274,6 @@ namespace Arctis.Imaging
                 n = n * 10 + t[i] - '0';
             }
             return n;
-        }
-
-        private static uint Key(ReadOnlySpan<byte> k, int cpp)
-        {
-            uint v = 0;
-            for (int i = 0; i < cpp && i < 4; i++) v |= (uint)k[i] << (8 * i);
-            return v;
-        }
-
-        private static uint KeyHigh(ReadOnlySpan<byte> k, int cpp)
-        {
-            uint v = 0;
-            for (int i = 4; i < cpp; i++) v |= (uint)k[i] << (8 * (i - 4));
-            return v;
         }
     }
 }

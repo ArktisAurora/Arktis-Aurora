@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace Arctis.Imaging
 {
@@ -236,7 +237,7 @@ namespace Arctis.Imaging
                                 st.block = NeedHeader;
                                 break;
                             }
-                            int flength = (int)(f >> 16) + (int)((saved & ((1ul << (int)(f & 31)) - 1)) >> (int)(f >> 8 & 15));
+                            int flength = (int)(f >> 16) + Extra(saved, f);
 
                             uint g = dist[bits & ((1u << DistBits) - 1)];
                             if ((g & SubF) != 0) g = dist[(g >> 16) + (uint)((bits >> DistBits) & ((1u << (int)(g >> 8 & 15)) - 1))];
@@ -244,7 +245,7 @@ namespace Arctis.Imaging
                             bits >>= (int)g;
                             count -= (int)(g & 31);
                             if ((g & Exc) != 0) throw new ImageFormatException("zlib streamhas an invalid distance code");
-                            int fdistance = (int)(g >> 16) + (int)((saved & ((1ul << (int)(g & 31)) - 1)) >> (int)(g >> 8 & 15));
+                            int fdistance = (int)(g >> 16) + Extra(saved, g);
                             if (fdistance > o - start) throw new ImageFormatException("zlib streamrefers before its start");
 
                             bits |= (BitConverter.IsLittleEndian ? *(ulong*)p : BinaryPrimitives.ReverseEndianness(*(ulong*)p)) << count;
@@ -327,7 +328,7 @@ namespace Arctis.Imaging
                         st.block = NeedHeader;
                         break;
                     }
-                    int length = (int)(e >> 16) + (int)((keep & ((1ul << (int)(e & 31)) - 1)) >> (int)(e >> 8 & 15));
+                    int length = (int)(e >> 16) + Extra(keep, e);
 
                     uint d = dist[bits & ((1u << DistBits) - 1)];
                     if ((d & SubF) != 0) d = dist[(d >> 16) + (uint)((bits >> DistBits) & ((1u << (int)(d >> 8 & 15)) - 1))];
@@ -335,7 +336,7 @@ namespace Arctis.Imaging
                     bits >>= (int)d;
                     count -= (int)(d & 31);
                     if ((d & Exc) != 0) throw new ImageFormatException("zlib streamhas an invalid distance code");
-                    int distance = (int)(d >> 16) + (int)((keep & ((1ul << (int)(d & 31)) - 1)) >> (int)(d >> 8 & 15));
+                    int distance = (int)(d >> 16) + Extra(keep, d);
 
                     if (distance > o - start) throw new ImageFormatException("zlib streamrefers before its start");
                     if (length > outEnd - o) throw new ImageFormatException("zlib stream is longer than its output");
@@ -349,6 +350,12 @@ namespace Arctis.Imaging
             }
             return o;
         }
+
+        // The extra bits of a length or distance, from the bits as they stood before its entry was consumed.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int Extra(ulong saved, uint entry) => Bmi2.X64.IsSupported
+            ? (int)(Bmi2.X64.ZeroHighBits(saved, entry) >> (int)(entry >> 8))
+            : (int)((saved & ((1ul << (int)(entry & 31)) - 1)) >> (int)(entry >> 8 & 15));
 
         // Copies a match: eight bytes at a time when the source is at least eight back and there is room to overshoot.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]

@@ -12,7 +12,11 @@ namespace Arctis.Imaging
     // ZSoft PCX: 1-bit with 1-4 planes, 2/4/8-bit indexed, 8-bit with 3 or 4 planes; plain or RLE scanlines.
     internal static class PcxDecoder
     {
-        private const int HeaderSize = 128, TrailerSize = 769;
+        // a block of runs can end 32 runs of 63 bytes past the line, and whole-vector stores 64 bytes past that
+        private const int HeaderSize = 128, TrailerSize = 769, LineSlack = 32 * 63 + 128;
+
+        // bit deposit and extract in hardware; AMD families 15h to 18h, up to Zen 2, run them as microcode
+        private static readonly bool FastDeposit = Bmi2.X64.IsSupported && CpuFamily() is < 0x15 or > 0x18;
 
         private struct Info
         {
@@ -54,12 +58,10 @@ namespace Arctis.Imaging
                 else palette[i] = 0xFF000000u;
             }
 
-            // 8-bit rows go straight into RGBA8/BGRA8 destinations and sub-byte rows into any; the rest through an RGBA8 row
-            bool packed = bits < 8;
-            bool direct = packed || bits == 8 && (layout == PixelLayout.RGBA8 || layout == PixelLayout.BGRA8), bgra = layout == PixelLayout.BGRA8;
+            bool packed = bits < 8, bgra = layout == PixelLayout.BGRA8, luma = layout == PixelLayout.R8 || layout == PixelLayout.RG8;
             bool grey = bits == 8 && planes == 1;
             for (int i = 0; grey && i < 256; i++) grey = palette[i] == ((uint)i * 0x010101u | 0xFF000000u);
-            if (direct && bgra && !rgb)
+            if (bgra && !rgb)
                 for (int i = 0; i < 256; i++)
                 {
                     uint c = palette[i];
@@ -68,7 +70,6 @@ namespace Arctis.Imaging
 
             // sub-byte palette as three 16-byte channel tables in destination byte order; R8/RG8 keep luma in the first
             Span<byte> tables = stackalloc byte[48];
-            bool luma = layout == PixelLayout.R8 || layout == PixelLayout.RG8;
             for (int i = 0; packed && i < 16; i++)
             {
                 uint c = palette[i];
@@ -77,53 +78,60 @@ namespace Arctis.Imaging
                 tables[32 + i] = (byte)(c >> 16);
             }
 
-            byte[] line = ArrayPool<byte>.Shared.Rent(lineBytes + 64);
-            byte[]? rgba = direct ? null : ArrayPool<byte>.Shared.Rent(width * 4);
+            // 8-bit colour goes to R8/RG8 through blocks of RGBA8; everything else straight into the destination
+            bool viaRgba = luma && !packed && !grey;
+            int step = viaRgba ? 256 : width, size = layout == PixelLayout.R8 ? 1 : 2;
+            Span<byte> rgba = stackalloc byte[1024];
+            byte[] line = ArrayPool<byte>.Shared.Rent(lineBytes + LineSlack);
             byte[]? idx = packed ? ArrayPool<byte>.Shared.Rent(width + 256) : null;
             try
             {
-                int pos = HeaderSize, end = trailer ? data.Length - TrailerSize : data.Length, runLeft = 0;
+                int pos = HeaderSize, end = trailer ? data.Length - TrailerSize : data.Length, filled = lineBytes, runLeft = 0;
                 byte runValue = 0;
                 for (int y = 0; y < info.height; y++)
                 {
-                    ReadLine(data, ref pos, end, line, lineBytes, info.encoding == 1, ref runLeft, ref runValue);
+                    ReadLine(data, ref pos, end, line, ref filled, lineBytes, info.encoding == 1, ref runLeft, ref runValue);
                     Span<byte> row = destination.Slice(y * pitch);
-                    if (direct)
+                    if (packed)
                     {
-                        if (rgb) InterleavePlanes(line, bpl, width, planes == 4, row, bgra);
-                        else if (packed)
-                        {
-                            if (bits == 1) PixelRows.BitIndices(line, bpl, planes, idx, width);
-                            else PixelRows.PackedIndices(line, bits, idx, width);
-                            PixelRows.LookupIndices(idx, tables, width, row, layout);
-                        }
-                        else if (grey) PixelRows.FromGrey(line, row, width);
-                        else PixelRows.LookupRow(line, palette, width, row);
+                        if (bits == 1) PixelRows.BitIndices(line, bpl, planes, idx, width);
+                        else PixelRows.PackedIndices(line, bits, idx, width);
+                        PixelRows.LookupIndices(idx, tables, width, row, layout);
                         continue;
                     }
-
-                    for (int x = 0; x < width; x++)
+                    if (grey)
                     {
-                        uint c = rgb ? line[x] | (uint)line[bpl + x] << 8 | (uint)line[2 * bpl + x] << 16 | (planes == 4 ? (uint)line[3 * bpl + x] << 24 : 0xFF000000u) : palette[line[x]];
-                        BinaryPrimitives.WriteUInt32LittleEndian(rgba.AsSpan(x * 4), c);
+                        if (layout == PixelLayout.R8) line.AsSpan(0, width).CopyTo(row);
+                        else if (luma) PixelRows.OpaqueGrey(line, row, width);
+                        else PixelRows.FromGrey(line, row, width);
+                        continue;
                     }
-                    PixelRows.FromRgba(rgba, row, width, layout);
+                    for (int x = 0; x < width; x += step)
+                    {
+                        int count = Math.Min(step, width - x);
+                        Span<byte> pixels = viaRgba ? rgba : row;
+                        if (rgb) InterleavePlanes(line.AsSpan(x), bpl, count, planes == 4, pixels, bgra);
+                        else PixelRows.LookupRow(line.AsSpan(x), palette, count, pixels);
+                        if (viaRgba) PixelRows.FromRgba(rgba, row.Slice(x * size), count, layout);
+                    }
                 }
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(line);
-                if (rgba != null) ArrayPool<byte>.Shared.Return(rgba);
                 if (idx != null) ArrayPool<byte>.Shared.Return(idx);
             }
         }
 
-        // Fills the first n bytes of line with one scanline's plane lines; line has 64 bytes of slack after n.
+        // Fills the first n bytes of line with one scanline's plane lines; the bytes from n to filled are the next one's.
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-        private static void ReadLine(ReadOnlySpan<byte> data, ref int pos, int end, Span<byte> line, int n, bool rle, ref int runLeft, ref byte runValue)
+        private static void ReadLine(ReadOnlySpan<byte> data, ref int pos, int end, Span<byte> line, ref int filled, int n, bool rle, ref int runLeft, ref byte runValue)
         {
-            if (line.Length < n + 64) throw new ArgumentException("line has no slack after n bytes");
-            int p = pos, i = 0;
+            if (line.Length < n + LineSlack) throw new ArgumentException("line has no slack after n bytes");
+            int p = pos, i = filled - n;
+            if (i > 0) line.Slice(n, i).CopyTo(line);
+            filled = Math.Max(i, n);
+            if (i >= n) return;
             if (!rle)
             {
                 if (end - p < n) throw new ImageFormatException("PCX scanlines run past the end");
@@ -156,16 +164,8 @@ namespace Arctis.Imaging
             }
             if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
             {
-                Vector256<byte> code = Vector256.Create((byte)0xC0);
-                for (int last = end - 33; i < n && p <= last;)
-                {
-                    Vector256<byte> v = Vector256.LoadUnsafe(ref s, (nuint)p);
-                    v.StoreUnsafe(ref d, (nuint)i);
-                    int k = Math.Min(BitOperations.TrailingZeroCount(Vector256.GreaterThanOrEqual(v, code).ExtractMostSignificantBits()), n - i);
-                    i += k;
-                    p += k;
-                    if (k < 32 && i < n) StoreRun(ref s, ref d, ref p, ref i, n, ref runLeft, ref runValue);
-                }
+                ReadBlocks(ref s, ref d, ref p, ref i, n, end);
+                filled = Math.Max(i, n);
             }
             if (Vector128.IsHardwareAccelerated)
             {
@@ -204,6 +204,71 @@ namespace Arctis.Imaging
             pos = p;
         }
 
+        // Decodes 64 input bytes at a time while line is short of n bytes, ending up to 2016 bytes past n.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void ReadBlocks(ref byte s, ref byte d, ref int pos, ref int filled, int n, int end)
+        {
+            const ulong Odd = 0xAAAAAAAAAAAAAAAA;
+            Vector256<byte> top = Vector256.Create((byte)0xC0), single = Vector256.Create((byte)0xC1);
+            bool deposit = FastDeposit;
+            nint p = pos, i = filled, last = end - 130;
+            Span<byte> scratch = stackalloc byte[192];
+            ref byte packed = ref MemoryMarshal.GetReference(scratch), block = ref packed;
+            while (i < n && p <= last)
+            {
+                block = ref Unsafe.Add(ref s, p);
+                Vector256<byte> a = Vector256.LoadUnsafe(ref block), b = Vector256.LoadUnsafe(ref block, 32);
+                ulong high = Vector256.GreaterThanOrEqual(a, top).ExtractMostSignificantBits() | (ulong)Vector256.GreaterThanOrEqual(b, top).ExtractMostSignificantBits() << 32;
+
+                // in a stretch of bytes >= 0xC0 every other one is a code, the rest are its values
+                ulong codes = (((high << 1 | Odd) - high) ^ Odd) & high;
+                nint from = 0, size = 64;
+                p += 64 + (nint)(codes >> 63);
+
+                // where many codes are runs of one, drop those and leave their values as literals
+                ulong ones = codes & (Vector256.Equals(a, single).ExtractMostSignificantBits() | (ulong)Vector256.Equals(b, single).ExtractMostSignificantBits() << 32);
+                if (Bmi2.X64.IsSupported && deposit && BitOperations.PopCount(ones) > 5)
+                {
+                    ulong keep = ~ones;
+                    size = 0;
+                    for (int k = 0; k < 64; k += 8)
+                    {
+                        ulong bytes = Bmi2.X64.ParallelBitDeposit(keep >> k, 0x0101010101010101) * 0xFF;
+                        Unsafe.WriteUnaligned(ref Unsafe.Add(ref packed, size), Bmi2.X64.ParallelBitExtract(Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref block, k)), bytes));
+                        size += BitOperations.PopCount(bytes) >> 3;
+                    }
+                    Unsafe.Add(ref packed, size) = Unsafe.Add(ref block, 64);
+                    size += (nint)(ones >> 63);
+                    codes = Bmi2.X64.ParallelBitExtract(codes & keep, keep);
+                    block = ref packed;
+                }
+                for (; codes != 0; codes &= codes - 1)
+                {
+                    nint at = BitOperations.TrailingZeroCount(codes);
+                    Vector256.LoadUnsafe(ref Unsafe.Add(ref block, from)).StoreUnsafe(ref Unsafe.Add(ref d, i));
+                    if (at - from > 32) Vector256.LoadUnsafe(ref Unsafe.Add(ref block, from + 32)).StoreUnsafe(ref Unsafe.Add(ref d, i + 32));
+                    i += at - from;
+                    Vector256<byte> fill = Vector256.Create(Unsafe.Add(ref block, at + 1));
+                    fill.StoreUnsafe(ref Unsafe.Add(ref d, i));
+                    fill.StoreUnsafe(ref Unsafe.Add(ref d, i + 32));
+                    i += Unsafe.Add(ref block, at) & 0x3F;
+                    from = at + 2;
+                }
+                if (from >= size) continue;
+                Vector256.LoadUnsafe(ref Unsafe.Add(ref block, from)).StoreUnsafe(ref Unsafe.Add(ref d, i));
+                Vector256.LoadUnsafe(ref Unsafe.Add(ref block, from + 32)).StoreUnsafe(ref Unsafe.Add(ref d, i + 32));
+                i += size - from;
+            }
+            pos = (int)p;
+            filled = (int)i;
+        }
+
+        private static int CpuFamily()
+        {
+            int eax = X86Base.CpuId(1, 0).Eax;
+            return (eax >> 8 & 15) + (eax >> 20 & 255);
+        }
+
         // Decodes the run code at p into line at i with whole-vector stores; a run past n carries to the next line.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void StoreRun(ref byte s, ref byte d, ref int p, ref int i, int n, ref int runLeft, ref byte runValue)
@@ -232,7 +297,7 @@ namespace Arctis.Imaging
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
         private static void InterleavePlanes(ReadOnlySpan<byte> line, int bpl, int width, bool alpha, Span<byte> row, bool bgra)
         {
-            if (bpl < width || line.Length < bpl * (alpha ? 4 : 3) || row.Length < width * 4) throw new ArgumentException("line or row is shorter than width pixels");
+            if (bpl < width || line.Length < bpl * (alpha ? 3 : 2) + width || row.Length < width * 4) throw new ArgumentException("line or row is shorter than width pixels");
             ref byte first = ref MemoryMarshal.GetReference(line);
             ref byte r = ref bgra ? ref Unsafe.Add(ref first, 2 * bpl) : ref first;
             ref byte g = ref Unsafe.Add(ref first, bpl);

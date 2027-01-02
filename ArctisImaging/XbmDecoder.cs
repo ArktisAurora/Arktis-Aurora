@@ -40,12 +40,7 @@ namespace Arctis.Imaging
                 ref byte d0 = ref MemoryMarshal.GetReference(destination);
                 for (int y = 0; y < info.height; y++)
                 {
-                    for (int i = 0; i < rowBytes; i += unitBytes)
-                    {
-                        int value = ReadValue(data, ref pos);
-                        bits[i] = (byte)value;
-                        if (unitBytes == 2) bits[i + 1] = (byte)(value >> 8);
-                    }
+                    ReadRow(data, ref pos, bits.AsSpan(0, rowBytes), unitBytes);
                     ExpandRow(bits, width, ref Unsafe.Add(ref d0, y * pitch), layout);
                 }
             }
@@ -191,22 +186,29 @@ namespace Arctis.Imaging
             return true;
         }
 
-        // The next hex or decimal number of the array.
-        private static int ReadValue(ReadOnlySpan<byte> data, ref int pos)
+        // The next row of hex or decimal numbers of the array, one or two bytes each, low byte first.
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+        private static void ReadRow(ReadOnlySpan<byte> data, ref int pos, Span<byte> row, int unitBytes)
         {
             byte[] classOf = charClass;
-            while (pos < data.Length && classOf[data[pos]] == Separator) pos++;
-            bool hex = pos + 1 < data.Length && data[pos] == (byte)'0' && (data[pos + 1] | 0x20) == (byte)'x';
-            if (hex) pos += 2;
-            int radix = hex ? 16 : 10, value = 0, start = pos;
-            for (; pos < data.Length; pos++)
+            int at = pos;
+            for (int i = 0; i < row.Length; i += unitBytes)
             {
-                int d = classOf[data[pos]];
-                if (d >= radix) break;
-                value = (value * radix + d) & 0xFFFF;
+                while (at < data.Length && classOf[data[at]] == Separator) at++;
+                bool hex = at + 1 < data.Length && data[at] == (byte)'0' && (data[at + 1] | 0x20) == (byte)'x';
+                if (hex) at += 2;
+                int radix = hex ? 16 : 10, value = 0, start = at;
+                for (; at < data.Length; at++)
+                {
+                    int d = classOf[data[at]];
+                    if (d >= radix) break;
+                    value = (value * radix + d) & 0xFFFF;
+                }
+                if (at == start) throw new ImageFormatException("XBM array is truncated or holds a non-number");
+                row[i] = (byte)value;
+                if (unitBytes == 2) row[i + 1] = (byte)(value >> 8);
             }
-            if (pos == start) throw new ImageFormatException("XBM array is truncated or holds a non-number");
-            return value;
+            pos = at;
         }
 
         private static int Skip(ReadOnlySpan<byte> data, int pos)

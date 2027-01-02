@@ -245,21 +245,89 @@ namespace Arctis.Imaging.Tests
             }
         }
 
-        [Fact]
-        public void MixedFiltersMatchReference()
+        private static readonly byte[] mixedFilters = { 4, 4, 4, 4, 4, 1, 4, 4, 2, 4, 4, 4, 4, 4, 4, 4, 4, 3, 0, 4, 4, 4 };
+
+        [Theory]
+        [InlineData(6, false)]
+        [InlineData(6, true)]
+        [InlineData(2, false)]
+        [InlineData(2, true)]
+        public void MixedFiltersMatchReference(byte colorType, bool interlaced)
         {
             int width = 301, height = 233;
-            byte[] pixels = Pattern(width * height * 4, width);
-            for (int i = pixels.Length / 2; i < pixels.Length; i++) pixels[i] = pixels[i - 5003];
-            byte[] rowFilters = { 4, 4, 4, 4, 4, 1, 4, 4, 2, 4, 4, 4, 4, 4, 4, 4, 4, 3, 0, 4, 4, 4 };
-            byte[] png = PngBuilder.Build(width, height, 6, 8, pixels, 0, null, null, false, rowFilters);
+            byte[] samples = Pattern(width * height * (colorType == 6 ? 4 : 3), width);
+            for (int i = samples.Length / 2; i < samples.Length; i++) samples[i] = samples[i - 5003];
+            byte[] expected = Rgba(samples, colorType);
+            byte[] png = PngBuilder.Build(width, height, colorType, 8, samples, 0, null, null, interlaced, mixedFilters);
             int[] fills = { 1, 7, 4096, width * 4, 1 << 30 };
             for (int f = 0; f < fills.Length; f++)
             {
-                byte[] decoded = new byte[pixels.Length];
+                byte[] decoded = new byte[expected.Length];
                 PngDecoder.Decode(png, decoded, width * 4, PixelLayout.RGBA8, fills[f]);
-                Assert.Equal(pixels, decoded);
+                Assert.Equal(expected, decoded);
             }
+        }
+
+        // Every width up to 40 at heights 1 to 9, into rows with padding that must stay untouched.
+        [Theory]
+        [InlineData(6, false)]
+        [InlineData(6, true)]
+        [InlineData(2, false)]
+        [InlineData(2, true)]
+        public void EverySmallSizeMatchesReference(byte colorType, bool interlaced)
+        {
+            for (int width = 1; width <= 40; width++)
+                for (int height = 1; height <= 9; height++)
+                {
+                    byte[] samples = Pattern(width * height * (colorType == 6 ? 4 : 3), width * 16 + height);
+                    byte[] expected = Rgba(samples, colorType);
+                    byte[] filters = mixedFilters.AsSpan(width % 14, 9).ToArray();
+                    byte[] png = PngBuilder.Build(width, height, colorType, 8, samples, 0, null, null, interlaced, filters);
+                    int pitch = width * 4 + 12;
+                    byte[] decoded = new byte[pitch * height];
+                    Array.Fill(decoded, (byte)0xAB);
+                    PngDecoder.Decode(png, decoded, pitch, PixelLayout.RGBA8);
+                    for (int y = 0; y < height; y++)
+                    {
+                        Assert.True(expected.AsSpan(y * width * 4, width * 4).SequenceEqual(decoded.AsSpan(y * pitch, width * 4)), $"{width}x{height}, row {y}");
+                        Assert.Equal(-1, decoded.AsSpan(y * pitch + width * 4, 12).IndexOfAnyExcept((byte)0xAB));
+                    }
+                }
+        }
+
+        // Flat areas with edges and single odd pixels at shifting places, under every filter and the mix.
+        [Theory]
+        [InlineData(6)]
+        [InlineData(2)]
+        public void FlatAreasMatchReference(byte colorType)
+        {
+            int width = 131, height = 64, channels = colorType == 6 ? 4 : 3;
+            byte[] samples = new byte[width * height * channels];
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int v = x < y ? 30 : x < 90 ? 200 : 0;
+                    if (x == y * 7 % width && y % 5 == 0) v = 91;
+                    for (int k = 0; k < channels; k++) samples[(y * width + x) * channels + k] = (byte)(v + k);
+                }
+            byte[] expected = Rgba(samples, colorType);
+            for (int filter = 0; filter <= 5; filter++)
+            {
+                byte[] png = PngBuilder.Build(width, height, colorType, 8, samples, (byte)Math.Min(filter, 4), null, null, false, filter == 5 ? mixedFilters : null);
+                Assert.Equal(expected, Image.Load(png).Pixels);
+            }
+        }
+
+        private static byte[] Rgba(byte[] samples, byte colorType)
+        {
+            if (colorType == 6) return samples;
+            byte[] rgba = new byte[samples.Length / 3 * 4];
+            for (int i = 0; i < samples.Length / 3; i++)
+            {
+                samples.AsSpan(i * 3, 3).CopyTo(rgba.AsSpan(i * 4));
+                rgba[i * 4 + 3] = 255;
+            }
+            return rgba;
         }
 
         [Theory]

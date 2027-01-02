@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -27,16 +28,182 @@ namespace Arctis.Imaging
                     ImageOps.CopySwizzled(rgba.Slice(0, width * 4), row);
                     break;
                 case PixelLayout.R8:
-                    for (int x = 0; x < width; x++)
-                        row[x] = Luma(rgba[x * 4], rgba[x * 4 + 1], rgba[x * 4 + 2]);
-                    break;
                 case PixelLayout.RG8:
-                    for (int x = 0; x < width; x++)
-                    {
-                        row[x * 2] = Luma(rgba[x * 4], rgba[x * 4 + 1], rgba[x * 4 + 2]);
-                        row[x * 2 + 1] = rgba[x * 4 + 3];
-                    }
+                    LumaRow(rgba, row, width, layout == PixelLayout.RG8);
                     break;
+            }
+        }
+
+        // Luminance of width RGBA8 pixels as R8, or with their alpha as RG8.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        private static void LumaRow(ReadOnlySpan<byte> rgba, Span<byte> row, int width, bool alpha)
+        {
+            int size = alpha ? 2 : 1;
+            if (rgba.Length < width * 4 || row.Length < width * size) throw new ArgumentException("rgba or row is shorter than width pixels");
+            ref byte s = ref MemoryMarshal.GetReference(rgba);
+            ref byte d = ref MemoryMarshal.GetReference(row);
+            nuint w = (nuint)width, x = 0;
+            if (Vector256.IsHardwareAccelerated && Avx2.IsSupported)
+            {
+                Vector256<int> order = Vector256.Create(0, 4, 1, 5, 2, 6, 3, 7);
+                for (; x + 32 <= w; x += 32)
+                {
+                    Vector256<ushort> a = Luma16(ref Unsafe.Add(ref s, x * 4), alpha), b = Luma16(ref Unsafe.Add(ref s, x * 4 + 64), alpha);
+                    if (!alpha)
+                    {
+                        Avx2.PermuteVar8x32(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsInt32(), order).AsByte().StoreUnsafe(ref d, x);
+                        continue;
+                    }
+                    Avx2.Permute4x64(a.AsUInt64(), 0xD8).AsByte().StoreUnsafe(ref d, x * 2);
+                    Avx2.Permute4x64(b.AsUInt64(), 0xD8).AsByte().StoreUnsafe(ref d, x * 2 + 32);
+                }
+            }
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (; x + 8 <= w; x += 8)
+                {
+                    Vector128<ushort> v = Vector128.Narrow(Luma4(Vector128.LoadUnsafe(ref s, x * 4).AsUInt32(), alpha), Luma4(Vector128.LoadUnsafe(ref s, x * 4 + 16).AsUInt32(), alpha));
+                    if (alpha) v.AsByte().StoreUnsafe(ref d, x * 2);
+                    else Vector128.Narrow(v, v).GetLower().StoreUnsafe(ref d, x);
+                }
+            }
+            for (; x < w; x++)
+            {
+                Unsafe.Add(ref d, x * (nuint)size) = Luma(Unsafe.Add(ref s, x * 4), Unsafe.Add(ref s, x * 4 + 1), Unsafe.Add(ref s, x * 4 + 2));
+                if (alpha) Unsafe.Add(ref d, x * 2 + 1) = Unsafe.Add(ref s, x * 4 + 3);
+            }
+        }
+
+        // 16 pixels as luminance, alpha in the high byte when asked, in lane order 0-3 8-11 4-7 12-15.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<ushort> Luma16(ref byte s, bool alpha)
+        {
+            Vector256<int> a = Vector256.LoadUnsafe(ref s).AsInt32(), b = Vector256.LoadUnsafe(ref s, 32).AsInt32();
+            Vector256<int> high = Vector256.Create(0xFF00), x = Luma8(a), y = Luma8(b);
+            if (alpha)
+            {
+                x |= a >>> 16 & high;
+                y |= b >>> 16 & high;
+            }
+            return Avx2.PackUnsignedSaturate(x, y);
+        }
+
+        // Green's weight is split over two words, since it does not fit a signed one.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<int> Luma8(Vector256<int> p)
+        {
+            Vector256<byte> green = Vector256.Create((byte)1, 128, 1, 128, 5, 128, 5, 128, 9, 128, 9, 128, 13, 128, 13, 128, 1, 128, 1, 128, 5, 128, 5, 128, 9, 128, 9, 128, 13, 128, 13, 128);
+            Vector256<int> rb = Avx2.MultiplyAddAdjacent((p & Vector256.Create(0x00FF00FF)).AsInt16(), Vector256.Create(LumaB << 16 | LumaR).AsInt16());
+            Vector256<int> gg = Avx2.MultiplyAddAdjacent(Avx2.Shuffle(p.AsByte(), green).AsInt16(), Vector256.Create((LumaG - LumaG / 2) << 16 | LumaG / 2).AsInt16());
+            return rb + gg + Vector256.Create(32768) >>> 16;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<uint> Luma4(Vector128<uint> p, bool alpha)
+        {
+            Vector128<uint> low = Vector128.Create(255u);
+            Vector128<uint> y = (p & low) * (uint)LumaR + (p >> 8 & low) * (uint)LumaG + (p >> 16 & low) * (uint)LumaB + Vector128.Create(32768u) >> 16;
+            return alpha ? y | p >> 16 & Vector128.Create(0xFF00u) : y;
+        }
+
+        internal static byte To8(int v) => (byte)((v * 255 + 32895) >> 16);
+
+        // Rounds big-endian 16-bit samples to 8 bits: v * 255 / 65535 to nearest, as v - (v + 128 >> 8) + 128 >> 8.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static void Narrow16(ReadOnlySpan<byte> samples, Span<byte> bytes)
+        {
+            if (samples.Length < bytes.Length * 2) throw new ArgumentException("samples is shorter than bytes");
+            ref byte s = ref MemoryMarshal.GetReference(samples);
+            ref byte d = ref MemoryMarshal.GetReference(bytes);
+            nuint n = (nuint)bytes.Length, x = 0;
+            if (Avx2.IsSupported)
+            {
+                Vector256<ushort> half = Vector256.Create((ushort)128), one = Vector256.Create((ushort)1);
+                for (; x + 32 <= n; x += 32)
+                {
+                    Vector256<ushort> a = Vector256.LoadUnsafe(ref s, x * 2).AsUInt16(), b = Vector256.LoadUnsafe(ref s, x * 2 + 32).AsUInt16();
+                    a = a << 8 | a >> 8;
+                    b = b << 8 | b >> 8;
+                    a = (a - (a >> 8) - (a >> 7 & one) + half) >> 8;
+                    b = (b - (b >> 8) - (b >> 7 & one) + half) >> 8;
+                    Avx2.Permute4x64(Avx2.PackUnsignedSaturate(a.AsInt16(), b.AsInt16()).AsUInt64(), 0xD8).AsByte().StoreUnsafe(ref d, x);
+                }
+            }
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<ushort> half = Vector128.Create((ushort)128), one = Vector128.Create((ushort)1);
+                for (; x + 16 <= n; x += 16)
+                {
+                    Vector128<ushort> a = Vector128.LoadUnsafe(ref s, x * 2).AsUInt16(), b = Vector128.LoadUnsafe(ref s, x * 2 + 16).AsUInt16();
+                    a = a << 8 | a >> 8;
+                    b = b << 8 | b >> 8;
+                    a = (a - (a >> 8) - (a >> 7 & one) + half) >> 8;
+                    b = (b - (b >> 8) - (b >> 7 & one) + half) >> 8;
+                    Vector128.Narrow(a, b).StoreUnsafe(ref d, x);
+                }
+            }
+            for (; x < n; x++) Unsafe.Add(ref d, x) = To8(Unsafe.Add(ref s, x * 2) << 8 | Unsafe.Add(ref s, x * 2 + 1));
+        }
+
+        // Writes width grey bytes as RG8 with full alpha.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static void OpaqueGrey(ReadOnlySpan<byte> grey, Span<byte> row, int width)
+        {
+            if (grey.Length < width || row.Length < width * 2) throw new ArgumentException("grey or row is shorter than width pixels");
+            ref byte s = ref MemoryMarshal.GetReference(grey);
+            ref byte d = ref MemoryMarshal.GetReference(row);
+            nuint w = (nuint)width, x = 0;
+            if (Vector128.IsHardwareAccelerated)
+                for (Vector128<ushort> alpha = Vector128.Create((ushort)0xFF00); x + 16 <= w; x += 16)
+                {
+                    (Vector128<ushort> low, Vector128<ushort> high) = Vector128.Widen(Vector128.LoadUnsafe(ref s, x));
+                    (low | alpha).AsByte().StoreUnsafe(ref d, x * 2);
+                    (high | alpha).AsByte().StoreUnsafe(ref d, x * 2 + 16);
+                }
+            for (; x < w; x++)
+            {
+                Unsafe.Add(ref d, x * 2) = Unsafe.Add(ref s, x);
+                Unsafe.Add(ref d, x * 2 + 1) = 255;
+            }
+        }
+
+        // Expands width grey and alpha pairs into RGBA8, which is also BGRA8, or keeps only the greys.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        internal static void FromGreyAlpha(ReadOnlySpan<byte> pairs, Span<byte> row, int width, bool greyOnly)
+        {
+            if (pairs.Length < width * 2 || row.Length < width * (greyOnly ? 1 : 4)) throw new ArgumentException("pairs or row is shorter than width pixels");
+            ref byte s = ref MemoryMarshal.GetReference(pairs);
+            ref byte d = ref MemoryMarshal.GetReference(row);
+            nuint w = (nuint)width, x = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<byte> low = Vector128.Create((byte)0, 0, 0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7), high = low + Vector128.Create((byte)8);
+                for (; x + 16 <= w; x += 16)
+                {
+                    Vector128<byte> a = Vector128.LoadUnsafe(ref s, x * 2), b = Vector128.LoadUnsafe(ref s, x * 2 + 16);
+                    if (greyOnly)
+                    {
+                        Vector128.Narrow(a.AsUInt16() & Vector128.Create((ushort)255), b.AsUInt16() & Vector128.Create((ushort)255)).StoreUnsafe(ref d, x);
+                        continue;
+                    }
+                    Vector128.Shuffle(a, low).StoreUnsafe(ref d, x * 4);
+                    Vector128.Shuffle(a, high).StoreUnsafe(ref d, x * 4 + 16);
+                    Vector128.Shuffle(b, low).StoreUnsafe(ref d, x * 4 + 32);
+                    Vector128.Shuffle(b, high).StoreUnsafe(ref d, x * 4 + 48);
+                }
+            }
+            for (; x < w; x++)
+            {
+                byte g = Unsafe.Add(ref s, x * 2);
+                if (greyOnly)
+                {
+                    Unsafe.Add(ref d, x) = g;
+                    continue;
+                }
+                Unsafe.Add(ref d, x * 4) = g;
+                Unsafe.Add(ref d, x * 4 + 1) = g;
+                Unsafe.Add(ref d, x * 4 + 2) = g;
+                Unsafe.Add(ref d, x * 4 + 3) = Unsafe.Add(ref s, x * 2 + 1);
             }
         }
 
@@ -52,24 +219,10 @@ namespace Arctis.Imaging
                     ImageOps.CopySwizzled(row.Slice(0, width * 4), rgba);
                     break;
                 case PixelLayout.R8:
-                    for (int x = 0; x < width; x++)
-                    {
-                        byte v = row[x];
-                        rgba[x * 4] = v;
-                        rgba[x * 4 + 1] = v;
-                        rgba[x * 4 + 2] = v;
-                        rgba[x * 4 + 3] = 255;
-                    }
+                    FromGrey(row, rgba, width);
                     break;
                 case PixelLayout.RG8:
-                    for (int x = 0; x < width; x++)
-                    {
-                        byte v = row[x * 2];
-                        rgba[x * 4] = v;
-                        rgba[x * 4 + 1] = v;
-                        rgba[x * 4 + 2] = v;
-                        rgba[x * 4 + 3] = row[x * 2 + 1];
-                    }
+                    FromGreyAlpha(row, rgba, width, false);
                     break;
             }
         }
@@ -129,6 +282,67 @@ namespace Arctis.Imaging
                 Unsafe.Add(ref d, x * 3 + 1) = Unsafe.Add(ref s, x * 4 + 1);
                 Unsafe.Add(ref d, x * 3 + 2) = Unsafe.Add(ref s, x * 4 + last);
             }
+        }
+
+        // RGBA8 or BGRA8 pixels as 16-bit pixels of the given bit fields, each channel rounded; a field is up to 6 bits or empty.
+        internal static void ToBitFields(ReadOnlySpan<byte> src, Span<byte> dst, int width, PixelLayout layout, uint r, uint g, uint b, uint a)
+        {
+            if (src.Length < width * 4 || dst.Length < width * 2) throw new ArgumentException("src or dst is shorter than width pixels");
+            ref uint s = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(src));
+            ref ushort d = ref Unsafe.As<byte, ushort>(ref MemoryMarshal.GetReference(dst));
+            if (layout == PixelLayout.BGRA8) (r, b) = (b, r);
+            BitField f0 = new BitField(r), f1 = new BitField(g), f2 = new BitField(b), f3 = new BitField(a);
+            nuint w = (nuint)width, x = 0;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<uint> low = Vector256.Create(0x00FF00FFu), m0 = Vector256.Create(r), m1 = Vector256.Create(g), m2 = Vector256.Create(b), m3 = Vector256.Create(a);
+                Vector256<ushort> scale02 = Vector256.Create(f0.scale | f2.scale << 16).AsUInt16(), half02 = Vector256.Create(f0.half | f2.half << 16).AsUInt16();
+                Vector256<ushort> scale13 = Vector256.Create(f1.scale | f3.scale << 16).AsUInt16(), half13 = Vector256.Create(f1.half | f3.half << 16).AsUInt16();
+                for (; x + 16 <= w; x += 16)
+                {
+                    Vector256<uint> p = Vector256.LoadUnsafe(ref s, x), q = Vector256.LoadUnsafe(ref s, x + 8);
+                    Vector256<uint> p02 = ((p & low).AsUInt16() * scale02 + half02).AsUInt32(), p13 = ((p >>> 8 & low).AsUInt16() * scale13 + half13).AsUInt32();
+                    Vector256<uint> q02 = ((q & low).AsUInt16() * scale02 + half02).AsUInt32(), q13 = ((q >>> 8 & low).AsUInt16() * scale13 + half13).AsUInt32();
+                    p = p02 >>> f0.shift & m0 | p13 >>> f1.shift & m1 | p02 >>> f2.shift + 16 & m2 | p13 >>> f3.shift + 16 & m3;
+                    q = q02 >>> f0.shift & m0 | q13 >>> f1.shift & m1 | q02 >>> f2.shift + 16 & m2 | q13 >>> f3.shift + 16 & m3;
+                    Vector256.Narrow(p, q).StoreUnsafe(ref d, x);
+                }
+            }
+            for (; x < w; x++)
+            {
+                uint p = Unsafe.Add(ref s, x);
+                Unsafe.Add(ref d, x) = (ushort)(f0.Pack(p & 255) & r | f1.Pack(p >> 8 & 255) & g | f2.Pack(p >> 16 & 255) & b | f3.Pack(p >> 24) & a);
+            }
+        }
+
+        // c * max / 255 to nearest, exact for every byte in fields of 1, 4, 5 and 6 bits, made in the top bits of 16.
+        private readonly struct BitField
+        {
+            public readonly uint scale, half;
+            public readonly int shift;
+
+            public BitField(uint mask)
+            {
+                int bits = BitOperations.PopCount(mask);
+                scale = (((1u << bits) - 1 << 16 - bits) + 254) / 255;
+                half = (1u << 15 - bits) - 4;
+                shift = BitOperations.LeadingZeroCount(mask) - 16;
+            }
+
+            public uint Pack(uint c) => c * scale + half >> shift;
+        }
+
+        // Sets the alpha byte of width 32-bit pixels to 0.
+        internal static void ClearAlpha(Span<byte> row, int width)
+        {
+            if (row.Length < width * 4) throw new ArgumentException("row is shorter than width pixels");
+            ref uint p = ref Unsafe.As<byte, uint>(ref MemoryMarshal.GetReference(row));
+            nuint x = 0, w = (nuint)width;
+            if (Vector256.IsHardwareAccelerated)
+                for (Vector256<uint> a = Vector256.Create(0x00FFFFFFu); x + 8 <= w; x += 8) (Vector256.LoadUnsafe(ref p, x) & a).StoreUnsafe(ref p, x);
+            if (Vector128.IsHardwareAccelerated)
+                for (Vector128<uint> a = Vector128.Create(0x00FFFFFFu); x + 4 <= w; x += 4) (Vector128.LoadUnsafe(ref p, x) & a).StoreUnsafe(ref p, x);
+            for (; x < w; x++) Unsafe.Add(ref p, x) &= 0x00FFFFFFu;
         }
 
         // Expands width grey bytes into opaque RGBA8, which is also BGRA8.
@@ -425,7 +639,21 @@ namespace Arctis.Imaging
             ref byte s = ref MemoryMarshal.GetReference(line);
             ref uint p = ref MemoryMarshal.GetReference(palette);
             ref byte d = ref MemoryMarshal.GetReference(row);
-            for (nuint x = 0; x < (nuint)width; x++)
+            nuint w = (nuint)width, x = 0;
+
+            // eight indices a load, two pixels a store
+            if (BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated)
+                for (; x + 8 <= w; x += 8)
+                {
+                    ulong i = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref s, x));
+                    uint low = (uint)i, high = (uint)(i >> 32);
+                    ref byte o = ref Unsafe.Add(ref d, x * 4);
+                    Unsafe.WriteUnaligned(ref o, Unsafe.Add(ref p, (nuint)(byte)low) | (ulong)Unsafe.Add(ref p, (nuint)(byte)(low >> 8)) << 32);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, 8), Unsafe.Add(ref p, (nuint)(byte)(low >> 16)) | (ulong)Unsafe.Add(ref p, (nuint)(low >> 24)) << 32);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, 16), Unsafe.Add(ref p, (nuint)(byte)high) | (ulong)Unsafe.Add(ref p, (nuint)(byte)(high >> 8)) << 32);
+                    Unsafe.WriteUnaligned(ref Unsafe.Add(ref o, 24), Unsafe.Add(ref p, (nuint)(byte)(high >> 16)) | (ulong)Unsafe.Add(ref p, (nuint)(high >> 24)) << 32);
+                }
+            for (; x < w; x++)
                 Unsafe.WriteUnaligned(ref Unsafe.Add(ref d, x * 4), Unsafe.Add(ref p, Unsafe.Add(ref s, x)));
         }
 

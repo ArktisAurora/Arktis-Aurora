@@ -13,8 +13,10 @@ namespace Arctis.Imaging
     public static unsafe class Deflater
     {
         private const int MinMatch = 3, MaxMatch = 258, WSize = 32768, WMask = WSize - 1, TooFar = 4096;
-        private const int MaxDist = WSize - (MaxMatch + MinMatch + 1), HashSize = 1 << 15;
-        private const int BlockSymbols = 16383, MaxStored = 65535, EndOfBlock = 256, MinRunFill = 16;
+        private const int MaxDist = WSize - (MaxMatch + MinMatch + 1), None = -MaxDist, HashSize = 1 << 15;
+        // 1 in every link of a node, and 1 to 4 from the nearest
+        private const ulong EachLink = 0x0001000100010001, LinksBack = 0x0004000300020001;
+        private const int BlockSymbols = 16383, MaxStored = 65535, EndOfBlock = 256, MinRunFill = 16, CountedFreqs = 64, MinSymbolRun = 64;
         private const int LitlenCodes = 286, DistCodes = 30, LengthCodes = 19;
 
         // work layout, in ints
@@ -31,7 +33,7 @@ namespace Arctis.Imaging
         public static void Deflate(ReadOnlySpan<byte> input, Stream output, in DeflateSettings settings = default)
         {
             settings.Check();
-            int[] chains = ArrayPool<int>.Shared.Rent(2 * HashSize + WSize);
+            int[] chains = ArrayPool<int>.Shared.Rent(2 * HashSize + 2 * WSize);
             ushort[] symbols = ArrayPool<ushort>.Shared.Rent(2 * BlockSymbols);
             int[] work = ArrayPool<int>.Shared.Rent(WorkSize);
             byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 16);
@@ -60,6 +62,9 @@ namespace Arctis.Imaging
             }
         }
 
+        // The longest stream n bytes can become: 6 bytes a block on top of them, and the header, last bits and checksum.
+        internal static long MostBytes(int n) => n + 6L * (n / BlockSymbols + 1) + 7;
+
         private struct Encoder
         {
             public BitWriter bits;
@@ -67,7 +72,8 @@ namespace Arctis.Imaging
             // input and match search
             private readonly byte* data;
             private readonly int n, hashShift;
-            private readonly int* head, head3, prev;
+            private readonly int* head, head3;
+            private readonly ulong* prev;
             private readonly int goodLength, maxLazy, niceLength, maxChain;
 
             // the block being gathered: symbols, frequencies, bytes covered
@@ -81,7 +87,7 @@ namespace Arctis.Imaging
                 this.n = n;
                 head = chains;
                 head3 = chains + HashSize;
-                prev = chains + 2 * HashSize;
+                prev = (ulong*)(chains + 2 * HashSize);
                 symDist = symbols;
                 symLen = symbols + BlockSymbols;
                 this.work = work;
@@ -95,25 +101,26 @@ namespace Arctis.Imaging
                 blockBytes = 0;
                 int hashBits = Math.Clamp(BitOperations.Log2((uint)n) + 1, 8, 15);
                 hashShift = 32 - hashBits;
-                new Span<int>(head, 1 << hashBits).Clear();
-                new Span<int>(head3, 1 << hashBits).Clear();
+                new Span<int>(head, 1 << hashBits).Fill(None);
+                new Span<int>(head3, 1 << hashBits).Fill(None);
                 new Span<int>(work, ClFreq).Clear();
             }
 
             // zlib's deflate_slow: a match is taken only if the next position has no longer one.
             public void Run()
             {
-                int strstart = 0, matchLength = MinMatch - 1, matchStart = 0;
-                bool matchAvailable = false;
+                // position 0 is never matched, so it is not inserted
+                int strstart = Math.Min(n, 1), matchLength = MinMatch - 1, matchStart = 0;
+                bool matchAvailable = n > 0;
                 byte* window = data;
                 int length = n, lazy = maxLazy, maxInsert = n - MinMatch, longMatch = 16 * maxLazy;
                 while (strstart < length)
                 {
-                    int hashHead = 0, near = 0;
+                    int hashHead = None, near = None;
                     if (strstart <= maxInsert) hashHead = Insert(strstart, out near);
                     int prevLength = matchLength, prevMatch = matchStart;
                     matchLength = MinMatch - 1;
-                    if (prevLength < lazy && (hashHead != 0 && strstart - hashHead <= MaxDist || near != 0 && strstart - near <= TooFar))
+                    if (prevLength < lazy && (strstart - hashHead <= MaxDist || strstart - near <= TooFar))
                     {
                         matchLength = LongestMatch(strstart, hashHead, near, prevLength, ref matchStart);
                         if (matchLength == MinMatch && strstart - matchStart > TooFar) matchLength = MinMatch - 1;
@@ -152,14 +159,15 @@ namespace Arctis.Imaging
                 WriteBlock(true);
             }
 
-            // Links pos into its 4-byte chain and the 3-byte slot; near = the slot's previous position.
+            // Links pos into its 4-byte chain and the 3-byte slot; near = the slot's previous position. A node holds the low
+            // 16 bits of the four positions before pos in its chain, nearest lowest; a link out of reach is moved to MaxDist.
             private readonly int Insert(int pos, out int near)
             {
                 uint v = Bytes(pos);
                 int h = (int)(v * 2654435761u >> hashShift), h3 = (int)((v & 0xFFFFFF) * 2654435761u >> hashShift);
                 int match = head[h];
                 near = head3[h3];
-                prev[pos & WMask] = match;
+                prev[pos & WMask] = prev[match & WMask] << 16 | (ushort)Math.Max(match, pos - MaxDist);
                 head[h] = pos;
                 head3[h3] = pos;
                 return match;
@@ -171,9 +179,15 @@ namespace Arctis.Imaging
                 uint v = Bytes(from);
                 head[(int)(v * 2654435761u >> hashShift)] = to;
                 head3[(int)((v & 0xFFFFFF) * 2654435761u >> hashShift)] = to;
-                int at = from & WMask, count = to - from + 1, first = WSize - at < count ? WSize - at : count;
-                Ascending(prev + at, from - 1, first);
-                if (first < count) Ascending(prev, from - 1 + first, count - first);
+                ulong* links = prev;
+                int pos = from;
+                for (; pos < from + 3; pos++) links[pos & WMask] = links[pos - 1 & WMask] << 16 | (ushort)(pos - 1);
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    Vector256<ushort> back = Vector256.Create(0, EachLink, 2 * EachLink, 3 * EachLink).AsUInt16() - Vector256.Create(LinksBack).AsUInt16();
+                    for (; pos + 3 <= to && (pos & WMask) <= WSize - 4; pos += 4) (Vector256.Create((ushort)pos) + back).AsUInt64().Store(links + (pos & WMask));
+                }
+                for (; pos <= to; pos++) links[pos & WMask] = links[pos - 1 & WMask] << 16 | (ushort)(pos - 1);
             }
 
             // 4 bytes at pos; 3 at the last position
@@ -192,12 +206,11 @@ namespace Arctis.Imaging
                 if (bestLen >= maxLen) return bestLen;
                 int chain = prevLength >= goodLength ? maxChain >> 2 : maxChain;
                 int nice = niceLength < lookahead ? niceLength : lookahead;
-                int limit = strstart > MaxDist ? strstart - MaxDist : 0;
                 byte* window = data;
-                int* links = prev;
+                ulong* links = prev;
                 byte* scan = window + strstart;
                 ushort scanStart = *(ushort*)scan, scanEnd = *(ushort*)(scan + bestLen - 1);
-                if (bestLen < MinMatch && near != 0 && strstart - near <= TooFar)
+                if (bestLen < MinMatch && strstart - near <= TooFar)
                 {
                     byte* m3 = window + near;
                     if (*(ushort*)m3 == scanStart && m3[2] == scan[2])
@@ -209,21 +222,80 @@ namespace Arctis.Imaging
                         scanEnd = *(ushort*)(scan + bestLen - 1);
                     }
                 }
-                if (cur == 0 || strstart - cur > MaxDist) return bestLen;
-                do
+                int distance = strstart - cur;
+                if (distance > MaxDist) return bestLen;
+                if (chain > 16 && maxLen >= 4 && *(uint*)scan == scan[0] * 0x01010101u) return LongestRunMatch(strstart, cur, bestLen, maxLen, chain, nice, ref matchStart);
+                ulong node = links[cur & WMask];
+                byte* end = scan + bestLen - 1;
+                uint tail = 0;
+                bool four = bestLen >= MinMatch;
+                if (four) tail = *(uint*)(end -= 2);
+                while (true)
                 {
-                    byte* match = window + cur;
-                    if (*(ushort*)(match + bestLen - 1) != scanEnd || *(ushort*)match != scanStart) continue;
-                    int len = 2 + Common(scan + 2, match + 2, maxLen - 2);
-                    if (len > bestLen)
+                    if (four ? *(uint*)(end - distance) == tail : *(ushort*)(end - distance) == scanEnd && *(ushort*)(scan - distance) == scanStart)
                     {
-                        matchStart = cur;
-                        bestLen = len;
-                        if (len >= nice) break;
-                        scanEnd = *(ushort*)(scan + bestLen - 1);
+                        int len = Common(scan, scan - distance, maxLen);
+                        if (len > bestLen)
+                        {
+                            matchStart = strstart - distance;
+                            bestLen = len;
+                            if (len >= nice) return bestLen;
+                            end = scan + bestLen - 3;
+                            tail = *(uint*)end;
+                            four = true;
+                        }
                     }
-                } while ((cur = links[cur & WMask]) > limit && --chain != 0);
-                return bestLen;
+                    // each node loaded serves up to four steps
+                    distance = (ushort)(strstart - (int)node);
+                    if (--chain == 0 || distance >= MaxDist) return bestLen;
+                    node = (chain & 3) == 0 ? links[node & WMask] : node >> 16;
+                }
+            }
+
+            // LongestMatch's walk where scan starts with 4 or more equal bytes. Back through a run of the same byte each
+            // position matches one more, up to scan's own run, and the positions past it no more than that.
+            private readonly int LongestRunMatch(int strstart, int cur, int bestLen, int maxLen, int chain, int nice, ref int matchStart)
+            {
+                ulong* links = prev;
+                byte* scan = data + strstart;
+                int run = 4 + Common(scan + 4, scan, maxLen - 4), distance = strstart - cur;
+                uint link = (uint)cur;
+                while (true)
+                {
+                    if (scan[-distance] == *scan)
+                    {
+                        int common = 1 + Common(scan - distance + 1, scan - distance, run);
+                        int skip = common < run ? Math.Min(run, nice) - common : common > run && bestLen >= run ? chain : 0;
+                        skip = SkipRun(scan - distance, links, link, Math.Min(skip, Math.Min(chain, MaxDist - distance) - 1));
+                        link -= (uint)skip;
+                        distance += skip;
+                        chain -= skip;
+                    }
+                    if (*(ushort*)(scan - distance + bestLen - 1) == *(ushort*)(scan + bestLen - 1))
+                    {
+                        int len = Common(scan, scan - distance, maxLen);
+                        if (len > bestLen)
+                        {
+                            matchStart = strstart - distance;
+                            bestLen = len;
+                            if (len >= nice) return bestLen;
+                        }
+                    }
+                    link = (ushort)links[link & WMask];
+                    distance = (ushort)(strstart - (int)link);
+                    if (--chain == 0 || distance >= MaxDist) return bestLen;
+                }
+            }
+
+            // How many positions before at, up to most, hold its byte and are linked one to the next.
+            private static int SkipRun(byte* at, ulong* links, uint link, int most)
+            {
+                int n = 0;
+                ulong value = at[0] * 0x01010101u;
+                for (uint from = link; n + 4 <= most && (ushort)from >= 4; n += 4, from -= 4)
+                    if (links[from & WMask] != (ushort)from * EachLink - LinksBack || *(uint*)(at - n - 4) != value) break;
+                for (; n < most && at[-1 - n] == at[0] && (ushort)links[link - (uint)n & WMask] == (ushort)(link - (uint)n - 1); n++) ;
+                return n;
             }
 
             private bool TallyLiteral(byte c)
@@ -344,17 +416,28 @@ namespace Arctis.Imaging
                     // distance code: code | code length << 16 | code + extra length << 24
                     for (int i = 0; i < DistCodes; i++) dist[i] = (uint)dc[i] | (uint)dl[i] << 16 | (uint)(dl[i] + DistExtra(i)) << 24;
 
-                    // a literal takes the same path with a zero mask, so its distance part writes 0 bits
+                    // a literal takes the same path with a zero mask, so its distance part writes 0 bits; a symbol is at
+                    // most 48 bits, on top of the 7 left from the one before
                     ushort* distances = symDist, values = symLen;
-                    for (int i = 0, symbols = count; i < symbols; i++)
+                    for (int i = 0, symbols = count; i < symbols;)
                     {
-                        int distance = distances[i], m = -distance >> 31;
-                        uint entry = table[values[i] + (256 & m)];
-                        bits.Put(entry & 0xFFFFFF, (int)(entry >> 24));
-                        int d = (distance - 1) & m;
-                        uint de = dist[distanceCodes[d < 256 ? d : 256 + (d >> 7)]];
-                        int shift = (int)(de >> 16) & 0xFF, total = (int)(de >> 24);
-                        bits.Put(((de & 0xFFFF) | (uint)(d & ((1 << (total - shift)) - 1)) << shift) & (uint)m, total & m);
+                        byte* target = bits.Reserve(6 * MinSymbolRun + 8, out int room);
+                        ulong acc = bits.acc;
+                        int fill = bits.fill;
+                        for (int end = Math.Min(i + (room - 8) / 6, symbols); i < end; i++)
+                        {
+                            int distance = distances[i], m = -distance >> 31, d = (distance - 1) & m;
+                            uint entry = table[values[i] + (256 & m)], de = dist[distanceCodes[d < 256 ? d : 256 + (d >> 7)]] & (uint)m;
+                            int shift = (int)(de >> 16) & 0xFF, total = (int)(de >> 24);
+                            uint tail = (de & 0xFFFF) | (uint)(d & ((1 << (total - shift)) - 1)) << shift;
+                            acc |= (entry & 0xFFFFFF | (ulong)tail << (int)(entry >> 24)) << fill;
+                            fill += (int)(entry >> 24) + total;
+                            Unsafe.WriteUnaligned(target, BitConverter.IsLittleEndian ? acc : BinaryPrimitives.ReverseEndianness(acc));
+                            target += fill >> 3;
+                            acc >>= fill & ~7;
+                            fill &= 7;
+                        }
+                        bits.Resume(target, acc, fill);
                     }
                 }
                 bits.Put((uint)lc[EndOfBlock], ll[EndOfBlock]);
@@ -367,8 +450,9 @@ namespace Arctis.Imaging
             private readonly byte[] buffer;
             private readonly byte* start;
             private readonly Stream stream;
-            private int pos, fill;
-            private ulong acc;
+            private int pos;
+            public int fill;
+            public ulong acc;
 
             public BitWriter(byte[] buffer, byte* start, Stream stream)
             {
@@ -391,6 +475,28 @@ namespace Arctis.Imaging
                 pos += 4;
                 acc >>= 32;
                 fill -= 32;
+            }
+
+            // Room for at least size bytes at the returned place, with less than a byte of bits still to write.
+            public byte* Reserve(int size, out int room)
+            {
+                for (; fill >= 8; fill -= 8)
+                {
+                    if (pos == buffer.Length) Drain();
+                    buffer[pos++] = (byte)acc;
+                    acc >>= 8;
+                }
+                if (pos + size > buffer.Length) Drain();
+                room = buffer.Length - pos;
+                return start + pos;
+            }
+
+            // Continues after bytes written to a reserved place.
+            public void Resume(byte* end, ulong acc, int fill)
+            {
+                pos = (int)(end - start);
+                this.acc = acc;
+                this.fill = fill;
             }
 
             public void AlignToByte()
@@ -424,11 +530,22 @@ namespace Arctis.Imaging
         private static void BuildLengths(int* freq, int n, int* lens, int limit, int* scratch)
         {
             int* sorted = scratch, key = scratch + 288;
-            int used = 0;
+            Span<int> next = stackalloc int[CountedFreqs + 1];
+            next.Clear();
+            for (int i = 0; i < n; i++) next[Math.Min(freq[i], CountedFreqs)]++;
+            int used = n - next[0], large = next[CountedFreqs];
+            next[0] = used;
+            for (int f = 1, at = 0; f <= CountedFreqs; f++)
+            {
+                int symbols = next[f];
+                next[f] = at;
+                at += symbols;
+            }
+            // by rising frequency, the unused symbols last
             for (int i = 0; i < n; i++)
             {
                 lens[i] = 0;
-                if (freq[i] != 0) sorted[used++] = freq[i] << 9 | i;
+                sorted[next[Math.Min(freq[i], CountedFreqs)]++] = freq[i] << 9 | i;
             }
             if (used < 2)
             {
@@ -438,7 +555,7 @@ namespace Arctis.Imaging
                 return;
             }
 
-            new Span<int>(sorted, used).Sort();
+            if (large > 1) new Span<int>(sorted + used - large, large).Sort();
             for (int i = 0; i < used; i++) key[i] = sorted[i] >> 9;
             MinimumRedundancy(key, used);
 
@@ -516,17 +633,14 @@ namespace Arctis.Imaging
             perLength.Clear();
             for (int i = 0; i < n; i++) perLength[lens[i]]++;
             perLength[0] = 0;
+            next[0] = 0;
             int code = 0;
             for (int len = 1; len < 16; len++)
             {
                 code = (code + perLength[len - 1]) << 1;
                 next[len] = code;
             }
-            for (int i = 0; i < n; i++)
-            {
-                int len = lens[i];
-                if (len != 0) codes[i] = Reverse(next[len]++, len);
-            }
+            for (int i = 0; i < n; i++) codes[i] = Reverse(next[lens[i]]++, lens[i]);
         }
 
         // zlib's scan_tree / send_tree runs: 16 repeats the previous length 3-6 times, 17 and 18 repeat zero.
@@ -623,22 +737,6 @@ namespace Arctis.Imaging
             return i;
         }
 
-        // dst[k] = value + k for k < count
-        private static void Ascending(int* dst, int value, int count)
-        {
-            int k = 0;
-            if (Vector512.IsHardwareAccelerated)
-                for (Vector512<int> v = Vector512.Create(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15) + Vector512.Create(value); k + 16 <= count; k += 16, v += Vector512.Create(16))
-                    v.Store(dst + k);
-            if (Vector256.IsHardwareAccelerated)
-                for (Vector256<int> v = Vector256.Create(0, 1, 2, 3, 4, 5, 6, 7) + Vector256.Create(value + k); k + 8 <= count; k += 8, v += Vector256.Create(8))
-                    v.Store(dst + k);
-            if (Vector128.IsHardwareAccelerated)
-                for (Vector128<int> v = Vector128.Create(0, 1, 2, 3) + Vector128.Create(value + k); k + 4 <= count; k += 4, v += Vector128.Create(4))
-                    v.Store(dst + k);
-            for (; k < count; k++) dst[k] = value + k;
-        }
-
         // length - 3 to its code index 0-28 (symbol 257 + index)
         private static int LengthCode(int l)
         {
@@ -682,13 +780,10 @@ namespace Arctis.Imaging
 
         private static int Reverse(int code, int len)
         {
-            int r = 0;
-            for (int i = 0; i < len; i++)
-            {
-                r = r << 1 | (code & 1);
-                code >>= 1;
-            }
-            return r;
+            uint r = BinaryPrimitives.ReverseEndianness((uint)code << 32 - len);
+            r = (r & 0x0F0F0F0F) << 4 | r >> 4 & 0x0F0F0F0F;
+            r = (r & 0x33333333) << 2 | r >> 2 & 0x33333333;
+            return (int)((r & 0x55555555) << 1 | r >> 1 & 0x55555555);
         }
 
         private static uint Adler32(ReadOnlySpan<byte> data)
