@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<TestSuite xmlns="http://arctisaurora/AuroraTestTypes"
+		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
+	<Test Action="HoverCards.Rests"/>
+	<Test Action="HoverCards.Swaps"/>
+	<Test Action="HoverCards.Closes" Timeout="20000"/>
+	<Test Action="HoverCards.Place"/>
+	<Test Action="HoverCards.Says"/>
+	<Test Action="HoverCards.Nearest"/>
+	<Test Action="HoverCards.Quiet"/>
+</TestSuite>

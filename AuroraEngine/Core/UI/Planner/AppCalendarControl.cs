@@ -463,8 +463,8 @@ namespace ArctisAurora.Core.UI.Planner
             Action<bool> delete = isEveryDay => Held(list)?.tasks.Delete(ticket, isEveryDay);
             (string, Action<bool>?) no = ("Cancel", static _ => { });
             string message = $"Delete \"{ticket.name}\" from {outside.name}? This can't be undone.";
-            if (outside.IsRepeating(ticket)) ConfirmWindow.Ask(UIEngine.WindowOf(this), message, null, no, ("This day", _ => delete(false)), ("Every day", _ => delete(true)));
-            else ConfirmWindow.Ask(UIEngine.WindowOf(this), message, null, no, ("Delete", _ => delete(false)));
+            if (outside.IsRepeating(ticket)) ConfirmWindow.AskDelete(UIEngine.WindowOf(this), message, null, no, ("This day", _ => delete(false)), ("Every day", _ => delete(true)));
+            else ConfirmWindow.AskDelete(UIEngine.WindowOf(this), message, null, no, ("Delete", _ => delete(false)));
         }
 
         private void SetDone(CalendarList list, PlannerTicket ticket, bool isDone)

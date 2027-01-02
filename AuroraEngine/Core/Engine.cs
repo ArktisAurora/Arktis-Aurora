@@ -308,6 +308,7 @@ namespace ArctisAurora.EngineWork
             }
             DragGhost.Follow();
             ContextMenus.Tick();
+            HoverCards.Tick();
             Profiling.Zone.End("HandleUI");
         }
 

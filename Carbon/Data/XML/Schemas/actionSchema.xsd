@@ -251,6 +251,13 @@
           <xs:enumeration value="Fonts.MathFontBaked" />
           <xs:enumeration value="Fonts.MissingGlyphIsNotdef" />
           <xs:enumeration value="Fonts.CffCharstring" />
+          <xs:enumeration value="HoverCards.Rests" />
+          <xs:enumeration value="HoverCards.Swaps" />
+          <xs:enumeration value="HoverCards.Closes" />
+          <xs:enumeration value="HoverCards.Place" />
+          <xs:enumeration value="HoverCards.Says" />
+          <xs:enumeration value="HoverCards.Nearest" />
+          <xs:enumeration value="HoverCards.Quiet" />
           <xs:enumeration value="Perf.ImageDecode.Atlases.Arctis" />
           <xs:enumeration value="Perf.ImageDecode.Atlases.Adf" />
           <xs:enumeration value="Input.ClickFiresRelease" />
@@ -261,6 +268,7 @@
           <xs:enumeration value="Input.PressSlidesOntoPart" />
           <xs:enumeration value="Input.SourceSubmenu" />
           <xs:enumeration value="Input.DropToggles" />
+          <xs:enumeration value="Input.MenuHoldsItem" />
           <xs:enumeration value="ItemList.FillsTheRightChild" />
           <xs:enumeration value="ItemList.KeepsWhatStays" />
           <xs:enumeration value="ItemList.WhenPicksTemplate" />

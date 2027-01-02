@@ -1,28 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- RecoveryKeyWindow: a new vault recovery key, shown once. The root's size is the least the window takes. -->
-<WindowRoot Width="460" Height="220">
-	<Panel Role="Surface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-		<StackPanel Name="Column" Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="14" Spacing="10">
-			<Label Text="Your recovery key" FontSize="15" Height="20" HorizontalPos="0"/>
-			<Label Text="It opens the vault if the password is lost. It is shown only now." FontSize="13" Height="18" HorizontalPos="0" Role="MutedInk"/>
-			<Label Name="Key" FontSize="15" Height="22" HorizontalPos="0"/>
-			<StackPanel Orientation="Horizontal" Height="20" Spacing="8">
-				<CheckBox Name="Saved"/>
-				<Label Text="I have saved this recovery key" FontSize="13" Height="18"/>
+<!-- RecoveryKeyWindow: a new vault recovery key, shown once, and a row per answer. The root's size is the least the window
+	 takes. -->
+<WindowRoot Width="460" Height="260">
+	<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<Panel Role="Ground" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+		<StackPanel Name="Column" Orientation="Vertical" Alpha="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+			<StackPanel Orientation="Vertical" Alpha="0" Padding="12" Spacing="8">
+				<Label Text="Your recovery key" FontSize="14" Height="20" HorizontalPos="0" Role="Ink"/>
+				<Label Text="It opens the vault if the password is lost. It is shown only now." FontSize="12" Height="18" HorizontalPos="0" Role="MutedInk"/>
+				<StackPanel Orientation="Horizontal" Height="30" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1">
+					<Label Name="Key" FontSize="14" Height="30" HorizontalPos="0" Role="Ink"/>
+				</StackPanel>
+				<StackPanel Orientation="Horizontal" Alpha="0" Height="20" Spacing="8">
+					<CheckBox Name="Saved" Role="Field" EdgeRole="Line" EdgeThickness="1" VerticalAlignment="Center"/>
+					<Label Text="I have saved this recovery key" FontSize="13" Role="MutedInk" VerticalAlignment="Center"/>
+				</StackPanel>
+				<Label Name="Hint" Text="Save the key first" FontSize="13" Height="18" HorizontalPos="0" Role="Danger"/>
 			</StackPanel>
-			<Label Name="Hint" Text="Save the key first" FontSize="13" Height="18" HorizontalPos="0" Role="Danger"/>
-			<StackPanel Orientation="Horizontal" Height="24" Spacing="8">
-				<Button Name="Copy" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="Copy" FontSize="14" Role="MutedInk"/>
-				</Button>
-				<Panel WidthStar="1"/>
-				<Button Name="Cancel" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
-				</Button>
-				<Button Name="Confirm" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="Lock vault" FontSize="14" Role="MutedInk"/>
-				</Button>
-			</StackPanel>
+			<Button Name="Copy" Height="40" Alpha="0" PlaysParts="true">
+				<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+					<Overlay WidthStar="1" Height="40">
+						<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+						<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+							<Overlay Width="24" Height="24" VerticalAlignment="Center">
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+								<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+									<Icon Icon="copy" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+								</Overlay>
+							</Overlay>
+							<Label Text="Copy" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+						</StackPanel>
+					</Overlay>
+				</StackPanel>
+			</Button>
+			<Button Name="Confirm" Height="40" Alpha="0" PlaysParts="true">
+				<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+					<Overlay WidthStar="1" Height="40">
+						<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+						<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+							<Overlay Width="24" Height="24" VerticalAlignment="Center">
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+								<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+									<Icon Icon="check" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+								</Overlay>
+							</Overlay>
+							<Label Text="Lock vault" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+						</StackPanel>
+					</Overlay>
+				</StackPanel>
+			</Button>
+			<Button Name="Cancel" Height="40" Alpha="0" PlaysParts="true">
+				<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+					<Overlay WidthStar="1" Height="40">
+						<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+						<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+							<Overlay Width="24" Height="24" VerticalAlignment="Center">
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+								<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+									<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+								</Overlay>
+							</Overlay>
+							<Label Text="Cancel" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+						</StackPanel>
+					</Overlay>
+				</StackPanel>
+			</Button>
 		</StackPanel>
-	</Panel>
+		<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" EdgeThickness="1" EdgeRole="Line" HitTestable="false"/>
+	</Overlay>
 </WindowRoot>

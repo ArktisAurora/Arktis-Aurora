@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A figure in a note: the options it switches between over its drawing. Each Parts is one kind of thing it draws, a
+	 later one over an earlier; sizes are at 100% zoom. -->
+<Figure OptionsGap="12" LineWidth="1" Alpha="0">
+	<Switch Name="Figure.Options"/>
+	<Parts Name="Figure.Cells">
+		<Template><Panel ColorHex="#000000" HitTestable="false" Bind="ColorHex=color, Alpha=alpha"/></Template>
+	</Parts>
+	<Parts Name="Figure.Lines">
+		<Template><Panel Role="Line" HitTestable="false"/></Template>
+	</Parts>
+	<Parts Name="Figure.Shafts">
+		<Template><Panel Role="MutedInk" HitTestable="false"/></Template>
+	</Parts>
+	<Parts Name="Figure.Heads">
+		<Template><Icon Width="12" Height="12" Icon="chevron-right" Role="MutedInk" HitTestable="false"/></Template>
+	</Parts>
+	<Parts Name="Figure.Captions">
+		<Template When="isBold"><Label FontSize="13" FontStyle="Bold" Role="Ink" HitTestable="false" Bind="Text=text"/></Template>
+		<Template><Label FontSize="13" Role="MutedInk" HitTestable="false" Bind="Text=text"/></Template>
+	</Parts>
+</Figure>

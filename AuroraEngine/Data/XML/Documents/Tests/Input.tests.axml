@@ -10,4 +10,5 @@
 	<Test Action="Input.PressSlidesOntoPart"/>
 	<Test Action="Input.SourceSubmenu"/>
 	<Test Action="Input.DropToggles"/>
+	<Test Action="Input.MenuHoldsItem"/>
 </TestSuite>

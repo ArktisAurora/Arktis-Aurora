@@ -1,25 +1,57 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NoteNameWindow: a note's or sheet's name, and a sheet's size row. The root's size is the least the window takes. -->
-<WindowRoot Width="300" Height="134">
-	<Panel Role="Surface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-		<StackPanel Name="Column" Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="14" Spacing="10">
-			<Label Name="Title" Text="Name this note" FontSize="15" Height="20" HorizontalPos="0"/>
-			<TextBox Name="Field" Height="30" HorizontalAlignment="Stretch" Role="SubField" FontSize="15" Padding="0,6,0,8"/>
-			<StackPanel Name="SizeRow" Orientation="Horizontal" HorizontalAlignment="Stretch" Spacing="8">
-				<Label Text="Rows" FontSize="14" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
-				<TextBox Name="Rows" Height="26" WidthStar="1" Role="SubField" FontSize="14"/>
-				<Label Text="Columns" FontSize="14" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
-				<TextBox Name="Columns" Height="26" WidthStar="1" Role="SubField" FontSize="14"/>
+<!-- NoteNameWindow: a note's or sheet's name, a sheet's size row, and a row per answer. The root's size is the least the
+	 window takes. -->
+<WindowRoot Width="300" Height="154">
+	<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<Panel Role="Ground" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+		<StackPanel Name="Column" Orientation="Vertical" Alpha="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+			<StackPanel Orientation="Vertical" Alpha="0" Padding="12" Spacing="8">
+				<Label Name="Title" Text="Name this note" FontSize="14" Height="20" HorizontalPos="0" Role="Ink"/>
+				<TextBox Name="Field" Hint="Name" Height="30" HorizontalAlignment="Stretch" FontSize="14" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+				<StackPanel Name="SizeRow" Orientation="Horizontal" Alpha="0" HorizontalAlignment="Stretch" Spacing="8">
+					<Label Text="Rows" FontSize="13" Height="26" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
+					<TextBox Name="Rows" Hint="Rows" Height="26" WidthStar="1" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					<Label Text="Columns" FontSize="13" Height="26" Role="MutedInk" HitTestable="false" VerticalPos="0.5"/>
+					<TextBox Name="Columns" Hint="Columns" Height="26" WidthStar="1" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+				</StackPanel>
 			</StackPanel>
-			<StackPanel Orientation="Horizontal" Height="24" Spacing="8">
-				<Panel WidthStar="1"/>
-				<Button Name="Cancel" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="Cancel" FontSize="14" Role="MutedInk"/>
-				</Button>
-				<Button Name="Save" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="Save" FontSize="14" Role="MutedInk"/>
-				</Button>
-			</StackPanel>
+			<Button Name="Save" Height="40" Alpha="0" PlaysParts="true">
+				<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+					<Overlay WidthStar="1" Height="40">
+						<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+						<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+							<Overlay Width="24" Height="24" VerticalAlignment="Center">
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+								<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+									<Icon Icon="check" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+								</Overlay>
+							</Overlay>
+							<Label Text="Save" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+						</StackPanel>
+					</Overlay>
+				</StackPanel>
+			</Button>
+			<Button Name="Cancel" Height="40" Alpha="0" PlaysParts="true">
+				<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+					<Overlay WidthStar="1" Height="40">
+						<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+						<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+							<Overlay Width="24" Height="24" VerticalAlignment="Center">
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+								<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+								<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+									<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+								</Overlay>
+							</Overlay>
+							<Label Text="Cancel" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+						</StackPanel>
+					</Overlay>
+				</StackPanel>
+			</Button>
 		</StackPanel>
-	</Panel>
+		<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" EdgeThickness="1" EdgeRole="Line" HitTestable="false"/>
+	</Overlay>
 </WindowRoot>

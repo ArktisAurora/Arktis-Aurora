@@ -33,11 +33,11 @@
 				<TextBox Name="Graph.Search" Hint="Find a document" FontSize="13" WidthStar="1" Height="30" Padding="6,0" Role="Clear"/>
 			</StackPanel>
 			<StackPanel Orientation="Horizontal" Height="30" Padding="1" CornerRole="Control" Role="Ground" EdgeRole="Line" EdgeThickness="1">
-				<ToolButton Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" onPress="Graph.ZoomOut">
+				<ToolButton Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" Explanation="Zoom Out" onPress="Graph.ZoomOut">
 					<Icon Icon="minimize" Width="10" Height="10" Role="Ink" HitTestable="false"/>
 				</ToolButton>
 				<Label Name="Graph.Zoom" Width="48" Height="28" FontSize="12" MaxLines="1" Role="MutedInk" HitTestable="false"/>
-				<ToolButton Name="Graph.ZoomIn" Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" onPress="Graph.ZoomIn">
+				<ToolButton Name="Graph.ZoomIn" Width="28" Height="28" CornerRole="Control" Role="Clear" HoverClip="underline" EdgeRole="Accent" Explanation="Zoom In" onPress="Graph.ZoomIn">
 					<Icon Icon="plus" Width="10" Height="10" Role="Ink" HitTestable="false"/>
 				</ToolButton>
 				<Panel Width="1" Height="28" Role="Line"/>

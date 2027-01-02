@@ -300,6 +300,7 @@ namespace ArctisAurora.Core.UI.Text
             && a.fontSize == b.fontSize
             && a.strikethrough == b.strikethrough
             && a.underline == b.underline
+            && a.script == b.script
             && a.highlightHex == b.highlightHex
             && a.stylingType == b.stylingType
             && a.fontSizeAuthored == b.fontSizeAuthored
@@ -364,6 +365,7 @@ namespace ArctisAurora.Core.UI.Text
                     italic = span.style == FontStyle.Italic || span.style == FontStyle.BoldItalic,
                     strikethrough = span.strikethrough,
                     underline = span.underline,
+                    script = span.script,
                     highlightHex = span.highlightHex,
                     colorHex = span.colorHex,
                     gradient = span.gradient,

@@ -1,16 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- FontImportWindow: a wait message while a font bakes, and an OK row when it fails. The root's size is the least the
 	 window takes. -->
-<WindowRoot Width="320" Height="80">
-	<Panel Role="Surface" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-		<StackPanel Name="Column" Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Padding="14" Spacing="10">
-			<Label Name="Text" FontSize="15" Height="20" HorizontalPos="0"/>
-			<StackPanel Name="OkRow" Orientation="Horizontal" Height="24">
-				<Panel WidthStar="1"/>
-				<Button Name="Ok" Height="24" Padding="12,0" Role="Chrome" CornerRole="Control">
-					<Label Text="OK" FontSize="14" Role="MutedInk"/>
+<WindowRoot Width="320" Height="44">
+	<Overlay HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+		<Panel Role="Ground" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+		<StackPanel Name="Column" Orientation="Vertical" Alpha="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+			<StackPanel Orientation="Vertical" Alpha="0" Padding="12">
+				<Label Name="Text" FontSize="14" Height="20" HorizontalPos="0" Role="Ink"/>
+			</StackPanel>
+			<StackPanel Name="OkRow" Orientation="Vertical" Alpha="0">
+				<Button Name="Ok" Height="40" Alpha="0" PlaysParts="true">
+					<StackPanel Orientation="Horizontal" Alpha="0" HitTestable="false">
+						<Overlay WidthStar="1" Height="40">
+							<Panel HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Accent" Alpha="0" HoverClip="tab-wash"/>
+							<Panel Height="1" HorizontalAlignment="Stretch" VerticalPos="0" Role="Line"/>
+							<StackPanel Orientation="Horizontal" Alpha="0" Padding="12,0" Spacing="12" HorizontalPos="0" VerticalAlignment="Center">
+								<Overlay Width="24" Height="24" VerticalAlignment="Center">
+									<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+									<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+									<Overlay Width="17.16129" Height="17.16129" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="caption-grow" PressClip="caption-shrink">
+										<Icon Icon="check" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Role="Ink"/>
+									</Overlay>
+								</Overlay>
+								<Label Text="OK" FontSize="14" Height="24" Role="Ink" VerticalAlignment="Center"/>
+							</StackPanel>
+						</Overlay>
+					</StackPanel>
 				</Button>
 			</StackPanel>
 		</StackPanel>
-	</Panel>
+		<Ring HorizontalAlignment="Stretch" VerticalAlignment="Stretch" EdgeThickness="1" EdgeRole="Line" HitTestable="false"/>
+	</Overlay>
 </WindowRoot>
