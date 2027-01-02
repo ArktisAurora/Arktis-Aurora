@@ -19,5 +19,7 @@ namespace ArctisAurora.Core.Imaging
     public class ImagingSettings : SettingCategory
     {
         public readonly ImageLimitsSetting limits = new ImageLimitsSetting();
+
+        public override bool isUltraAdvanced => true;
     }
 }

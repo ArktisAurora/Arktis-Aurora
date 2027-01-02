@@ -1,3 +1,4 @@
+using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Search;
 using ArctisAurora.Core.UI.Containers;
@@ -125,6 +126,28 @@ namespace ArctisAurora.Core.UI.Controls
         }
 
         #region ---- focus ----
+        [A_XSDActionDependency("CommandBox.Focus", "Any", "Puts the caret in the title bar box of the window being worked in")]
+        public static void FocusBox()
+        {
+            if (In(UIActions.Invoking()?.ui?.uiRoot) is not CommandBoxControl box) return;
+
+            if (!box.isEditing) box.TakeFocus();
+            box.Focus();
+            box.Show();
+        }
+
+        private static CommandBoxControl? In(Control? control)
+        {
+            if (control == null) return null;
+            if (control is CommandBoxControl box) return box;
+
+            List<Entity> parts = control.children;
+            for (int i = 0; i < parts.Count; i++)
+                if (parts[i] is Control part && In(part) is CommandBoxControl found) return found;
+
+            return null;
+        }
+
         public override bool OnPointerPress(PointerEvent e)
         {
             if (e.button != PointerEvent.leftButton) return false;

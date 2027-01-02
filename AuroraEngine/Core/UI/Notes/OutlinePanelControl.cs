@@ -49,6 +49,11 @@ namespace ArctisAurora.Core.UI.Notes
         private int[] headingBlocks = Array.Empty<int>();
         private int count;
 
+        // the note last asked about, and whether it had a heading
+        private RichTextDocument? askedDocument;
+        private int askedVersion;
+        private bool hasHeading;
+
         public override bool takesActiveControl => false;
 
         public OutlinePanelControl()
@@ -66,6 +71,41 @@ namespace ArctisAurora.Core.UI.Notes
         }
 
         public void Closed() => SetTicking(false);
+
+        public bool CanShow(IFileEditor? editor)
+        {
+            if (editor is not DocumentEditorControl { activeDocument: RichTextDocument document } note) return false;
+            if (ReferenceEquals(document, askedDocument) && note.version == askedVersion) return hasHeading;
+
+            askedDocument = document;
+            askedVersion = note.version;
+            return hasHeading = HasHeading(document);
+        }
+
+        // Walks the blocks and table cells as far as the first heading.
+        private static bool HasHeading(RichTextDocument document)
+        {
+            NoteNode[] nodes = document.blocks;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                if (nodes[i] is NoteBlock block)
+                {
+                    if (NoteHeadings.IsHeading(block.stylingType)) return true;
+                    continue;
+                }
+                if (nodes[i] is not NoteTable table) continue;
+
+                NoteCell[][] tableRows = table.rows;
+                for (int row = 0; row < tableRows.Length; row++)
+                    for (int cell = 0; cell < tableRows[row].Length; cell++)
+                    {
+                        NoteBlock[] blocks = tableRows[row][cell].blocks;
+                        for (int b = 0; b < blocks.Length; b++)
+                            if (NoteHeadings.IsHeading(blocks[b].stylingType)) return true;
+                    }
+            }
+            return false;
+        }
 
         // Follows the focused pane's note and its edits.
         public override void OnTick()

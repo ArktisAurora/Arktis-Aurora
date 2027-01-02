@@ -32,5 +32,7 @@ namespace ArctisAurora.Core.Threading
         public readonly ThreadsSetting threads = new ThreadsSetting();
         public readonly FrameCapSetting frameCap = new FrameCapSetting();
         public readonly IdleSetting idle = new IdleSetting();
+
+        public override bool isUltraAdvanced => true;
     }
 }

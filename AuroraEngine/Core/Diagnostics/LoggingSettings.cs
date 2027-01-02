@@ -56,5 +56,7 @@ namespace ArctisAurora.Core.Diagnostics
         public readonly LogConsoleSetting console = new LogConsoleSetting();
         public readonly LogFileSetting file = new LogFileSetting();
         public readonly LogRecorderSetting recorder = new LogRecorderSetting();
+
+        public override bool isUltraAdvanced => true;
     }
 }

@@ -1,11 +1,13 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Registry;
+using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.EditingBar;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Notes;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Tex;
+using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
@@ -57,6 +59,8 @@ namespace ArctisAurora.Core.UI.Text
     // application declares which keys reach them in XML and writes no input code of its own.
     public static class TextInputActions
     {
+        private static readonly Diagnostics.LogChannel Log = Diagnostics.LogChannel.For("Text");
+
         [A_XSDActionDependency("Text.Write", "Input", "Writes queued characters into the focused text control")]
         public static void Write()
         {
@@ -483,7 +487,8 @@ namespace ArctisAurora.Core.UI.Text
         public static void Cancel()
         {
             if (LinkSuggest.Dismiss()) return;
-            Box()?.Cancel();
+            if (Box() is ITextField box) box.Cancel();
+            else if (ContextMenus.IsOpen) ContextMenus.Close();
         }
 
         [A_XSDActionDependency("Text.Save", "Input", "Writes the focused note back to the file it was loaded from")]
@@ -509,22 +514,77 @@ namespace ArctisAurora.Core.UI.Text
         public static void EncryptBlocks() => Editor()?.EncryptBlocks();
 
         [A_XSDActionDependency("Tex.ExportPdf", "Input", "Writes the focused LaTeX file's preview as a PDF beside it")]
-        public static void ExportPdf()
+        public static void ExportPdf() => TexEditor()?.ExportPdf();
+
+        private static TexEditorControl? TexEditor()
         {
             for (ArctisAurora.Core.UI.Control? control = Editor(); control != null; control = control.parent as ArctisAurora.Core.UI.Control)
-                if (control is TexEditorControl tex)
-                {
-                    tex.ExportPdf();
-                    return;
-                }
+                if (control is TexEditorControl tex) return tex;
+
+            return null;
         }
 
-        [A_XSDActionDependency("Notes.ExportPdf", "Input", "Writes the focused note as a PDF beside it")]
+        [A_XSDActionDependency("Notes.ExportPdf", "Input", "Writes the focused note or LaTeX file as a PDF beside it, asking first when that replaces a file or leaves an encrypted note's text open")]
         public static void ExportNotePdf()
         {
-            DocumentEditorControl editor = Editor();
-            if (editor?.path == null) return;
-            PdfExport.Export(DocumentXml.ToXml(editor.activeDocument), Path.ChangeExtension(editor.path, ".pdf"), Path.GetFileNameWithoutExtension(editor.path));
+            if (TexEditor() is TexEditorControl tex)
+            {
+                string paper = Path.ChangeExtension(tex.path ?? "", ".pdf");
+                if (File.Exists(paper))
+                    ConfirmWindow.Ask(UIEngine.WindowOf(tex), $"Export \"{Path.GetFileName(paper)}\"? It replaces the PDF already there.", null,
+                        ("Cancel", static _ => { }), ("Export", _ => { if (!tex.destroyed) tex.ExportPdf(); }));
+                else tex.ExportPdf();
+                return;
+            }
+
+            DocumentEditorControl? editor = Editor();
+            if (editor?.path is not string path) return;
+
+            string target = Path.ChangeExtension(path, ".pdf");
+            string warning = "";
+            if (File.Exists(target)) warning += " It replaces the PDF already there.";
+            if (VaultLock.KeyFor(path) != null || EncryptedFile.IsEncrypted(path)) warning += " The PDF is not encrypted.";
+            if (warning.Length == 0)
+            {
+                WriteNotePdf(editor, target);
+                return;
+            }
+
+            ConfirmWindow.Ask(UIEngine.WindowOf(editor), $"Export \"{Path.GetFileName(target)}\"?{warning}", null,
+                ("Cancel", static _ => { }), ("Export", _ => { if (!editor.destroyed) WriteNotePdf(editor, target); }));
+        }
+
+        // Writes the PDF and says how it went.
+        private static void WriteNotePdf(DocumentEditorControl editor, string target)
+        {
+            string name = Path.GetFileName(target);
+            string failure = "The note has no pages.";
+            bool isWritten = false;
+            try
+            {
+                isWritten = PdfExport.Export(DocumentXml.ToXml(editor.activeDocument), target, Path.GetFileNameWithoutExtension(target));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                failure = e.Message;
+            }
+
+            RenderWindow window = UIEngine.WindowOf(editor);
+            if (isWritten) ConfirmWindow.Ask(window, $"Exported \"{name}\" beside the note.", null, ("Close", static _ => { }), ("Open", _ => OpenFile(target)));
+            else ConfirmWindow.Ask(window, $"\"{name}\" was not exported. {failure}", null, ("Close", static _ => { }));
+        }
+
+        // Opens a file in the program the OS has for it.
+        private static void OpenFile(string path)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception e)
+            {
+                Log.Warn($"'{path}' could not be opened: {e.Message}");
+            }
         }
 
         [A_XSDActionDependency("Text.CaretLeft", "Input")]

@@ -297,6 +297,7 @@ namespace ArctisAurora.EngineWork
             Profiling.Zone.End("WindowingTick");
 
             Profiling.Zone.Start("ActivateKeybinds");
+            InputHandler.instance.gestureMatcher.BlockWith(KeyWalker.TakesKeys ? KeyWalker.group : null);
             InputHandler.instance.ActivateKeybinds();
             Profiling.Zone.End("ActivateKeybinds");
 
@@ -308,6 +309,7 @@ namespace ArctisAurora.EngineWork
             }
             DragGhost.Follow();
             ContextMenus.Tick();
+            KeyWalker.Tick();
             HoverCards.Tick();
             Profiling.Zone.End("HandleUI");
         }

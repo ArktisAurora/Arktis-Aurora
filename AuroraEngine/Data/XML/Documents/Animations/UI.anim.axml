@@ -231,4 +231,14 @@
 		<BindingTrack Property="Padding" Rest="4,10,4,10" Hover="4,10,4,14"/>
 	</Binding>
 
+	<Binding Name="settings-row">
+		<BindingTrack Property="EdgeThickness" Rest="0,0,1,0" Hover="0,0,1,2"/>
+		<BindingTrack Property="Padding" Rest="0,12,0,0" Hover="0,12,0,8"/>
+	</Binding>
+
+	<Binding Name="settings-row-dashed">
+		<BindingTrack Property="EdgeThickness" Rest="1,1,1,1" Hover="1,1,1,2"/>
+		<BindingTrack Property="Padding" Rest="0,12,0,12" Hover="0,12,0,20"/>
+	</Binding>
+
 </Animations>

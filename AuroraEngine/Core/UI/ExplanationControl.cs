@@ -91,6 +91,16 @@ namespace ArctisAurora.Core.UI
             return "";
         }
 
+        // The keys of an action by the method it runs, as they are bound now; empty with none.
+        internal static string KeysOf(Action action)
+        {
+            IReadOnlyList<KeybindDefinition> binds = InputHandler.instance.gestureMatcher.ActiveBinds;
+            for (int i = 0; i < binds.Count; i++)
+                if (action.Equals(binds[i].action)) return Written(binds[i]);
+
+            return "";
+        }
+
         private static string Written(KeybindDefinition bind)
         {
             string held = "";
@@ -98,7 +108,7 @@ namespace ArctisAurora.Core.UI
             return held + NameOf(bind.trigger);
         }
 
-        private static string NameOf(Keys key) => key switch
+        internal static string NameOf(Keys key) => key switch
         {
             Keys.LeftControl or Keys.RightControl => GestureMatcher.commandIsControl ? "Cmd" : "Ctrl",
             Keys.LeftShift or Keys.RightShift => "Shift",

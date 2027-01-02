@@ -182,7 +182,7 @@ namespace ArctisAurora.Tests
             card = HoverCards.Shown as ExplanationControl;
             t.Check(card is { SaysCannot: false, ShownKeys: "Ctrl+Shift+7" }, $"one with keys shows them: {card?.ShownKeys}");
 
-            InputHandler.instance.gestureMatcher.Rebind("HoverCards.Bound", Keys.Comma, new List<KeybindModifier>(1) { new KeybindModifier { key = Keys.LeftAlt } });
+            InputHandler.instance.gestureMatcher.Rebind(bind, Keys.Comma, new List<KeybindModifier>(1) { new KeybindModifier { key = Keys.LeftAlt } });
             yield return t.MoveTo(first);
             yield return 3;
             yield return t.MoveTo(second);

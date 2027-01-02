@@ -134,6 +134,17 @@ namespace ArctisAurora.Core.UI.Controls
             return true;
         }
 
+        protected internal override bool takesKeys => enabled;
+
+        protected internal override void ShowHovered(bool over)
+        {
+            if (!enabled) return;
+            hovered = over;
+            Signal();
+            base.ShowHovered(over);
+            if (playsParts) PlayHoverAll(over);
+        }
+
         public override bool OnPointerPress(PointerEvent e)
         {
             if (!enabled) return true;

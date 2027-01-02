@@ -51,5 +51,7 @@ namespace ArctisAurora.Core.Diagnostics
     {
         public readonly ProfilingReportSetting report = new ProfilingReportSetting();
         public readonly ProfilingCaptureSetting capture = new ProfilingCaptureSetting();
+
+        public override bool isUltraAdvanced => true;
     }
 }
