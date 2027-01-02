@@ -86,6 +86,11 @@ namespace ArctisAurora.Core.Threading
         }
 
         [A_XSDActionDependency("Main.DrawLists", "Frame")]
-        private void DrawLists() => UIEngine.BuildDrawLists();
+        private void DrawLists()
+        {
+            UIEngine.BuildDrawLists();
+            foreach (RenderWindow window in Engine.windows.Values)
+                if (!window.closeRequested) window.os.ApplyBounds();
+        }
     }
 }

@@ -84,7 +84,8 @@ namespace ArctisAurora.Core.UI.Containers
                 grip.RegisterOnMove(e => { Hover(e.point); return true; });
                 grip.RegisterOnExit(e => { ClearCursor(); return true; });
                 grip.RegisterOnPress(e => { BeginResize(grip); return true; });
-                grip.RegisterOnDrag(e => ApplyResize());
+                grip.RegisterOnDrag(e => { if (Engine.renderSystem.HasDrawnResize) ApplyResize(); });
+                grip.RegisterOnDragStop(accepted => ApplyResize());
             }
             MarkTreeOrderDirty();
         }
@@ -151,7 +152,7 @@ namespace ArctisAurora.Core.UI.Containers
             }
             else if (bottom) h = Math.Max(minFrameHeight, grabH + dy);
 
-            window.os.SetBounds(x, y, w, h);
+            window.os.RequestBounds(x, y, w, h);
         }
 
         private static Vector2 Pointer(RenderWindow window) =>

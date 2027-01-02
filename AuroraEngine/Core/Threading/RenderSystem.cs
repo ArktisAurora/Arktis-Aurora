@@ -13,6 +13,12 @@ namespace ArctisAurora.Core.Threading
         // main's epoch last drawn
         private int _drawn;
 
+        // main's epoch that carries the last window resize, main thread only
+        internal int resizeEpoch;
+
+        // Whether the last window resize has been drawn.
+        internal bool HasDrawnResize => Volatile.Read(ref _drawn) >= resizeEpoch;
+
         // Startup gate only: park until main has completed one tick, so the first Draw() never runs
         // against a frame that has never been ticked. Main's epoch is published with release
         // semantics, so seeing it move guarantees everything that tick wrote is visible here.
@@ -69,7 +75,7 @@ namespace ArctisAurora.Core.Threading
                     presented = false;
             }
 
-            if (presented) _drawn = epoch;
+            if (presented) Volatile.Write(ref _drawn, epoch);
             Profiling.Zone.End("RenderTick");
         }
     }

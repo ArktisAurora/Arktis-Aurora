@@ -298,9 +298,23 @@ namespace ArctisAurora.Core.UI.Containers.Workspace
             return window;
         }
 
+        // The main window's recorded placement in this scope; null when none is usable.
+        internal static SessionWindow? PrimaryRecord()
+        {
+            if (SettingsRegistry.Get<SessionLayout>().Recorded(scope) is not SessionScope recorded) return null;
+
+            for (int i = 0; i < recorded.windows.Count; i++)
+            {
+                SessionWindow record = recorded.windows[i];
+                if (record.primary && record.width > 0 && record.height > 0) return record;
+            }
+
+            return null;
+        }
+
         // A window whose saved rect no longer lands on a screen goes back to the middle of the
         // primary one, at the size it had.
-        private static (int x, int y) PositionFor(SessionWindow record)
+        internal static (int x, int y) PositionFor(SessionWindow record)
         {
             if (AGlfwWindow.RectOnAnyMonitor(record.x, record.y, record.width, record.height))
                 return (record.x, record.y);
