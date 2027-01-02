@@ -461,6 +461,8 @@
     <xs:attribute name="Maximized" type="xs:boolean" />
     <xs:attribute name="Pinned" type="xs:boolean" />
     <xs:attribute name="Ribbon" type="xs:string" />
+    <xs:attribute name="PanesWidth" type="xs:float" />
+    <xs:attribute name="PanesHeight" type="xs:float" />
   </xs:attributeGroup>
   <xs:element name="SessionWindow" type="types:SessionWindow" />
   <xs:group name="ISessionWindowChild.Children">

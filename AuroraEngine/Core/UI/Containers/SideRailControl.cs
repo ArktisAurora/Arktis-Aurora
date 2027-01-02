@@ -1,6 +1,7 @@
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Controls;
 
 namespace ArctisAurora.Core.UI.Containers
@@ -17,15 +18,39 @@ namespace ArctisAurora.Core.UI.Containers
     [A_XSDType("SideRail", "UI")]
     public sealed class SideRailControl : StackPanelControl
     {
-        public SideRailControl() => SetTicking(true);
+        // the window's panes, found the first time they are needed
+        private WorkspaceControl? workspace;
 
-        // Lights the button of the panel that starts open, once the whole window is built.
+        public SideRailControl()
+        {
+            TabViewControl.activeChanged += OnActiveTabChanged;
+            Context.changed += OnContextChanged;
+            SetTicking(true);
+        }
+
+        public override void OnDestroy()
+        {
+            TabViewControl.activeChanged -= OnActiveTabChanged;
+            Context.changed -= OnContextChanged;
+            base.OnDestroy();
+        }
+
+        // Lights the buttons whose panel is open or whose tab is in front, once the change is settled.
         public override void OnTick()
         {
             base.OnTick();
             SetTicking(false);
+            workspace ??= WorkspaceControl.Beside(this);
+            string front = workspace?.FocusedView()?.activeItem?.name ?? "";
             for (int i = 0; i < children.Count; i++)
-                if (children[i] is RailButtonControl button) button.Light();
+                if (children[i] is RailButtonControl button) button.Follow(front);
+        }
+
+        private void OnActiveTabChanged(TabViewControl view) => SetTicking(true);
+
+        private void OnContextChanged(string name, object? value)
+        {
+            if (name == "ActiveControl") SetTicking(true);
         }
 
         // The rail in a window's tree; null for a window without one.
@@ -65,6 +90,9 @@ namespace ArctisAurora.Core.UI.Containers
         [A_XSDElementProperty("Panel", "UI", "Name of the horizontal Reveal that holds the panel this button opens.")]
         public string panel = "";
 
+        [A_XSDElementProperty("Tab", "UI", "Name of the tab this button opens; the button is lit while that tab is in front in the pane last worked in.")]
+        public string tab = "";
+
         [A_XSDElementProperty("Icon", "UI", "Icon the button shows.")]
         public string icon
         {
@@ -84,6 +112,9 @@ namespace ArctisAurora.Core.UI.Containers
 
         // the panel, found the first time it is needed
         private RevealControl? reveal;
+
+        // its tab is the one in front
+        private bool isFront;
 
         internal bool isOpen => Panel() is RevealControl { isOpen: true };
 
@@ -116,10 +147,17 @@ namespace ArctisAurora.Core.UI.Containers
             else side.Closed();
         }
 
-        // Shows whether its panel is open.
-        internal void Light()
+        // Takes the name of the tab in front.
+        internal void Follow(string front)
         {
-            if (isOpen)
+            isFront = tab.Length > 0 && tab == front;
+            Light();
+        }
+
+        // Shows whether its panel is open or its tab in front.
+        private void Light()
+        {
+            if (isOpen || isFront)
             {
                 lit.Show();
                 litInk.Show();

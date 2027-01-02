@@ -561,8 +561,8 @@ namespace ArctisAurora.Core.UI.Planner
         {
             if (note != null || pickedCategory is not PlannerCategory category || document.categories.Count <= 1 || !document.categories.Contains(category)) return;
             int count = document.TicketsIn(category).Count();
-            ConfirmWindow.Ask(UIEngine.WindowOf(this), $"Delete \"{category.name}\" and its {count} ticket{(count == 1 ? "" : "s")}?",
-                () => DeleteCategoryWithTickets(category), null);
+            ConfirmWindow.AskDelete(UIEngine.WindowOf(this), $"Delete \"{category.name}\" and its {count} ticket{(count == 1 ? "" : "s")}?", null,
+                ("Cancel", static _ => { }), ("Delete", _ => DeleteCategoryWithTickets(category)));
         }
 
         public void Undo()

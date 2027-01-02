@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Registry.Assets;
+using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Registry;
 using ArctisAurora.EngineWork.Rendering;
@@ -17,6 +18,9 @@ namespace ArctisAurora.Core.UI.Menus
 
         // the control the open menu was opened on
         public static Control? target { get; private set; }
+
+        // the right-clicked button shown pressed while its menu is open
+        internal static ButtonControl? held { get; private set; }
 
         // whether any menu panel is open
         public static bool IsOpen => _open.Count > 0;
@@ -139,6 +143,38 @@ namespace ArctisAurora.Core.UI.Menus
         {
             if (control == null) return;
             Open(Collect(control), control.ContextMenuTarget(), point);
+            if (IsOpen) Hold(control);
+        }
+
+        // Holds the nearest button from the control up, unless it is disabled.
+        private static void Hold(Control control)
+        {
+            for (Control? c = control; c != null; c = c.parent as Control)
+            {
+                if (c is not ButtonControl button) continue;
+                if (!button.enabled) return;
+
+                held = button;
+                button.held = true;
+                return;
+            }
+        }
+
+        // Lets the held button go back to hovered or rest.
+        private static void Unhold()
+        {
+            if (held == null) return;
+
+            ButtonControl button = held;
+            held = null;
+            button.held = false;
+            UIEngine.ExitLeft(button);
+        }
+
+        // Drops a destroyed button without touching it.
+        internal static void Forget(Control control)
+        {
+            if (ReferenceEquals(held, control)) held = null;
         }
 
         // Opens a menu of entries on a control, at a point in its window's design space.
@@ -225,6 +261,7 @@ namespace ArctisAurora.Core.UI.Menus
             if (depth > 0) return;
             target = null;
             _origin = null;
+            Unhold();
         }
 
         // Over the origin window's tree when the panel fits inside it, in a window of its own when not.

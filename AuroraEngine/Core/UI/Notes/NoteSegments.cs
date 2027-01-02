@@ -393,6 +393,7 @@ namespace ArctisAurora.Core.UI.Notes
                     case "Block":
                     case "Table":
                     case "Toc":
+                    case "Figure":
                         if (next >= blocks.Length) return null;
                         marks.Add((NoteSegmentKind.Entry, null, [blocks[next++]], at));
                         reader.Skip();

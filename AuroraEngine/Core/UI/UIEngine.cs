@@ -566,6 +566,7 @@ namespace ArctisAurora.Core.UI
             if (ReferenceEquals(_dragTarget, control)) _dragTarget = null;
             if (ReferenceEquals(scrollOwner, control)) scrollOwner = null;
             if (control.Raised) raised.Remove(control);
+            ContextMenus.Forget(control);
             Context.Forget(control);
         }
 
@@ -634,6 +635,8 @@ namespace ArctisAurora.Core.UI
             Control control = e.target;
             while (control != null)
             {
+                if (phase == PointerPhase.Exit && ReferenceEquals(control, ContextMenus.held)) return;
+
                 bool consumed = phase switch
                 {
                     PointerPhase.Enter => control.OnPointerEnter(e),
@@ -648,6 +651,21 @@ namespace ArctisAurora.Core.UI
                 if (consumed) return;
                 control = control.parent as Control;
             }
+        }
+
+        // Sends the exit a held button was kept from, up to the first control the pointer is still in.
+        internal static void ExitLeft(Control control)
+        {
+            PointerEvent e = Event(control, _lastPoint, Vector2.Zero, 0, 0);
+            for (Control c = control; c != null; c = c.parent as Control)
+                if (IsWithin(hovering, c) || c.OnPointerExit(e)) return;
+        }
+
+        private static bool IsWithin(Control control, Control ancestor)
+        {
+            for (Control c = control; c != null; c = c.parent as Control)
+                if (ReferenceEquals(c, ancestor)) return true;
+            return false;
         }
 
         private static PointerEvent Event(Control target, Vector2 point, Vector2 delta,

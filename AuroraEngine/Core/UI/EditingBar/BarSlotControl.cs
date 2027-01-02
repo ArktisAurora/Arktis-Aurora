@@ -73,6 +73,8 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         public override bool takesActiveControl => false;
 
+        protected internal override bool canBeUsed => shown.use != SlotUse.None;
+
         public BarSlotControl()
         {
             ControlParts.Build(this);
