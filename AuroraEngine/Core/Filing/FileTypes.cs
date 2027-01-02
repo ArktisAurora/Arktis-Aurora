@@ -15,7 +15,8 @@ namespace ArctisAurora.Core.Filing
         Sheet,
         Planner,
         Graph,
-        Stack
+        Stack,
+        Excel
     }
 
     [A_XSDType("FileType", "UI")]
