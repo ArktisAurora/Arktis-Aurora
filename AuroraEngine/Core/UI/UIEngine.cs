@@ -21,6 +21,7 @@ using System.Diagnostics;
 namespace ArctisAurora.Core.UI
 {
     // Entry point of the UI, on the main thread.
+    [A_HoldsContexts]
     public static class UIEngine
     {
         private static readonly LogChannel Log = LogChannel.For("UIEngine");
