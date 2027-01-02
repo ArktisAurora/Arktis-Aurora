@@ -4,7 +4,11 @@ using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
+using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.Files;
+using ArctisAurora.Core.UI.Graph;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Sheets;
@@ -20,6 +24,14 @@ using System.Diagnostics;
     
 namespace ArctisAurora.Core.UI
 {
+    // What letting dragged files go would do with them.
+    internal enum FileDropAnswer
+    {
+        None,
+        Open,
+        Move
+    }
+
     // Entry point of the UI, on the main thread.
     [A_HoldsContexts]
     public static class UIEngine
@@ -276,6 +288,8 @@ namespace ArctisAurora.Core.UI
 
         private static void SolvePress(Vector2 point, Vector2 delta, int button)
         {
+            // a drag whose program ended without saying so
+            LeaveFiles();
             ContextMenus.DismissUnlessInside(hovering);
             if (hovering == null) return;
 
@@ -409,6 +423,11 @@ namespace ArctisAurora.Core.UI
             if (dragging == null) return;
 
             Control target = HitFor(source, out Vector2 point);
+            DragOver(target, point);
+        }
+
+        private static void DragOver(Control target, Vector2 point)
+        {
             _dragPoint = point;
 
             if (!ReferenceEquals(target, _dragTarget))
@@ -422,9 +441,77 @@ namespace ArctisAurora.Core.UI
                     if (c.DraggingOverStart(dragging, point)) break;
             }
 
-            for (Control c = target; c != null; c = c.parent as Control)
-                if (c.DraggingOver(dragging, point)) break;
+            isDragTaken = false;
+            for (Control c = target; c != null && !isDragTaken; c = c.parent as Control)
+                isDragTaken = c.DraggingOver(dragging, point);
         }
+
+        #region ---- dragged files ----
+        // the files another program drags over a window, while it does
+        private static DroppedFilesControl droppedFiles;
+
+        // whether something under the drag takes it
+        private static bool isDragTaken;
+
+        // What letting the files go would do.
+        internal static FileDropAnswer fileAnswer =>
+            droppedFiles == null || !isDragTaken ? FileDropAnswer.None : droppedFiles.isMoving ? FileDropAnswer.Move : FileDropAnswer.Open;
+
+        // Moves files another program drags to a point of a window, in its pixels.
+        internal static void DragFiles(RenderWindow window, Vector2 position, string[] paths)
+        {
+            WindowRoot root = window?.ui?.uiRoot;
+            if (root == null || DroppedFilesControl.open == null) return;
+
+            if (droppedFiles == null)
+            {
+                string[] understood = DroppedFilesControl.Understood(paths);
+                if (dragging != null || understood.Length == 0) return;
+
+                droppedFiles = new DroppedFilesControl(understood);
+                SetDragging(droppedFiles);
+            }
+
+            SetMouseOverWindow(window);
+            Vector2 point = root.ToDesignSpace(position, window.os.windowSize);
+            DragOver(HitTest(root, point), point);
+        }
+
+        // The files left without a drop.
+        internal static void LeaveFiles()
+        {
+            if (droppedFiles == null) return;
+
+            AbandonDrag();
+            ReleaseFiles();
+        }
+
+        // Drops them. With no place known they open in the pane last worked in.
+        internal static void DropFiles(RenderWindow window, Vector2 position, string[] paths, FileDropAim aim)
+        {
+            if (aim == FileDropAim.Unknown)
+            {
+                string[] understood = DroppedFilesControl.Understood(paths);
+                if (understood.Length > 0 && WorkspaceControl.In(window?.ui?.uiRoot)?.FocusedView() is TabViewControl pane)
+                    DroppedFilesControl.Open(understood, pane, null);
+                return;
+            }
+
+            DragFiles(window, position, paths);
+            if (droppedFiles == null) return;
+
+            droppedFiles.isShown = aim == FileDropAim.Shown;
+            EndDrag();
+            ReleaseFiles();
+        }
+
+        private static void ReleaseFiles()
+        {
+            DroppedFilesControl files = droppedFiles;
+            droppedFiles = null;
+            files.Destroy();
+        }
+        #endregion
 
         // The window a control is drawn into — its root is some window's ui root. Null for a
         // subtree detached from every window.
@@ -469,19 +556,25 @@ namespace ArctisAurora.Core.UI
 
             if (!InputHandler.instance.IsKeyDown(Keys.MouseLeft))
             {
-                Control stale = dragging;
-
-                for (Control c = _dragTarget; c != null; c = c.parent as Control)
-                    if (c.DraggingOverEnd(stale)) break;
-
-                _dragTarget = null;
-                SetMouseOverWindow(null);
-                SetDragging(null);
-                stale.OnDragStop(false);
+                AbandonDrag();
                 return;
             }
 
             dragging.OnDrag(Event(dragging, point, delta, PointerEvent.leftButton, 0));
+        }
+
+        // Ends the drag without a drop.
+        private static void AbandonDrag()
+        {
+            Control stale = dragging;
+
+            for (Control c = _dragTarget; c != null; c = c.parent as Control)
+                if (c.DraggingOverEnd(stale)) break;
+
+            _dragTarget = null;
+            SetMouseOverWindow(null);
+            SetDragging(null);
+            stale.OnDragStop(false);
         }
 
         // The wheel walks up from the hovered control until something consumes it.
@@ -495,7 +588,7 @@ namespace ArctisAurora.Core.UI
                     else if (offset.Y < 0) UIScaling.ZoomOut();
                 }
                 else if (offset.Y != 0)
-                    ZoomContent(offset.Y > 0);
+                    ZoomContent(point, offset);
                 return;
             }
             if (hovering == null) return;
@@ -509,10 +602,16 @@ namespace ArctisAurora.Core.UI
         }
 
         // Steps the zoom of the editor under the pointer.
-        private static void ZoomContent(bool larger)
+        private static void ZoomContent(Vector2 point, Vector2 offset)
         {
+            bool larger = offset.Y > 0;
             for (Control c = hovering; c != null; c = c.parent as Control)
             {
+                if (c is GraphViewControl)
+                {
+                    c.OnPointerScroll(Event(c, point, offset, 0, 0));
+                    return;
+                }
                 if (c is DocumentEditorControl { zoomOverride: float own })
                 {
                     for (Control t = c; t != null; t = t.parent as Control)

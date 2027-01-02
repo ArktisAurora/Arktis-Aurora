@@ -216,20 +216,24 @@ namespace ArctisAurora.Core.UI.Sheets
 
         #region ---- rename ----
         // Rewrites every link to a renamed sheet: in open notes, and in each note file that holds one.
-        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes)
+        // follow answers for a moved file's links as in NoteLinks.Renamed.
+        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes, Func<string, string, string?>? follow = null)
         {
             oldPath = Path.GetFullPath(oldPath);
             newPath = Path.GetFullPath(newPath);
-            string oldName = SheetBook.BaseName(oldPath);
-            string newName = SheetBook.BaseName(newPath);
             bool pageFollows = SheetCsv.IsCsv(oldPath) && SheetCsv.IsCsv(newPath);
+            string oldName = pageFollows ? SheetBook.BaseName(oldPath) : "";
+            string newName = pageFollows ? SheetBook.BaseName(newPath) : "";
 
             string? Rename(string note, string reference)
             {
                 int hash = reference.IndexOf('#');
                 int bang = reference.LastIndexOf('!');
-                if (hash <= 0 || !SheetBook.Points(note, reference[..hash], oldPath)) return null;
-                string file = SheetBook.Renamed(reference[..hash], oldPath, newPath);
+                if (hash <= 0) return null;
+
+                string? file = follow != null ? follow(note, reference[..hash])
+                    : SheetBook.Points(note, reference[..hash], oldPath) ? SheetBook.Renamed(reference[..hash], oldPath, newPath) : null;
+                if (file == null) return null;
                 if (pageFollows && bang > hash && reference[(hash + 1)..bang].Equals(oldName, StringComparison.OrdinalIgnoreCase))
                     return file + "#" + newName + reference[bang..];
                 return file + reference[hash..];
@@ -315,7 +319,7 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // The file's bytes with the rewrite applied, BOM kept; null when nothing changed.
-        private static byte[]? Rewritten(byte[] bytes, bool markdown, Func<string, bool, string?> rewrite)
+        internal static byte[]? Rewritten(byte[] bytes, bool markdown, Func<string, bool, string?> rewrite)
         {
             bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
             int skip = bom ? 3 : 0;

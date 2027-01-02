@@ -417,6 +417,7 @@ namespace ArctisAurora.EngineWork.Rendering
 
         internal void DestroyWindow()
         {
+            if (OperatingSystem.IsWindows()) FileDropTarget.Revoke(this);
             _glfw.DestroyWindow(handle);
             handle = null;
         }
@@ -684,6 +685,11 @@ namespace ArctisAurora.EngineWork.Rendering
         internal void SetScrollCallback(ScrollCallback callback)
         {
             _glfw.SetScrollCallback(handle, callback);
+        }
+
+        internal void SetDropCallback(DropCallback callback)
+        {
+            _glfw.SetDropCallback(handle, callback);
         }
 
         internal void SetCharCallback(CharCallback callback)

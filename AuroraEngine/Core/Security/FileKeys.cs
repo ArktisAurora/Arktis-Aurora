@@ -28,6 +28,14 @@ namespace ArctisAurora.Core.Security
 
         public static bool IsRemembered(PasswordKey key) => remembered.ContainsValue(key);
 
+        // Drops a file's key without zeroing it, as an open document may still hold it.
+        public static void Forget(string path)
+        {
+            path = Path.GetFullPath(path);
+            remembered.Remove(path);
+            once.Remove(path);
+        }
+
         public static void Renamed(string from, string to)
         {
             from = Path.GetFullPath(from);
