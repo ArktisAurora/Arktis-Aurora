@@ -176,6 +176,22 @@ namespace ArctisAurora.EngineWork.Rendering
             return mesh;
         }
 
+        // The unit square every UI quad is drawn with.
+        internal static AVulkanMesh LoadQuad()
+        {
+            AVulkanMesh mesh = new AVulkanMesh();
+            mesh._vertices = new Vertex[]
+            {
+                new Vertex { _pos = new Vector3( 0.5f, -0.5f, 0f), _normal = Vector3.UnitZ, _uv = new Vector2(1f, 0f) },
+                new Vertex { _pos = new Vector3(-0.5f,  0.5f, 0f), _normal = Vector3.UnitZ, _uv = new Vector2(0f, 1f) },
+                new Vertex { _pos = new Vector3(-0.5f, -0.5f, 0f), _normal = Vector3.UnitZ, _uv = new Vector2(0f, 0f) },
+                new Vertex { _pos = new Vector3( 0.5f,  0.5f, 0f), _normal = Vector3.UnitZ, _uv = new Vector2(1f, 1f) }
+            };
+            mesh.indices = new uint[] { 0, 1, 2, 0, 3, 1 };
+            mesh.BufferMesh();
+            return mesh;
+        }
+
         internal void RecalculateNormals()
         {
 
