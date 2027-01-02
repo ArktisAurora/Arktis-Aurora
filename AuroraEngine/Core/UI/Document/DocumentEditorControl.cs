@@ -284,6 +284,11 @@ namespace ArctisAurora.Core.UI.Document
                     content.AddChild(contents);
                     continue;
                 }
+                if (entry is NoteFigure figure)
+                {
+                    content.AddChild(new FigureControl(figure));
+                    continue;
+                }
 
                 BlockControl block = new BlockControl((NoteBlock)entry);
                 block.StartEffects();
@@ -827,6 +832,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             if (!IsInTask) return;
 
+            content.Settle(content.caretBlock);
             LayoutRect line = content.caretBlock.arrangedRect;
             TaskTimePopup.Open(content.caretBlock, new Vector2(content.caretBlock.TextOrigin.X, line.Bottom));
         }
@@ -1568,6 +1574,12 @@ namespace ArctisAurora.Core.UI.Document
             content.FocusCaret();
         }
 
+        // Puts the caret at the start of a note that has had none, leaving the scroll where it is.
+        internal void EnsureCaret()
+        {
+            if (content != null && content.caretBlock == null) content.Select(default, default);
+        }
+
         #region ---- list views ----
         // the list as a board, a calendar or a Gantt chart in place of the page; null while the note itself shows
         public PlannerEditorControl? listView { get; private set; }
@@ -1663,7 +1675,7 @@ namespace ArctisAurora.Core.UI.Document
 
             List<BlockControl> lines = content.Blocks();
             for (int i = 0; i < lines.Count; i++)
-                if (!lines[i].hidden && NoteList.IsTask(lines[i].note) && lines[i].arrangedRect.Overlaps(arrangedRect) && NoteTasks.TicketOf(lines[i].note) is PlannerTicket ticket)
+                if (!lines[i].hidden && NoteList.IsTask(lines[i].note) && content.IsInPlace(lines[i]) && lines[i].arrangedRect.Overlaps(arrangedRect) && NoteTasks.TicketOf(lines[i].note) is PlannerTicket ticket)
                     into.Add(new ShownTask(ticket, lines[i].arrangedRect));
         }
 
@@ -1823,6 +1835,7 @@ namespace ArctisAurora.Core.UI.Document
 
             if (content.Resolve(new DocumentAddress(view.topBlock, view.topOffset), out BlockControl block, out int offset))
             {
+                content.Settle(block);
                 float lineTop = block.TextOrigin.Y + block.CaretAt(offset).top;
                 y += lineTop - arrangedRect.Shrink(arrange.padding).y + view.topDelta;
             }

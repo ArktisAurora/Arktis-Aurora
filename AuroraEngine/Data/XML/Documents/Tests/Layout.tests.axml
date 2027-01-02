@@ -10,7 +10,10 @@
 	<Test Action="Layout.HiddenSubtreeChanges"/>
 	<Test Action="Layout.ExpanderOpensToContentHeight"/>
 	<Test Action="Layout.RewrapMatchesFresh"/>
+	<Test Action="Layout.EditMatchesFresh"/>
 	<Test Action="Layout.LabelShortens"/>
 	<Test Action="Layout.TextBoxHint"/>
 	<Test Action="Layout.LeastWindowWidth"/>
+	<Test Action="Layout.RequestedBounds"/>
+	<Test Action="Layout.LongFrameDrag"/>
 </TestSuite>

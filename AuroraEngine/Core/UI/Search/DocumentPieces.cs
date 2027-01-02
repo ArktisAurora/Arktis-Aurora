@@ -83,7 +83,7 @@ namespace ArctisAurora.Core.UI.Search
 
         // Each page's name, then its cells as typed; a formula only by its result, and only once it is marked for that.
         // Results are worked out on the main thread alone.
-        internal static FindPiece[] Of(SheetDocument document, bool withResults)
+        internal static FindPiece[] Of(SheetDocument document, bool withResults, bool isShownOnly = false)
         {
             List<FindPiece> read = new List<FindPiece>(64);
             HashSet<long> covered = new HashSet<long>();
@@ -100,6 +100,7 @@ namespace ArctisAurora.Core.UI.Search
                     foreach ((long key, SheetCell cell) in layer.cells)
                     {
                         if (page.layers.Count > 1 && !covered.Add(key)) continue;
+                        if (isShownOnly && page.IsHidden(SheetDocument.RowOf(key))) continue;
                         if (!SheetFormula.IsFormula(cell.raw))
                         {
                             read.Add(new FindPiece(cell.raw, page, p, key));

@@ -24,6 +24,10 @@ namespace ArctisAurora.Core.UI.Menus
         public readonly bool isTitle;
         public readonly bool isCentered;
 
+        // the keys that do the same, empty for none
+        public readonly string keys;
+        public bool hasKeys => keys.Length > 0 && !isCentered;
+
         public object Key => index;
 
         internal MenuItem(ContextMenuEntry entry, int index, bool isCentered)
@@ -37,6 +41,7 @@ namespace ArctisAurora.Core.UI.Menus
             isCheck = entry is ContextMenuCheck;
             isChoices = entry is ContextMenuChoices;
             isTitle = entry is ContextMenuTitle;
+            keys = entry is ContextMenuButton { action: Action action } ? ExplanationControl.KeysOf(action) : "";
             text = entry switch
             {
                 ContextMenuSubmenu submenu => submenu.text,
@@ -58,6 +63,10 @@ namespace ArctisAurora.Core.UI.Menus
         public Vector2 position;
         public RenderWindow? window;
         public Row? opener;
+
+        // whether keys walk its rows, and what walks them once they are in it
+        internal readonly bool isWalked = true;
+        internal KeyWalker? walker;
 
         // 0 hidden above its anchor, 1 fully slid out
         [A_Animatable(typeof(ArrangeData), nameof(ArrangeData.reveal), LayoutChange.Arrange)]
@@ -85,7 +94,11 @@ namespace ArctisAurora.Core.UI.Menus
                 if (children[i] is Row row) row.entry = entries[i];
                 else if (children[i] is MenuFieldControl field) field.Attach(entries[i]);
                 else if (children[i] is MenuChoicesControl choices) choices.Attach((ContextMenuChoices)entries[i]);
-                else if (entries[i] is ContextMenuContent hosted) children[i].AddChild(hosted.content);
+                else if (entries[i] is ContextMenuContent hosted)
+                {
+                    children[i].AddChild(hosted.content);
+                    isWalked &= hosted.isWalked;
+                }
             }
         }
 
@@ -127,6 +140,12 @@ namespace ArctisAurora.Core.UI.Menus
             public ContextMenuEntry entry { get; internal set; } = null!;
 
             public override bool takesActiveControl => false;
+
+            protected internal override void TakeByKey()
+            {
+                if (entry is ContextMenuSubmenu) ContextMenus.EnterSubmenu(this);
+                else base.TakeByKey();
+            }
 
             public override void AddChild(Entity entity)
             {

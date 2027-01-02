@@ -19,16 +19,24 @@ namespace ArctisAurora.Core.UI.Windows
     public readonly struct SettingsCategory : IListItem
     {
         public readonly string name;
+        public readonly bool isShown;
+        public readonly bool isUltra;
 
         public object Key => name;
+        public bool isUltraShown => isUltra && isShown;
 
-        public SettingsCategory(string name) => this.name = name;
+        public SettingsCategory(string name, bool isShown, bool isUltra)
+        {
+            this.name = name;
+            this.isShown = isShown;
+            this.isUltra = isUltra;
+        }
     }
 
     // Which editor a settings row shows.
     public enum SettingEditor : byte
     {
-        Text, Check, Switch, Pick, Keys, Locked, Claim, Claimed, SignIn, SigningIn, SignedIn
+        Text, Check, Switch, Pick, Choice, Keys, Locked, Claim, Claimed, SignIn, SigningIn, SignedIn, Toggle
     }
 
     // One row of the settings screen: a setting's value, a keybind, a file type or an account.
@@ -42,8 +50,10 @@ namespace ArctisAurora.Core.UI.Windows
         public readonly string caption;
         public readonly string text;
         public readonly string options;
+        public readonly string[]? choices;
         public readonly int selected;
         public readonly bool isChecked;
+        public readonly bool isUltra;
 
         // what its editor changes
         public readonly Setting? setting;
@@ -55,16 +65,24 @@ namespace ArctisAurora.Core.UI.Windows
         public bool isCheck => editor == SettingEditor.Check;
         public bool isSwitch => editor == SettingEditor.Switch;
         public bool isPick => editor == SettingEditor.Pick;
+        public bool isChoice => editor == SettingEditor.Choice;
         public bool isKeys => editor == SettingEditor.Keys;
+        public bool isMovedKeys => editor == SettingEditor.Keys && bind!.isMoved;
         public bool isLocked => editor == SettingEditor.Locked;
         public bool isClaim => editor == SettingEditor.Claim;
         public bool isClaimed => editor == SettingEditor.Claimed;
         public bool isSignIn => editor == SettingEditor.SignIn;
         public bool isSigningIn => editor == SettingEditor.SigningIn;
         public bool isSignedIn => editor == SettingEditor.SignedIn;
+        public bool isToggle => editor == SettingEditor.Toggle;
+        public bool isUltraCheck => isUltra && isCheck;
+        public bool isUltraSwitch => isUltra && isSwitch;
+        public bool isUltraPick => isUltra && isPick;
+        public bool isUltraText => isUltra && editor == SettingEditor.Text;
 
         public SettingRow(string category, int index, SettingEditor editor, string caption, string text = "", string options = "", int selected = 0,
-            bool isChecked = false, Setting? setting = null, MemberInfo? member = null, KeybindDefinition? bind = null, Action? claim = null)
+            bool isChecked = false, Setting? setting = null, MemberInfo? member = null, KeybindDefinition? bind = null, Action? claim = null, string[]? choices = null,
+            bool isUltra = false)
         {
             this.category = category;
             this.index = index;
@@ -78,6 +96,8 @@ namespace ArctisAurora.Core.UI.Windows
             this.member = member;
             this.bind = bind;
             this.claim = claim;
+            this.choices = choices;
+            this.isUltra = isUltra;
         }
     }
 
@@ -98,12 +118,16 @@ namespace ArctisAurora.Core.UI.Windows
         // Adds the app's account rows; the category shows only when it is set.
         public static Action<List<SettingRow>>? collectAccounts;
 
+        private static StackPanelControl? _categories;
+        private static LabelControl? _heading;
         private static StackPanelControl? _rows;
         private static string _category = "";
-        private static ButtonControl? _apply;
+        private static Control? _apply;
+        private static Control? _applyShut;
         private static bool _keybindsMoved;
 
-        // the rows of the category shown, and a bind's modifier keys
+        // the categories, the rows of the one shown, and a bind's modifier keys
+        private static readonly List<SettingsCategory> named = new List<SettingsCategory>(16);
         private static readonly List<SettingRow> shown = new List<SettingRow>(64);
         private static readonly List<Keys> modifierKeys = new List<Keys>(4);
 
@@ -112,7 +136,7 @@ namespace ArctisAurora.Core.UI.Windows
             if (source == null) return;
 
             // One screen at a time; a second ask raises the one already up.
-            if (Engine.windows.TryGetValue(windowName, out RenderWindow existing))
+            if (Engine.windows.TryGetValue(windowName, out RenderWindow existing) && !existing.closeRequested)
             {
                 existing.os.Show();
                 existing.os.Focus();
@@ -130,23 +154,19 @@ namespace ArctisAurora.Core.UI.Windows
             window.ui.uiRoot = root;
             Diagnostics.Profiling.Zone.End("Settings.CreateWindow");
 
-            StackPanelControl categories = (StackPanelControl)root.FindByName("Categories");
+            _categories = (StackPanelControl)root.FindByName("Categories");
+            _heading = (LabelControl)root.FindByName("Heading");
             _rows = (StackPanelControl)root.FindByName("Rows");
-            _apply = root.FindByName("Apply") as ButtonControl;
+            _apply = root.FindByName("Apply");
+            _applyShut = root.FindByName("ApplyShut");
             RefreshApply();
-
-            Diagnostics.Profiling.Zone.Start("Settings.Categories");
-            List<SettingsCategory> named = new List<SettingsCategory>(16);
-            foreach (string category in Categories())
-                named.Add(new SettingsCategory(category));
-            categories.Fill<SettingsCategory>(CollectionsMarshal.AsSpan(named));
-            Diagnostics.Profiling.Zone.End("Settings.Categories");
 
             root.FitTo(window.os.windowSize);
 
             Diagnostics.Profiling.Zone.Start("Settings.ShowCategory");
             ShowCategory(FirstCategory());
             Diagnostics.Profiling.Zone.End("Settings.ShowCategory");
+            BeginKeys(window, root.FindByName("Page"));
 
             AGlfwWindow._glfw.GetWindowPos(source.os.handle, out int sx, out int sy);
             AGlfwWindow._glfw.GetWindowSize(source.os.handle, out int sw, out int sh);
@@ -188,25 +208,91 @@ namespace ArctisAurora.Core.UI.Windows
             RefreshApply();
         }
 
-        // Greys Apply when nothing moved since the last commit.
+        // Shuts Apply when nothing moved since the last commit.
         private static void RefreshApply()
         {
-            if (_apply != null) _apply.enabled = _keybindsMoved || SettingsRegistry.Pending();
+            if (_apply == null || _applyShut == null) return;
+            if (_keybindsMoved || SettingsRegistry.Pending())
+            {
+                _applyShut.Hide();
+                _apply.Show();
+            }
+            else
+            {
+                _apply.Hide();
+                _applyShut.Show();
+            }
         }
+
+        #region ---- keys ----
+        // Lets keys walk the categories, and the page of the one shown, while the screen is worked in.
+        private static void BeginKeys(RenderWindow window, Control page)
+        {
+            Control? before = UIEngine.activeControl;
+            Control categories = _categories!;
+            UIEngine.SetActiveControl(categories);
+
+            KeyWalker walker = KeyWalker.Begin(categories, ShownCategory());
+            walker.isUsed = () => !window.closeRequested && ReferenceEquals(UIEngine.WindowOf(UIEngine.activeControl), window);
+            walker.onRight = () =>
+            {
+                if (!ReferenceEquals(walker.within, categories)) return;
+
+                if (ItemList.TryItem(walker.current, out SettingsCategory category) && category.name != _category) ShowCategory(category.name);
+                walker.Walk(page);
+            };
+            walker.onLeft = () => { if (ReferenceEquals(walker.within, page)) walker.Walk(categories, ShownCategory()); };
+            walker.onCancel = () =>
+            {
+                if (ReferenceEquals(walker.within, page)) walker.Walk(categories, ShownCategory());
+                else WindowActions.Close(window);
+            };
+            // the closed screen's controls leave the contexts later in this tick
+            walker.onEnded = () => Engine.Post(() =>
+            {
+                if (UIEngine.activeControl == null && before is { destroyed: false }) UIEngine.SetActiveControl(before);
+            });
+        }
+
+        private static Control? ShownCategory()
+        {
+            for (int i = 0; i < named.Count; i++)
+                if (named[i].isShown) return (Control)_categories!.children[i];
+
+            return null;
+        }
+        #endregion
 
         #region ---- rows ----
-        private static IEnumerable<string> Categories()
+        // Puts the categories in named: the app's, then Advanced, then the ultra advanced ones while they are on.
+        private static void CollectCategories()
         {
-            foreach (ISettingsGroup group in SettingsRegistry.Groups.Values)
-                if (group is SettingCategory)
-                    yield return NameOf(group.GetType());
+            named.Clear();
+            AdvancedSettings advanced = SettingsRegistry.Get<AdvancedSettings>();
+            CollectGroups(advanced, false);
 
-            yield return keybindsCategory;
-            if (FileAssociations.enabled) yield return fileTypesCategory;
-            if (collectAccounts != null) yield return accountsCategory;
+            AddCategory(keybindsCategory, false);
+            if (FileAssociations.enabled) AddCategory(fileTypesCategory, false);
+            if (collectAccounts != null) AddCategory(accountsCategory, false);
+
+            AddCategory(NameOf(typeof(AdvancedSettings)), false);
+            if (advanced.ultra.on) CollectGroups(advanced, true);
         }
 
-        private static string FirstCategory() => Categories().First();
+        private static void CollectGroups(AdvancedSettings advanced, bool isUltra)
+        {
+            foreach (ISettingsGroup group in SettingsRegistry.Groups.Values)
+                if (group is SettingCategory category && category != advanced && category.isUltraAdvanced == isUltra)
+                    AddCategory(NameOf(group.GetType()), isUltra);
+        }
+
+        private static void AddCategory(string name, bool isUltra) => named.Add(new SettingsCategory(name, name == _category, isUltra));
+
+        private static string FirstCategory()
+        {
+            CollectCategories();
+            return named[0].name;
+        }
 
         private static string NameOf(Type type) =>
             type.GetCustomAttribute<A_XSDTypeAttribute>(false)?.Name ?? type.Name;
@@ -222,6 +308,9 @@ namespace ArctisAurora.Core.UI.Windows
         internal static void ShowCategory(string category)
         {
             _category = category;
+            _heading!.text = category;
+            FillCategories();
+
             shown.Clear();
             if (category == keybindsCategory) CollectKeybinds();
             else if (category == fileTypesCategory) CollectFileTypes();
@@ -236,10 +325,19 @@ namespace ArctisAurora.Core.UI.Windows
                 Wire(((Control)rows[i]).FindByName("Editor"), in items[i]);
         }
 
+        private static void FillCategories()
+        {
+            Diagnostics.Profiling.Zone.Start("Settings.Categories");
+            CollectCategories();
+            _categories!.Fill<SettingsCategory>(CollectionsMarshal.AsSpan(named));
+            Diagnostics.Profiling.Zone.End("Settings.Categories");
+        }
+
         // An App-scoped setting is the build's decision, so it is not shown at all rather than shown
         // and refused.
         private static void CollectSettings(string category)
         {
+            bool showsUltra = SettingsRegistry.Get<AdvancedSettings>().ultra.on;
             foreach (ISettingsGroup group in SettingsRegistry.Groups.Values)
             {
                 if (group is not SettingCategory settings || NameOf(group.GetType()) != category) continue;
@@ -248,10 +346,13 @@ namespace ArctisAurora.Core.UI.Windows
                 {
                     if (setting.scope == SettingScope.App) continue;
 
+                    bool isUltra = settings.isUltraAdvanced || setting.isUltraAdvanced;
+                    if (isUltra && !showsUltra) continue;
+
                     foreach (MemberInfo member in Setting.ValueMembers(setting.GetType()))
                         shown.Add(Row(category,
                             $"{SettingCategory.NameOf(setting)} {member.GetCustomAttribute<A_XSDElementPropertyAttribute>().Name}",
-                            setting, member));
+                            setting, member, isUltra));
                 }
             }
         }
@@ -268,12 +369,44 @@ namespace ArctisAurora.Core.UI.Windows
                 if (bind.access == KeybindAccess.Locked)
                 {
                     ReadModifiers(bind);
-                    shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Locked, bind.actionName,
+                    shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Locked, ActionWords(bind.actionName),
                         text: KeyCaptureControl.Describe(bind.trigger, CollectionsMarshal.AsSpan(modifierKeys))));
                 }
-                else shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Keys, bind.actionName, bind: bind));
+                else shown.Add(new SettingRow(keybindsCategory, shown.Count, SettingEditor.Keys, ActionWords(bind.actionName),
+                    text: ClashOf(bind, handler.gestureMatcher.ActiveBinds), bind: bind));
             }
         }
+
+        // "Text.CaretLeft" -> "Text: caret left".
+        private static string ActionWords(string actionName)
+        {
+            int dot = actionName.IndexOf('.');
+            return dot < 0 ? Words(actionName) : $"{actionName[..dot]}: {Words(actionName[(dot + 1)..]).ToLowerInvariant()}";
+        }
+
+        // Names the first other action on a bind's keys that can fire where it does; empty with none.
+        private static string ClashOf(KeybindDefinition bind, IReadOnlyList<KeybindDefinition> binds)
+        {
+            int editor = EditorOf(bind.actionName);
+            for (int i = 0; i < binds.Count; i++)
+            {
+                KeybindDefinition other = binds[i];
+                if (other == bind || other.actionName == bind.actionName || !GestureMatcher.HasSameCombo(bind, other)) continue;
+
+                int otherEditor = EditorOf(other.actionName);
+                if (editor == 0 || otherEditor == 0 || editor == otherEditor) return $"Also used by {ActionWords(other.actionName)}";
+            }
+            return "";
+        }
+
+        // Which kind of editor an action works in, as only one has the focus; 0 for one that works anywhere.
+        private static int EditorOf(string actionName) => actionName.AsSpan(0, Math.Max(0, actionName.IndexOf('.'))) switch
+        {
+            "Text" or "Math" => 1,
+            "Sheet" => 2,
+            "Planner" => 3,
+            _ => 0
+        };
 
         // A claim row per registered type, then one for all of them.
         private static void CollectFileTypes()
@@ -293,14 +426,17 @@ namespace ArctisAurora.Core.UI.Windows
 
         // The editor a member's type asks for. An enum restricted by [A_XSDDomain] offers the
         // domain's variants, which is the same set the loader would accept.
-        private static SettingRow Row(string category, string caption, Setting setting, MemberInfo member)
+        private static SettingRow Row(string category, string caption, Setting setting, MemberInfo member, bool isUltra)
         {
             Type memberType = XmlReflection.MemberType(member);
             object current = XmlReflection.GetMember(member, setting);
             int index = shown.Count;
 
+            if (setting is UltraAdvancedSetting ultra)
+                return new SettingRow(category, index, SettingEditor.Toggle, "Ultra advanced settings", isChecked: ultra.on, setting: setting, member: member);
+
             if (memberType == typeof(bool))
-                return new SettingRow(category, index, SettingEditor.Check, caption, isChecked: (bool)current, setting: setting, member: member);
+                return new SettingRow(category, index, SettingEditor.Check, caption, isChecked: (bool)current, setting: setting, member: member, isUltra: isUltra);
 
             if (memberType.IsEnum)
             {
@@ -313,18 +449,47 @@ namespace ArctisAurora.Core.UI.Windows
                     for (int i = 0; i < names.Length; i++)
                         words[i] = Words(names[i]);
                     return new SettingRow(category, index, SettingEditor.Switch, caption, options: string.Join(",", words),
-                        selected: Array.IndexOf(names, current?.ToString()), setting: setting, member: member);
+                        selected: Array.IndexOf(names, current?.ToString()), setting: setting, member: member, isUltra: isUltra);
                 }
 
                 return new SettingRow(category, index, SettingEditor.Pick, caption, current?.ToString() ?? "", string.Join(",", names),
-                    setting: setting, member: member);
+                    setting: setting, member: member, isUltra: isUltra);
             }
 
             if (setting is PaletteSetting paletteSetting)
                 return new SettingRow(category, index, SettingEditor.Pick, caption, paletteSetting.name, string.Join(",", Palettes.Names),
                     setting: setting, member: member);
 
-            return new SettingRow(category, index, SettingEditor.Text, caption, current?.ToString() ?? "", setting: setting, member: member);
+            if (setting is DeviceSetting device)
+                return ChoiceRow(category, "Graphics Device", device.name, "Automatic", Renderer.deviceNames, setting, member);
+
+            if (setting is MonitorSetting monitor)
+                return ChoiceRow(category, "Display", monitor.name, "Primary display", AGlfwWindow.MonitorNames(), setting, member);
+
+            return new SettingRow(category, index, SettingEditor.Text, caption, current?.ToString() ?? "", setting: setting, member: member, isUltra: isUltra);
+        }
+
+        // A choice of names, the first standing for none saved. A saved part of a name shows as the name it matches.
+        private static SettingRow ChoiceRow(string category, string caption, string saved, string unset, string[] names, Setting setting, MemberInfo member)
+        {
+            string[] choices = new string[names.Length + 1];
+            choices[0] = unset;
+            int count = 1;
+            for (int i = 0; i < names.Length; i++)
+                if (!string.IsNullOrWhiteSpace(names[i]) && Array.IndexOf(choices, names[i], 1, count - 1) < 0)
+                    choices[count++] = names[i];
+            Array.Resize(ref choices, count);
+
+            string shownName = string.IsNullOrWhiteSpace(saved) ? unset : saved;
+            if (shownName != unset)
+                for (int i = 1; i < choices.Length; i++)
+                    if (choices[i].Contains(saved, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shownName = choices[i];
+                        break;
+                    }
+
+            return new SettingRow(category, shown.Count, SettingEditor.Choice, caption, shownName, setting: setting, member: member, choices: choices);
         }
 
         // "LastVault" -> "Last vault".
@@ -350,6 +515,24 @@ namespace ArctisAurora.Core.UI.Windows
         #endregion
 
         #region ---- editors ----
+        [A_XSDActionDependency("Settings.ResetKeys", "UI", "Puts the keybind of the pressed row back on the keys it shipped with")]
+        public static void ResetKeys()
+        {
+            if (ItemList.TryItem(UIEngine.pressTarget, out SettingRow row) && row.bind is KeybindDefinition bind)
+                Move(bind, bind.shippedTrigger, bind.shippedModifiers);
+        }
+
+        // Rebinds and remembers it, then shows the rows again for the clashes it makes or ends.
+        private static void Move(KeybindDefinition bind, Keys trigger, List<KeybindModifier> modifiers)
+        {
+            if (!Engine.inputHandler.gestureMatcher.Rebind(bind, trigger, modifiers)) return;
+
+            SettingsRegistry.Get<InputBindings>().Remember(bind);
+            _keybindsMoved = true;
+            RefreshApply();
+            ShowSoon(keybindsCategory);
+        }
+
         // Points a row's editor at what it changes.
         private static void Wire(Control editor, in SettingRow row)
         {
@@ -363,6 +546,15 @@ namespace ArctisAurora.Core.UI.Windows
                     {
                         XmlReflection.SetMember(member!, setting!, value);
                         RefreshApply();
+                    };
+                    break;
+
+                case SettingEditor.Toggle:
+                    ((ToggleSwitchControl)editor).onChanged = value =>
+                    {
+                        XmlReflection.SetMember(member!, setting!, value);
+                        RefreshApply();
+                        Engine.Post(() => { if (_categories?.destroyed == false) FillCategories(); });
                     };
                     break;
 
@@ -396,6 +588,17 @@ namespace ArctisAurora.Core.UI.Windows
                     }
                     break;
 
+                case SettingEditor.Choice:
+                    DropdownControl dropdown = (DropdownControl)editor;
+                    string[] choices = row.choices!;
+                    dropdown.options = choices;
+                    dropdown.onPicked = value =>
+                    {
+                        XmlReflection.SetMember(member!, setting!, value == choices[0] ? "" : value);
+                        RefreshApply();
+                    };
+                    break;
+
                 case SettingEditor.Text:
                     TextBoxControl field = (TextBoxControl)editor;
                     Type typed = XmlReflection.MemberType(member!);
@@ -425,15 +628,7 @@ namespace ArctisAurora.Core.UI.Windows
                         List<KeybindModifier> bound = new List<KeybindModifier>(held.Count);
                         for (int i = 0; i < held.Count; i++)
                             bound.Add(new KeybindModifier { key = held[i] });
-                        if (!Engine.inputHandler.gestureMatcher.Rebind(bind.actionName, trigger, bound))
-                        {
-                            ReadModifiers(bind);
-                            capture.SetCombo(bind.trigger, CollectionsMarshal.AsSpan(modifierKeys));
-                            return;
-                        }
-                        SettingsRegistry.Get<InputBindings>().Remember(bind.actionName, trigger, bound);
-                        _keybindsMoved = true;
-                        RefreshApply();
+                        Move(bind, trigger, bound);
                     };
                     break;
 

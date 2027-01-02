@@ -1,7 +1,10 @@
+using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Search;
 using ArctisAurora.Core.UI.Text;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -94,15 +97,31 @@ namespace ArctisAurora.Core.UI.Sheets
             float inset = cellInset * zoom;
             float textHeight = (line.ascent + line.descent) * run.fontSize;
 
+            SheetRange shown = new SheetRange(top, left, bottom, right);
+            List<SheetRange> merges = new List<SheetRange>();
+            page.MergesIn(in shown, merges);
+
             float y = 0f;
             for (int r = top; r <= bottom; r++)
             {
-                float height = page.RowHeight(r) * zoom;
-                float baseline = y + (height - textHeight) * 0.5f + line.ascent * run.fontSize;
+                float rowHeight = page.RowHeight(r) * zoom;
                 float x = 0f;
                 for (int c = left; c <= right; c++)
                 {
-                    float width = page.ColumnWidth(c) * zoom;
+                    float columnWidth = page.ColumnWidth(c) * zoom;
+                    float width = columnWidth;
+                    float height = rowHeight;
+                    if (merges.Count > 0 && page.MergeAt(r, c, out SheetRange merge))
+                    {
+                        if (r != merge.top || c != merge.left)
+                        {
+                            x += columnWidth;
+                            continue;
+                        }
+                        width = (page.ColumnLeft(Math.Min(right, merge.right) + 1) - page.ColumnLeft(c)) * zoom;
+                        height = (page.RowTop(Math.Min(bottom, merge.bottom) + 1) - page.RowTop(r)) * zoom;
+                    }
+                    float baseline = y + (height - textHeight) * 0.5f + line.ascent * run.fontSize;
                     SheetValue value = SheetBook.calc.Value(page, r, c);
                     string? text = value.Display(page.Format(r, c).number);
                     if (!string.IsNullOrEmpty(text))
@@ -114,17 +133,25 @@ namespace ArctisAurora.Core.UI.Sheets
                         box.cells.Add(new SheetBoxCell(text, new LayoutRect(x, y, width, height), pen, baseline,
                                                        value.kind == SheetValueKind.Error));
                     }
-                    x += width;
+                    x += columnWidth;
                 }
                 box.width = x;
-                y += height;
+                y += rowHeight;
             }
             box.height = y;
 
+            // a rule before each column and row, broken where it would run through a merge
             float ruleX = 0f;
             for (int c = left; c <= right; c++)
             {
-                box.rules.Add(new LayoutRect(ruleX, 0f, ruleWidth, box.height));
+                float from = 0f;
+                for (int r = top; c > left && SheetRange.NextCrossing(merges, true, c - 1, r, out int start, out int end) && start <= bottom; r = end + 1)
+                {
+                    float gap = (page.RowTop(start) - page.RowTop(top)) * zoom;
+                    if (gap > from) box.rules.Add(new LayoutRect(ruleX, from, ruleWidth, gap - from));
+                    from = (page.RowTop(end + 1) - page.RowTop(top)) * zoom;
+                }
+                if (from < box.height) box.rules.Add(new LayoutRect(ruleX, from, ruleWidth, box.height - from));
                 ruleX += page.ColumnWidth(c) * zoom;
             }
             box.rules.Add(new LayoutRect(box.width - ruleWidth, 0f, ruleWidth, box.height));
@@ -132,7 +159,14 @@ namespace ArctisAurora.Core.UI.Sheets
             float ruleY = 0f;
             for (int r = top; r <= bottom; r++)
             {
-                box.rules.Add(new LayoutRect(0f, ruleY, box.width, ruleWidth));
+                float from = 0f;
+                for (int c = left; r > top && SheetRange.NextCrossing(merges, false, r - 1, c, out int start, out int end) && start <= right; c = end + 1)
+                {
+                    float gap = (page.ColumnLeft(start) - page.ColumnLeft(left)) * zoom;
+                    if (gap > from) box.rules.Add(new LayoutRect(from, ruleY, gap - from, ruleWidth));
+                    from = (page.ColumnLeft(end + 1) - page.ColumnLeft(left)) * zoom;
+                }
+                if (from < box.width) box.rules.Add(new LayoutRect(from, ruleY, box.width - from, ruleWidth));
                 ruleY += page.RowHeight(r) * zoom;
             }
             box.rules.Add(new LayoutRect(0f, box.height - ruleWidth, box.width, ruleWidth));
@@ -216,20 +250,24 @@ namespace ArctisAurora.Core.UI.Sheets
 
         #region ---- rename ----
         // Rewrites every link to a renamed sheet: in open notes, and in each note file that holds one.
-        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes)
+        // follow answers for a moved file's links as in NoteLinks.Renamed.
+        public static void Renamed(string oldPath, string newPath, IEnumerable<string> notes, Func<string, string, string?>? follow = null)
         {
             oldPath = Path.GetFullPath(oldPath);
             newPath = Path.GetFullPath(newPath);
-            string oldName = SheetBook.BaseName(oldPath);
-            string newName = SheetBook.BaseName(newPath);
             bool pageFollows = SheetCsv.IsCsv(oldPath) && SheetCsv.IsCsv(newPath);
+            string oldName = pageFollows ? SheetBook.BaseName(oldPath) : "";
+            string newName = pageFollows ? SheetBook.BaseName(newPath) : "";
 
             string? Rename(string note, string reference)
             {
                 int hash = reference.IndexOf('#');
                 int bang = reference.LastIndexOf('!');
-                if (hash <= 0 || !SheetBook.Points(note, reference[..hash], oldPath)) return null;
-                string file = SheetBook.Renamed(reference[..hash], oldPath, newPath);
+                if (hash <= 0) return null;
+
+                string? file = follow != null ? follow(note, reference[..hash])
+                    : SheetBook.Points(note, reference[..hash], oldPath) ? SheetBook.Renamed(reference[..hash], oldPath, newPath) : null;
+                if (file == null) return null;
                 if (pageFollows && bang > hash && reference[(hash + 1)..bang].Equals(oldName, StringComparison.OrdinalIgnoreCase))
                     return file + "#" + newName + reference[bang..];
                 return file + reference[hash..];
@@ -283,15 +321,69 @@ namespace ArctisAurora.Core.UI.Sheets
             RewriteNotes(notes, Shift);
         }
 
+        // Links into a page of the sheet at sheetPath once rows or columns of it are deleted, as SheetFormula.DeleteCells rewrites
+        // them; each note changed is a part of step.
+        internal static void Deleted(string sheetPath, string page, bool column, SheetCut cut, IEnumerable<string> notes, LinkedStep step, string label)
+        {
+            string? Delete(string note, string reference)
+            {
+                if (!Parse(reference, out string file, out string named, out int top, out int left, out int bottom, out int right)) return null;
+                if (top < 0 || left < 0 || !named.Equals(page, StringComparison.OrdinalIgnoreCase) || !SheetBook.Points(note, file, sheetPath)) return null;
+
+                (int top, int left, int bottom, int right) before = (top, left, bottom, right);
+                string cells = reference[..(reference.LastIndexOf('!') + 1)];
+                bool isLeft = column ? cut.Move(ref left, ref right) : cut.Move(ref top, ref bottom);
+                if (!isLeft) return cells + SheetFormula.reference;
+                if (before == (top, left, bottom, right)) return null;
+                bool isRange = reference.IndexOf(':', cells.Length) >= 0;
+                return cells + SheetDocument.Address(top, left) + (isRange ? ":" + SheetDocument.Address(bottom, right) : "");
+            }
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string listed in notes)
+            {
+                string note = Path.GetFullPath(listed);
+                if (!seen.Add(note) || !File.Exists(note)) continue;
+                if (EncryptedFile.IsEncrypted(note))
+                {
+                    RewriteNote(note, reference => Delete(note, reference));
+                    continue;
+                }
+
+                bool markdown = FileTypes.KindOf(note) == FileKind.Markdown;
+                DocumentEditSession? open = NoteSessions.Find(note);
+                byte[] before = open != null ? OpenCopy.Find(note)!.Value.Save(false)! : VaultFiles.ReadBytes(note);
+                if (Rewritten(before, markdown, (text, isMarkdown) => RenamedText(text, isMarkdown, reference => Delete(note, reference))) is not byte[] after) continue;
+
+                if (open == null)
+                {
+                    VaultFiles.WriteBytes(note, after);
+                    step.Add(note, before, after);
+                    continue;
+                }
+                ContentEdit edit = new ContentEdit(open.document, note, before, after);
+                using (open.undo.Begin(label))
+                {
+                    edit.Redo();
+                    open.undo.Push(edit);
+                    open.undo.Push(new LinkedEdit(step, note));
+                }
+                open.MarkDirty();
+                step.Add(note, before, OpenCopy.Find(note)!.Value.Save(false));
+            }
+        }
+
         private static void RewriteNotes(IEnumerable<string> notes, Func<string, string, string?> rename)
         {
             foreach (string note in notes)
-            {
-                Func<string, string?> inNote = reference => rename(note, reference);
-                if (TabViewControl.FindOpenDocument(note, out _) is TabItemControl item)
-                    TabViewControl.EditorOf(item)?.RenameSheetLinks(inNote);
-                RewriteFile(note, "Update sheet links in", (text, markdown) => RenamedText(text, markdown, inNote));
-            }
+                RewriteNote(note, reference => rename(note, reference));
+        }
+
+        private static void RewriteNote(string note, Func<string, string?> rename)
+        {
+            if (TabViewControl.FindOpenDocument(note, out _) is TabItemControl item)
+                TabViewControl.EditorOf(item)?.RenameSheetLinks(rename);
+            RewriteFile(note, "Update sheet links in", (text, markdown) => RenamedText(text, markdown, rename));
         }
 
         // Changes only what the rewrite changes; every other byte, the BOM included, is written back as read.
@@ -315,7 +407,7 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // The file's bytes with the rewrite applied, BOM kept; null when nothing changed.
-        private static byte[]? Rewritten(byte[] bytes, bool markdown, Func<string, bool, string?> rewrite)
+        internal static byte[]? Rewritten(byte[] bytes, bool markdown, Func<string, bool, string?> rewrite)
         {
             bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
             int skip = bom ? 3 : 0;

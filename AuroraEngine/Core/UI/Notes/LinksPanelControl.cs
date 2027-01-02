@@ -65,6 +65,12 @@ namespace ArctisAurora.Core.UI.Notes
         private string? shownPath;
         private bool wasUnsaved;
 
+        // the editor last asked about, its file and unsaved state then, and whether the file had a link
+        private IFileEditor? askedEditor;
+        private string? askedPath;
+        private bool askedUnsaved;
+        private bool hasLinks;
+
         public override bool takesActiveControl => false;
 
         public LinksPanelControl()
@@ -80,6 +86,24 @@ namespace ArctisAurora.Core.UI.Notes
         }
 
         public void Closed() => SetTicking(false);
+
+        // Whether a link goes to or from the file; read again for another file and after a save.
+        public bool CanShow(IFileEditor? editor)
+        {
+            string? path = editor?.path;
+            bool isUnsaved = IsUnsaved(editor);
+            if (ReferenceEquals(editor, askedEditor) && path == askedPath && !(askedUnsaved && !isUnsaved))
+            {
+                askedUnsaved = isUnsaved;
+                return hasLinks;
+            }
+
+            askedEditor = editor;
+            askedPath = path;
+            askedUnsaved = isUnsaved;
+            // the headings count as two rows
+            return hasLinks = Collect(path) > 2;
+        }
 
         // Follows the focused pane's file and its saves.
         public override void OnTick()

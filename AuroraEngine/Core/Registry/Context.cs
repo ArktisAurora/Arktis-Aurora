@@ -17,6 +17,10 @@ namespace ArctisAurora.Core.Registry
         }
     }
 
+    // A class with [A_ActiveContext] members; no other class is searched for them.
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class A_HoldsContextsAttribute : Attribute { }
+
     public interface IContext
     {
         public abstract void OnContextAdded(string context);
@@ -102,6 +106,8 @@ namespace ArctisAurora.Core.Registry
             const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
             foreach (Type type in EngineTypes.All)
             {
+                if (!type.IsDefined(typeof(A_HoldsContextsAttribute), false)) continue;
+
                 foreach (PropertyInfo prop in type.GetProperties(flags))
                 {
                     A_ActiveContextAttribute? attr = prop.GetCustomAttribute<A_ActiveContextAttribute>(false);

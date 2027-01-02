@@ -2,7 +2,7 @@
 name: aurora-shots
 description: Takes the "before" pictures for an Aurora UI change. Given a list of screens and states, writes one throwaway picture suite, runs it, saves the pictures under a name and reports where they are. Spawn it before the first edit of a change that could alter how something looks. The brief names the topic, the screens and states, and the app.
 tools: Read, Write, Edit, Glob, Grep, Bash
-model: claude-sonnet-5-5
+model: sonnet
 ---
 
 # Shots

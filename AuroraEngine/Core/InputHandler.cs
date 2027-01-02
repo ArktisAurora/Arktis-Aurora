@@ -1,6 +1,7 @@
 ﻿using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Threading;
+using ArctisAurora.Core.UI;
 using ArctisAurora.EngineWork.Rendering;
 using System.Numerics;
 using Silk.NET.Vulkan;
@@ -23,7 +24,18 @@ namespace ArctisAurora.EngineWork
         PointerMove,
         Scroll,
         ScrollContact,
-        Text
+        Text,
+        FileDragOver,
+        FileDragLeave,
+        FileDrop
+    }
+
+    // What was known of a file drop's place: shown under the drag before it, seen only at the drop, or not at all.
+    public enum FileDropAim
+    {
+        Shown,
+        Unseen,
+        Unknown
     }
 
     public enum PointerKind
@@ -50,6 +62,10 @@ namespace ArctisAurora.EngineWork
         // scroll offset, and a character's codepoint
         public Vector2 delta;
         public uint codepoint;
+
+        // files another program drags or drops
+        public string[] paths;
+        public FileDropAim aim;
     }
 
     public class KeyStateEntry
@@ -630,6 +646,28 @@ namespace ArctisAurora.EngineWork
         [A_XSDElementProperty("Modifier", "Input")]
         public List<KeybindModifier> modifiers = new List<KeybindModifier>();
 
+        // the combo the map gives it, and the same as text
+        public Keys shippedTrigger;
+        public List<KeybindModifier> shippedModifiers = new List<KeybindModifier>();
+        public string shipped = "";
+
+        public bool isMoved => shipped != Combo(trigger, modifiers);
+
+        // Takes the combo it has now as the one it shipped with.
+        public void MarkShipped()
+        {
+            shippedTrigger = trigger;
+            shippedModifiers = modifiers;
+            shipped = Combo(trigger, modifiers);
+        }
+
+        private static string Combo(Keys trigger, List<KeybindModifier> modifiers)
+        {
+            string held = "";
+            for (int i = 0; i < modifiers.Count; i++) held += modifiers[i].key + " ";
+            return held + trigger;
+        }
+
         // Conditions are child elements — parsed by RecursiveParse
         public List<InputCondition> conditions = new List<InputCondition>();
 
@@ -685,33 +723,62 @@ namespace ArctisAurora.EngineWork
                 _activeBinds = list;
         }
 
+        // The active group's, also while another group blocks it.
         public IReadOnlyList<KeybindDefinition> ActiveBinds => _activeBinds;
 
-        // Moves an action's bind onto another trigger, in whatever group holds it — a stored override
-        // is applied before the host has chosen its group. A Locked bind is the build's, so it refuses.
-        public bool Rebind(string actionName, Keys trigger, List<KeybindModifier> modifiers)
-        {
-            bool moved = false;
+        // the group that has every key instead of the active one, and the binds this tick is matched against
+        private List<KeybindDefinition>? _blocking;
+        private List<KeybindDefinition> _matched = new List<KeybindDefinition>();
 
+        public bool isBlocked => _blocking != null;
+
+        // Gives a group every key until it is called with null; one no map declares blocks nothing.
+        public void BlockWith(string? group)
+        {
+            _blocking = null;
+            if (group == null) return;
+            if (_groups.TryGetValue(group, out List<KeybindDefinition>? binds)) _blocking = binds;
+            else Log.Once().Warn($"no keybind group named '{group}'");
+        }
+
+        // Moves one bind onto another trigger. A Locked bind is the build's, so it refuses.
+        public bool Rebind(KeybindDefinition def, Keys trigger, List<KeybindModifier> modifiers)
+        {
+            if (def.access == KeybindAccess.Locked)
+            {
+                Log.Warn($"'{def.actionName}' is locked — not rebinding.");
+                return false;
+            }
+
+            def.trigger = trigger;
+            def.modifiers = modifiers;
+            return true;
+        }
+
+        // The bind of an action that shipped with a combo, in whatever group holds it; null when the map has none.
+        public KeybindDefinition? Find(string actionName, string shipped)
+        {
             foreach (List<KeybindDefinition> binds in _groups.Values)
                 for (int i = 0; i < binds.Count; i++)
-                {
-                    KeybindDefinition def = binds[i];
-                    if (!string.Equals(def.actionName, actionName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (binds[i].shipped == shipped && string.Equals(binds[i].actionName, actionName, StringComparison.OrdinalIgnoreCase))
+                        return binds[i];
 
-                    if (def.access == KeybindAccess.Locked)
-                    {
-                        Log.Warn($"'{actionName}' is locked — not rebinding.");
-                        return false;
-                    }
+            return null;
+        }
 
-                    def.trigger = trigger;
-                    def.modifiers = modifiers;
-                    moved = true;
-                }
+        // Whether two binds fire on the same keys; either side of a modifier is the same key.
+        public static bool HasSameCombo(KeybindDefinition a, KeybindDefinition b)
+        {
+            if (a.trigger != b.trigger || a.modifiers.Count != b.modifiers.Count) return false;
 
-            if (!moved) Log.Warn($"no bind for '{actionName}' — not rebinding.");
-            return moved;
+            for (int i = 0; i < a.modifiers.Count; i++)
+            {
+                bool isHeld = false;
+                for (int j = 0; j < b.modifiers.Count && !isHeld; j++)
+                    isHeld = SameModifier(a.modifiers[i].key, b.modifiers[j].key);
+                if (!isHeld) return false;
+            }
+            return true;
         }
 
         public void AddModifier(string group, NamedModifier modifier)
@@ -743,13 +810,16 @@ namespace ArctisAurora.EngineWork
             // to prevent less-specific binds from also firing
             HashSet<Keys> consumedTriggers = null;
 
+            // An action may change the groups, which counts from the next tick
+            _matched = _blocking ?? _activeBinds;
+
             // Process in order of specificity (most modifiers first)
             // Sort once when group changes, not every frame — but for correctness here:
             for (int pass = 0; pass < 2; pass++)
             {
-                for (int i = 0; i < _activeBinds.Count; i++)
+                for (int i = 0; i < _matched.Count; i++)
                 {
-                    KeybindDefinition def = _activeBinds[i];
+                    KeybindDefinition def = _matched[i];
 
                     // Pass 0: only process binds with modifiers
                     // Pass 1: only process binds without modifiers
@@ -862,9 +932,9 @@ namespace ArctisAurora.EngineWork
 
         private bool IsShadowed(KeybindDefinition def)
         {
-            for (int i = 0; i < _activeBinds.Count; i++)
+            for (int i = 0; i < _matched.Count; i++)
             {
-                KeybindDefinition other = _activeBinds[i];
+                KeybindDefinition other = _matched[i];
                 if (other == def) continue;
                 if (other.trigger != def.trigger) continue;
                 if (other.modifiers.Count <= def.modifiers.Count) continue;
@@ -940,9 +1010,9 @@ namespace ArctisAurora.EngineWork
         // Suppress char input when a modified keybind fired this frame
         public bool ShouldSuppressCharInput()
         {
-            for (int i = 0; i < _activeBinds.Count; i++)
+            for (int i = 0; i < _matched.Count; i++)
             {
-                KeybindDefinition def = _activeBinds[i];
+                KeybindDefinition def = _matched[i];
                 if (def.modifiers.Count == 0) continue;
 
                 KeyStateEntry state = _tracker.GetState(def.trigger);
@@ -1002,10 +1072,16 @@ namespace ArctisAurora.EngineWork
 
         // what the next key press goes to instead of the keybinds
         private static Action<Keys, List<Keys>>? _capture;
+        private static Action? _captureCancelled;
 
         public static bool isCapturing => _capture != null;
 
-        public static void Capture(Action<Keys, List<Keys>> onCaptured) => _capture = onCaptured;
+        // Escape and the left and right mouse buttons end it without a key.
+        public static void Capture(Action<Keys, List<Keys>> onCaptured, Action onCancelled)
+        {
+            _capture = onCaptured;
+            _captureCancelled = onCancelled;
+        }
 
         public static void CancelCapture() => _capture = null;
 
@@ -1064,6 +1140,15 @@ namespace ArctisAurora.EngineWork
                             charInputWriteQueue.Enqueue(c);
                             lastCharInput = c;
                         }
+                        break;
+                    case InputEventKind.FileDragOver:
+                        UIEngine.DragFiles(evt.window, evt.position, evt.paths);
+                        break;
+                    case InputEventKind.FileDragLeave:
+                        UIEngine.LeaveFiles();
+                        break;
+                    case InputEventKind.FileDrop:
+                        UIEngine.DropFiles(evt.window, evt.position, evt.paths, evt.aim);
                         break;
                 }
             }
@@ -1255,7 +1340,8 @@ namespace ArctisAurora.EngineWork
                 {
                     Action<Keys, List<Keys>> capture = _capture;
                     _capture = null;
-                    capture(pressed.Value, keyTracker.HeldModifiers());
+                    if (pressed is Keys.Escape or Keys.MouseLeft or Keys.MouseRight) _captureCancelled?.Invoke();
+                    else capture(pressed.Value, keyTracker.HeldModifiers());
                 }
                 charInputReadQueue.Clear();
                 return;
@@ -1265,7 +1351,7 @@ namespace ArctisAurora.EngineWork
             gestureMatcher.Update(Engine.deltaTime.TotalSeconds);
 
             // Suppress char input if a modifier combo fired
-            if (gestureMatcher.ShouldSuppressCharInput())
+            if (gestureMatcher.isBlocked || gestureMatcher.ShouldSuppressCharInput())
                 charInputReadQueue.Clear();
         }
 
@@ -1346,6 +1432,7 @@ namespace ArctisAurora.EngineWork
                         }
                     }
 
+                    def.MarkShipped();
                     handler.gestureMatcher.AddKeybind(groupName, def);
                 }
             }
@@ -1433,8 +1520,7 @@ namespace ArctisAurora.EngineWork
             instance = ParseXML("InputMap.inputs.axml");
             Engine.inputHandler = instance;
 
-            foreach (KeybindOverride bind in SettingsRegistry.Get<InputBindings>().binds)
-                instance.gestureMatcher.Rebind(bind.action, bind.trigger, InputBindings.ParseModifiers(bind.modifiers));
+            SettingsRegistry.Get<InputBindings>().ApplyTo(instance.gestureMatcher);
 
             // Activate the default group (or first available)
             instance.gestureMatcher.SetActiveGroup("default");

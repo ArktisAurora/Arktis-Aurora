@@ -237,6 +237,14 @@ This file holds the engine only. What Claude needs to know about a host project 
 `README.md` (`Thorium/README.md`, `AuroraEditor/README.md`, `ArctisImaging/README.md`); read it before working there.
 A project built on the engine follows `ProjectFileStructure.md`.
 
+## Build and Test
+No need to open these scripts to use them.
+- .NET 10. Engine and Thorium target `net10.0-windows10.0.22621.0` and `net10.0`; Carbon and AuroraEditor the Windows one only; ArctisImaging `net8.0` and `net10.0`
+- Build: `bash _Build/build.sh [Project.csproj] [--rebuild]`; default is `AuroraEngine/ArctisAurora.sln`, prints only errors
+- Test: `bash _Build/test.sh [names] [--new] [--failed] [--approve] [--app=Name|all]`
+- Namespace indexes: `cmd //c "_Build\\GenerateNamespaces.cmd" < /dev/null`
+- Debug exe: `Thorium/bin/Debug/net10.0-windows10.0.22621.0/Thorium.exe`, same shape for Carbon
+
 ## Memory
 Claude keeps repo-committed working memory under **`Internal/DOCUMENTATION/ClaudeMemory/`**, committed
 to `Arktis-Internal`. This is machine-readable (terse bullets/tables) and version-controlled — distinct
@@ -257,7 +265,6 @@ the path through `NAMESPACES.md` rather than hardcoding paths, which rot on refa
 
 ## Shared Conventions
 - **No raw resource management** — wrap Vulkan handles in disposable C# types
-- **GitHub branching:** [add your branch strategy here if any]
 
 ## Techdebt
 This paragraph will describe of the known issues with the engine that at some point will be tried to fix
@@ -305,151 +312,26 @@ ECS design is still being settled — avoid refactoring the entity/component mod
   Main's steps are pinned to the main thread because GLFW needs it
 - **Entities tick only when opted in** — `Entity.SetTicking(true)`; see `Decisions/entity-tick-group.md`
 - **Physics thread** is a stub — an empty `Tick()`, placeholder for future work
-- **Bootstrap is one ordered XML phase** — see Bootstrapper below. Pre-renderer steps: settings, logging,
+- **Bootstrap is one ordered XML phase** — see `.claude/rules/boot-shutdown.md`. Pre-renderer steps: settings, logging,
   pools, inputs, gradients, palettes, systems, windowing, registries; then the renderer; then contexts,
   default assets, pipelines, descriptors, sync objects
 - `Engine.inputHandler` is assigned by the `InputHandler.LoadInputs` bootstrap step
-- `doubleClickTime = 250ms` is a global engine constant
+- Double-click time is a user setting, `InputSettings.doubleClick.timeout`
 - **Do not** move entity logic into the render or physics threads
 - **Physics thread design is unsettled** — don't suggest physics system changes without asking
 
-#### Input System — Key Facts
-- `InputHandler` is a singleton (`InputHandler.instance`) set up by the pre-renderer bootstrap
-  step `InputHandler.LoadInputs` — this is also where `Engine.inputHandler` is assigned,
-  so it is never null by the time `Init()` runs
-- **Keybinds are XML-driven** — loaded from all `*.axml` files in `Paths.XMLDOCUMENTS_INPUTS`;
-  actions are resolved by scanning `[A_XSDActionDependency]` methods across all assemblies
-  via reflection and bound as `Action` delegates
-- **Keybind groups** — XML files map to named groups (`keybindGroups`); swap active group
-  with `SetActiveKeybindGroup(string)` e.g. per game mode or editor context
-- **One ingress for every OS** — a platform backend posts `RawInputEvent`s (Key, Button,
-  PointerMove, Scroll, ScrollContact, Text) to `InputHandler.Post`; `Drain()` runs first in
-  `ActivateKeybinds()` and applies them in arrival order. `GlfwInput.Wire` is the desktop backend;
-  `TouchpadInput` (Win32 HID) posts `ScrollContact`. No GLFW types inside `InputHandler`
-- **The UI follows `InputHandler.primaryPointer`** (`PointerState`: id, kind, button masks, taps);
-  mouse buttons also still reach the key tracker as `Keys`
-- **One keybind for every platform** — maps never name a platform. On a Mac
-  (`GestureMatcher.commandIsControl`) Cmd fills any Ctrl modifier or role, and rebind capture records
-  Cmd as Ctrl. See `ClaudeMemory/Decisions/input-platform-layer.md`
-- **`Keys.AnySymbol`** — special wildcard key; any character key press also fires keybinds
-  registered to `AnySymbol`, used for text input listeners
-- **`ICharacterInput`** interface — implement for widgets/controls that need raw char input
-- **Held key repeat** — `repeatDelay = 0.35s` before repeat starts, `repeatRate = 0.01s`
-  between repeats; tracked per-keybind via `repeatWatch` / `isRepeating`
-- Mouse and keyboard share the `Keys` enum — mouse buttons are `MouseLeft`, `MouseRight` etc.
+#### Input, Bootstrapper, Shutdown, Asset Registry
+Their key facts are in `.claude/rules/` (`input.md`, `boot-shutdown.md`, `assets.md`) and load when a matching
+file is opened; read the one you need when planning before that. These hold always:
 - **Do not** add new input processing outside `InputHandler` — all input flows through here
-
-#### Bootstrapper — Key Facts
-The XML rework has **landed**. There is no `BootstrapStage` enum and no `[A_BootstrapStage]`
-attribute any more; both were replaced by declared phases in `Bootstrap.axml`.
-- `Bootstrapper.Load(Paths.BOOTSTRAP)` reflects over all loaded assemblies once, collecting every
-  static method tagged `[A_XSDActionDependency(name, "Bootstrap")]` into a name → method map
-- `Bootstrap.axml` declares `<Phase Name="…">` elements holding ordered `<Step Action="…"/>`
-  entries; the action string is the attribute's name, and `Bootstrapper.RunPhase(name)` invokes
-  them **in the order the XML lists them**
-- **Execution order is data, not reflection order** — to change what runs when, edit
-  `Bootstrap.axml`; there is exactly one phase today, `"Bootstrap"`
-- A step whose action name resolves to nothing is logged and skipped, not fatal
-- Every bootstrap step returns `bool`. **A step returning `false` halts its phase** — nothing after
-  it runs and `RunPhase` returns false. Steps that cannot meaningfully fail return `true`
-- Comments in `Bootstrap.axml` mark the pre-renderer / post-renderer boundaries, which is what the
-  old `PreGPUAPI` / `PostGPUAPI` stages encoded
-
-#### Logging — Key Facts
-`ArctisAurora.Core.Diagnostics`. A log call is a memory write and nothing else.
-- **A channel per subsystem, held as a static readonly field** — `static readonly LogChannel Log =
-  LogChannel.For("Renderer");` then `Log.Warn($"…")`. Never `Console.WriteLine` — there are none left
-- **Levels:** `Hot Trace Debug Info Warn Error Fatal Off`. **Only `Hot` is `[Conditional("DEBUG")]`**
-  and is gone from Release entirely; the rest stay runtime-gated so a shipped build can be asked for
-  verbose output. `Warn` and above also print `@File.cs:line`
-- **A disabled level costs a field load and a predicted branch.** The `[InterpolatedStringHandler]`
-  constructor's `out bool` makes the compiler emit none of the `AppendFormatted` calls, so the
-  interpolation holes are never evaluated. There is one handler type per level because
-  `[InterpolatedStringHandlerArgument("")]` only carries the receiver
-- **`Log.Every(ms)` / `Log.Once()`** gate on the call site, keyed by `[CallerFilePath]` +
-  `[CallerLineNumber]`. Use them for anything inside the frame loop
-- **Do NOT log per frame.** `LastTickMs` and `GpuEngineStats` already exist and go to the shaders —
-  that is telemetry, not logging
-- **One SPSC lane per thread** (`LogLane`). `Core.Diagnostics` must not reference `Core.Data` —
-  `DataPool` and `DataManager` log, so the dependency only runs one way
-- **The drain is a plain background thread, not a `ThreadedSystem`** — it owns no pools. Do not
-  convert it
-- **Self-starting**, because `XSDGenerator` logs before `Engine.Init`. `Logging.Configure` is step 3
-  of `Bootstrap.axml` and replays what boot logged before it; `Logging.Flush` is the last `Commit`
-  step of `Shutdown.axml`
-- **File spills on watermark, `FlushMs`, or any `Error`**, and rotates at `MaxFileMB`. Config is
-  `LoggingSettings` (`<Logging>`), so it cascades and can be overridden per user
-- The channel floor is the **minimum across all sinks**, not the console's — the flight recorder
-  captures below what anything prints
-- See `ClaudeMemory/Decisions/engine-logging.md` and `Engine/Systems/LOGGING.md`
-
-#### Shutdown — Key Facts
-The bootstrap sequence run backwards, and deliberately the same shape — `Shutdown.cs`,
-`Shutdown.axml`, `[A_XSDActionDependency(name, "Shutdown")]`, `Shutdown.RunPhase(name)`, `bool`
-returns that halt a phase.
-- **Two phases, and the difference matters.** `Request` may refuse: it is where anything that asks
-  the user something lives. `Commit` is past the point of no return and runs against a tree that is
-  still live, before any teardown
-- **A step that must ask the user returns `false` and re-enters.** It opens its prompt, returns
-  false to halt the attempt, and the prompt's callbacks call `Shutdown.Resume()`, which re-runs the
-  sequence — one question per attempt, in order. Cancelling simply never resumes, which is what
-  leaves the application running. `Shutdown.Request()` starts a *fresh* attempt and clears what a
-  previous one remembered
-- A `Commit` step returning false is logged and skips the rest of its phase, but the application
-  still exits — otherwise one broken handler makes it unquittable
-- `Window.Close` on `Engine.primary` calls `Shutdown.Request()`; any other window settles its own
-  notes through `NoteActions.SettleWindow` and closes alone
-- The OS close request (Alt+F4, taskbar, `WM_CLOSE`) takes the same `Window.Close` path, posted from
-  a GLFW close callback; ghost and plain context-menu windows ignore it
-- **Do not** put a prompt in a `Commit` step — nothing there can suspend or refuse
-
-#### Rendering — Key Facts
-The full Vulkan pipeline is working and rendering UI:
-- Instance, device, swapchain, render passes, pipelines, shader loading — all present
-- **Current pain point:** CPU-side widget logic — positioning, parenting, children, scaling
-- **Set 0 is the renderer's, not a module's.** `Renderer` owns a global descriptor set holding
-  `GpuEngineStats` (per-system tick times, total/wrapped time, frame index), one host-visible mapped
-  buffer per swapchain image, built in `Renderer.PrepareDescriptors`. A module's own sets start at 1
-- **Per-frame buffer writes have two owners:** `Renderer.Draw` writes the global ones after the
-  timeline wait, then calls each module's `UpdateFrameData(imageIndex)` for its own. Do NOT put
-  module-specific buffer updates back into `Draw`
-- **Buffer memory is chosen by write frequency, not by buffer type.** Rewritten every frame →
-  `AVulkanBufferHandler.CreateMappedBuffer`, which prefers `DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT`
-  and falls back to plain host-visible, with **one buffer per swapchain image**. Uploaded once →
-  `CreateBuffer<T>`, which stages into `DEVICE_LOCAL`. Textures always stage — optimally-tiled images
-  cannot live in host-visible memory on any platform. Nothing branches on ReBAR; the memory-type
-  query is what absorbs PC/Android/Apple differences
-- **Never read back through a mapped pointer** — the target may be write-combined, where one read
-  costs orders of magnitude. Whole-struct `Unsafe.Write` and `WriteMappedRange` are forward-only and
-  safe; `ptr->field = x`, `+=` or a read-to-compare are not.
-  See `ClaudeMemory/Decisions/mapped-streaming-buffers.md`
-- Module command buffers are recorded **only when dirty**, so anything that must change per frame has
-  to change through memory a stable descriptor already points at — not through a re-record
-- Shaders live in **four physical copies** (`AuroraEngine/`, `Thorium/`, `AuroraEditor/Shaders/`,
-  `Carbon/Shaders/`), because they are loaded by a `"../../../Shaders/…"` path relative to the
-  running app's own folder. Edit the `AuroraEngine` copy, compile with
-  `glslc --target-env=vulkan1.3`, copy the `.spv` to all four — the UI `.spv` are SPIR-V 1.6 and must
-  stay byte-identical across projects. `Carbon/` carries only the UI path's four
-  (`UIEngine/UIEngine.*`, `Modules/Compositor/compositor.*`)
-- Do NOT redesign the Vulkan pipeline; focus help on the scene/widget graph layer above it
-
-#### Asset Registry — Key Facts
-- `AssetRegistries` is a **type-indexed library of typed dictionaries** — each registry
-  is a `Dictionary<TKey, TValue>` stored in two parallel lookups:
-  - `library`: keyed by **value Type** (e.g. `typeof(AVulkanMesh)`)
-  - `libraryByName`: keyed by **string name** (e.g. `"Meshes"`)
-- Registry definitions are **XML-driven** — `Registry.axml` declares each dictionary's
-  name, key type, and value type; parsed at bootstrap via `ParseXML()`
-- Type resolution uses `AnyXMLType.typeMap` with fallback to `AnyXMLType.FindType()`
-  for engine-specific types
-- Retrieval API: `GetAsset<T>(name)`, `GetRegistryByValueType<K,V>()`,
-  `GetRegistryByName<K,V>()`
-- Bootstrap steps: pre-renderer `AssetRegistries.InstantiateRegistries` + `RegisterSerializableTypes`;
-  post-renderer `PrepareDefaultAssets`, `PreloadAssets`, `PrepareAllAssets` (meshes, fonts, textures, styles)
-- Assets derive from abstract `Asset` with `LoadAsset()` and `LoadDefault()`
-- Serializable types are auto-discovered via `[Serializable]` attribute + reflection,
-  stored as `Dictionary<uint, Type>` with hashed IDs
+- **Do not** put a prompt in a `Commit` step of `Shutdown.shutdown.axml` — nothing there can suspend or refuse
 - **Do not** assume direct field-based asset access — always go through the registry API
+
+#### Logging, Rendering
+Their key facts are in `.claude/rules/` (`logging.md`, `rendering.md`) and load when a matching file is
+opened; read the one you need when planning before that, or when adding a log call elsewhere. These hold always:
+- **Never** `Console.WriteLine` — log through a `LogChannel`, and **do not** log per frame
+- **Do NOT** redesign the Vulkan pipeline
 
 #### ECS — Key Facts
 - Architecture is not finalised — ask before assuming storage strategy
@@ -470,15 +352,12 @@ The full Vulkan pipeline is working and rendering UI:
   - `AllTypesSchema.xsd` — union of all known type names across all categories
   - `actionSchema.xsd` — all `[A_XSDActionDependency]` methods as string enumerations
 - **Type resolution** uses two maps:
-  - `MemberMap` — C# primitives → `xs:*` names (used when generating member types)
-  - `typeMap` — reflection-built map of `[A_XSDType]`-annotated types → their XSD names
-  - `AnyXMLType.typeMap` — inverse map used at XML parse time to resolve strings → `Type`
+  - `XSDGenerator.typeMap` — reflection-built map of `[A_XSDType]`-annotated types → their XSD names
+  - `AnyXMLType.typeMap` — hand-written `xs:*` names → C# primitives, used at XML parse time
 - **`AnyXMLType.FindType(string)`** resolves an XSD type name string back to a C# `Type`
   by scanning `[A_XSDType]` attributes across all assemblies — used by `AssetRegistries`
-  during `Registry.axml` parsing
+  during `Registry.registry.axml` parsing
 - **Do not** hand-edit generated `.xsd` files — they are overwritten on each run
-- **Do not** add new primitive mappings to `MemberMap`/`AnyXMLType.typeMap` separately —
-  they must be kept in sync manually (both maps exist, one for each direction)
   
 ### What Claude Should NOT Do
 - Don't refactor the Vulkan pipeline internals

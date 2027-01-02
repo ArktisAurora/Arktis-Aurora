@@ -651,6 +651,7 @@ namespace ArctisAurora.Core.UI.Document
 
             List<BlockControl> blocks = Blocks();
             int caretAt = caretBlock == null ? -1 : blocks.IndexOf(caretBlock);
+            for (int i = 0; i < source.Count; i++) Settle(blocks[source[i]]);
             List<float> drawnAt = source.Select(b => blocks[b].arrangedRect.y).ToList();
             document.RestoreBlocks(first, after);
             undo?.Push(new BlockStateEdit(document, first, before, after));
@@ -787,7 +788,7 @@ namespace ArctisAurora.Core.UI.Document
             {
                 (BlockControl block, TaskChipControl chip) = captions[i];
                 Vector2 size = chip.DesiredSize;
-                chip.Arrange(block.hidden ? LayoutRect.Empty : new LayoutRect(textX, block.arrangedRect.y - block.captionHeight, size.X, size.Y));
+                chip.Arrange(block.hidden || !IsInPlace(block) ? LayoutRect.Empty : new LayoutRect(textX, block.arrangedRect.y - block.captionHeight, size.X, size.Y));
             }
         }
 
@@ -835,7 +836,7 @@ namespace ArctisAurora.Core.UI.Document
             LayoutRect view = arrange.clip;
             List<(BlockControl block, float y)> seen = new List<(BlockControl block, float y)>(32);
             for (int i = 0; i < blockControls.Count; i++)
-                if (blockControls[i] is BlockControl { hidden: false, leaves: false } block && block.arrangedRect.Overlaps(view)) seen.Add((block, block.arrangedRect.y));
+                if (blockControls[i] is BlockControl { hidden: false, leaves: false } block && IsInPlace(block) && block.arrangedRect.Overlaps(view)) seen.Add((block, block.arrangedRect.y));
 
             change();
             for (int i = 0; i < seen.Count; i++)

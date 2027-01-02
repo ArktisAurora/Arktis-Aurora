@@ -27,6 +27,7 @@ namespace ArctisAurora.Core.UI.Notes
 
         // set by the host
         public static Func<string?, string, string?>? findNote;
+        public static Func<IDisposable>? resolveScope;
         public static Func<string?, IEnumerable<string>>? vaultOthers;
         public static string? cacheFolder;
         public static Func<string, LinkIndex?>? indexOf;
@@ -225,6 +226,7 @@ namespace ArctisAurora.Core.UI.Notes
 
         private void Resolve()
         {
+            using IDisposable? scope = resolveScope?.Invoke();
             Dictionary<(bool sheet, string name), string?> found = new Dictionary<(bool, string), string?>();
             foreach (FileLinks links in files.Values)
                 for (int k = 0; k < links.edges.Count; k++)

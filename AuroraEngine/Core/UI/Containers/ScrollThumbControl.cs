@@ -18,6 +18,8 @@ namespace ArctisAurora.Core.UI.Containers
             this.vertical = vertical;
         }
 
+        protected internal override bool takesKeys => false;
+
         public override bool OnPointerPress(PointerEvent e)
         {
             grab = vertical ? e.point.Y : e.point.X;

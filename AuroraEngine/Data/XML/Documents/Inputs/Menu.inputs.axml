@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- The keys of whatever a KeyWalker walks: menus, questions, settings. The group has every key while one takes them. -->
+<KeybindMap xmlns="http://arctisaurora/AuroraInputTypes"
+		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		  xsi:schemaLocation="http://arctisaurora/AuroraInputTypes ../../Schemas/InputTypeSchema.xsd" >
+
+	<Keybind Trigger="Up" Action="Walk.Up">
+		<Repeat />
+	</Keybind>
+
+	<Keybind Trigger="Down" Action="Walk.Down">
+		<Repeat />
+	</Keybind>
+
+	<Keybind Trigger="Left" Action="Walk.Left">
+		<Press />
+	</Keybind>
+
+	<Keybind Trigger="Right" Action="Walk.Right">
+		<Press />
+	</Keybind>
+
+	<Keybind Trigger="PageUp" Action="Print.PreviousPage">
+		<Repeat />
+	</Keybind>
+
+	<Keybind Trigger="PageDown" Action="Print.NextPage">
+		<Repeat />
+	</Keybind>
+
+	<Keybind Trigger="Enter" Action="Walk.Take">
+		<Press />
+	</Keybind>
+
+	<Keybind Trigger="NumpadEnter" Action="Walk.Take">
+		<Press />
+	</Keybind>
+
+	<Keybind Trigger="Escape" Action="Walk.Cancel">
+		<Press />
+	</Keybind>
+
+</KeybindMap>

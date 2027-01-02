@@ -22,6 +22,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         internal static string lastHighlight = MarkdownFormat.DefaultHighlightHex;
         internal static ListMarker lastBullet = ListMarker.Disc;
         internal static ListMarker lastNumber = ListMarker.Decimal;
+        internal static SheetLine lastLine = SheetLine.Thin;
 
         private const string DefaultColour = "#E06C75";
 
@@ -49,6 +50,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             lastHighlight = MarkdownFormat.DefaultHighlightHex;
             lastBullet = ListMarker.Disc;
             lastNumber = ListMarker.Decimal;
+            lastLine = SheetLine.Thin;
         }
 
         private static readonly (string caption, TextStyleType type)[] styleOptions =
@@ -127,6 +129,19 @@ namespace ArctisAurora.Core.UI.EditingBar
             ("Currency", "€#,##0.00")
         };
 
+        private static readonly (string caption, SheetEdges edges)[] borderOptions =
+        {
+            ("All", SheetEdges.All),
+            ("Outside", SheetEdges.Outside),
+            ("Inside", SheetEdges.Inside),
+            ("Top", SheetEdges.Top),
+            ("Bottom", SheetEdges.Bottom),
+            ("Left", SheetEdges.Left),
+            ("Right", SheetEdges.Right)
+        };
+
+        private static readonly string[] lineNames = { "Thin", "Thick" };
+
         #region ---- text ----
         internal static string StyleCaption(TextStyleType type)
         {
@@ -162,9 +177,14 @@ namespace ArctisAurora.Core.UI.EditingBar
                 entries.Add(weight);
                 entries.Add(new ContextMenuLine());
             }
-            entries.Add(new ContextMenuContent(FontList(editor)));
+            entries.Add(new ContextMenuContent(FontList(asset => PickFont(editor, asset)), true));
             return entries;
         }
+
+        internal static List<ContextMenuEntry> FontEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(1)
+        {
+            new ContextMenuContent(FontList(asset => editor.On(() => editor.SetFont(asset))), true)
+        };
 
         internal static List<ContextMenuEntry> VariantEntries(DocumentEditorControl editor)
         {
@@ -183,7 +203,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         }
 
         // Imported families in their own fonts, then the installed ones in their previews.
-        internal static ScrollableControl FontList(DocumentEditorControl editor)
+        private static ScrollableControl FontList(Action<string> pick)
         {
             StackPanelControl rows = new StackPanelControl
             {
@@ -198,7 +218,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             {
                 names.Add(family);
                 string picked = asset;
-                rows.AddChild(FontRow(family, asset, () => PickFont(editor, picked)));
+                rows.AddChild(FontRow(family, asset, () => pick(picked)));
             }
 
             rows.AddChild(FontHeader("More fonts"));
@@ -211,7 +231,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                     string? preview = FontLibrary.PreviewOf(family.name);
                     InstalledFamily picked = family;
                     rows.AddChild(FontRow(preview ?? family.name, preview != null ? FontPreviews.AssetName : "default",
-                        () => FontLibrary.Import(picked, asset => PickFont(editor, asset))));
+                        () => FontLibrary.Import(picked, pick)));
                 }
 
             ScrollableControl list = new ScrollableControl
@@ -272,18 +292,35 @@ namespace ArctisAurora.Core.UI.EditingBar
         internal static List<ContextMenuEntry> TextSizeEntries(DocumentEditorControl editor, string current)
         {
             bool isRange = editor.SelectedRange(out DocumentAddress from, out DocumentAddress to);
+            return SizeField(current, px =>
+            {
+                if (isRange) editor.ApplyStyleTo(from, to, new StyleDelta(fontSize: px));
+                else editor.ArmStyle(new StyleDelta(fontSize: px));
+            }, () => Leave(editor));
+        }
+
+        // A field for the selected cells' size; the sheet gets the keyboard back once the key that closed it is through.
+        internal static List<ContextMenuEntry> TextSizeEntries(SheetEditorControl editor, string current) =>
+            SizeField(current, editor.SetTextSize, () =>
+            {
+                ContextMenus.Close();
+                UIEngine.SetActiveControl(null!);
+                Engine.Post(() =>
+                {
+                    if (!editor.destroyed) editor.On(static () => { });
+                });
+            });
+
+        private static List<ContextMenuEntry> SizeField(string current, Action<int> pick, Action leave)
+        {
             Control panel = Control.ParseXML("text-size");
             TextBoxControl field = (TextBoxControl)panel.FindByName("TextSize.Field");
             field.text = current;
-            field.onCancel = () => Leave(editor);
+            field.onCancel = leave;
             field.onCommit = value =>
             {
-                if (int.TryParse(value, out int px) && px >= minPx && px <= maxPx)
-                {
-                    if (isRange) editor.ApplyStyleTo(from, to, new StyleDelta(fontSize: px));
-                    else editor.ArmStyle(new StyleDelta(fontSize: px));
-                }
-                Leave(editor);
+                if (int.TryParse(value, out int px) && px >= minPx && px <= maxPx) pick(px);
+                leave();
             };
             Engine.Post(() =>
             {
@@ -611,30 +648,30 @@ namespace ArctisAurora.Core.UI.EditingBar
             : page.size.ToString();
 
         // The paper sizes, then the paper's own width and height, which make a size of the user's own.
-        internal static List<ContextMenuEntry> PaperEntries(DocumentEditorControl editor)
+        internal static List<ContextMenuEntry> PaperEntries(Func<PageLayout?> current, Action<PageLayout> set)
         {
-            Vector2? Paper() => editor.Page?.SizePx();
+            Vector2? Paper() => current()?.SizePx();
 
             return new List<ContextMenuEntry>
             {
-                PaperChoices(editor, PageSize.A0, PageSize.A6),
-                PaperChoices(editor, PageSize.B4, PageSize.B5),
-                PaperChoices(editor, PageSize.Letter, PageSize.Executive),
+                PaperChoices(current, set, PageSize.A0, PageSize.A6),
+                PaperChoices(current, set, PageSize.B4, PageSize.B5),
+                PaperChoices(current, set, PageSize.Letter, PageSize.Executive),
                 new ContextMenuLine(),
-                Millimetres("Width", () => Paper()?.X, px => SetCustomSize(editor, Mm(px / PageLayout.PxPerMm), Mm(Paper()!.Value.Y / PageLayout.PxPerMm))),
-                Millimetres("Height", () => Paper()?.Y, px => SetCustomSize(editor, Mm(Paper()!.Value.X / PageLayout.PxPerMm), Mm(px / PageLayout.PxPerMm)))
+                Millimetres("Width", () => Paper()?.X, px => SetCustomSize(current(), set, Mm(px / PageLayout.PxPerMm), Mm(Paper()!.Value.Y / PageLayout.PxPerMm))),
+                Millimetres("Height", () => Paper()?.Y, px => SetCustomSize(current(), set, Mm(Paper()!.Value.X / PageLayout.PxPerMm), Mm(px / PageLayout.PxPerMm)))
             };
         }
 
         // One row of the paper sizes from first to last.
-        private static ContextMenuChoices PaperChoices(DocumentEditorControl editor, PageSize first, PageSize last)
+        private static ContextMenuChoices PaperChoices(Func<PageLayout?> current, Action<PageLayout> set, PageSize first, PageSize last)
         {
             string[] names = new string[last - first + 1];
             for (int i = 0; i < names.Length; i++) names[i] = (first + i).ToString();
 
             return new ContextMenuChoices("", names,
-                () => editor.Page?.size is PageSize size && size >= first && size <= last ? size - first : -1,
-                index => EditPage(editor, page => page.size = first + index));
+                () => current()?.size is PageSize size && size >= first && size <= last ? size - first : -1,
+                index => EditPage(current(), set, page => page.size = first + index));
         }
 
         // The zoom of every open file, then what the view alone shows.
@@ -675,9 +712,11 @@ namespace ArctisAurora.Core.UI.EditingBar
         }
 
         // Sets a custom paper size from two millimetre strings; false when either is not a positive number or no text fits.
-        public static bool SetCustomSize(DocumentEditorControl editor, string width, string height)
+        public static bool SetCustomSize(DocumentEditorControl editor, string width, string height) =>
+            SetCustomSize(editor.Page, page => editor.SetPage(page), width, height);
+
+        private static bool SetCustomSize(PageLayout? current, Action<PageLayout> set, string width, string height)
         {
-            PageLayout? current = editor.Page;
             if (current == null
                 || !float.TryParse(width, NumberStyles.Float, CultureInfo.InvariantCulture, out float w)
                 || !float.TryParse(height, NumberStyles.Float, CultureInfo.InvariantCulture, out float h)
@@ -690,22 +729,22 @@ namespace ArctisAurora.Core.UI.EditingBar
             page.landscape = false;
             if (!CanBecome(current, page)) return false;
 
-            editor.SetPage(page);
+            set(page);
             return true;
         }
 
         // The presets, then a field per side.
-        internal static List<ContextMenuEntry> MarginEntries(DocumentEditorControl editor)
+        internal static List<ContextMenuEntry> MarginEntries(Func<PageLayout?> current, Action<PageLayout> set)
         {
-            ContextMenuField Side(string caption, Func<PageLayout, float> get, Action<PageLayout, float> set) =>
-                Measure(caption, " mm", 1f, () => editor.Page is PageLayout page ? get(page) : null, mm => EditPage(editor, page => set(page, mm)));
+            ContextMenuField Side(string caption, Func<PageLayout, float> get, Action<PageLayout, float> write) =>
+                Measure(caption, " mm", 1f, () => current() is PageLayout page ? get(page) : null, mm => EditPage(current(), set, page => write(page, mm)));
 
             return new List<ContextMenuEntry>
             {
                 new ContextMenuChoices("", marginNames,
-                    () => editor.Page is PageLayout page && page.marginTop == page.marginBottom && page.marginLeft == page.marginRight
+                    () => current() is PageLayout page && page.marginTop == page.marginBottom && page.marginLeft == page.marginRight
                         && page.marginTop == page.marginLeft ? IndexOf(marginSizes, page.marginTop) : -1,
-                    index => EditPage(editor, page => page.marginTop = page.marginBottom = page.marginLeft = page.marginRight = marginSizes[index])),
+                    index => EditPage(current(), set, page => page.marginTop = page.marginBottom = page.marginLeft = page.marginRight = marginSizes[index])),
                 new ContextMenuLine(),
                 Side("Top", page => page.marginTop, (page, mm) => page.marginTop = mm),
                 Side("Bottom", page => page.marginBottom, (page, mm) => page.marginBottom = mm),
@@ -717,17 +756,68 @@ namespace ArctisAurora.Core.UI.EditingBar
         private static string Mm(float mm) => mm.ToString("0.#", CultureInfo.InvariantCulture);
 
         // Changes a copy, so an inherited editor-wide page is never written through.
-        internal static void EditPage(DocumentEditorControl editor, Action<PageLayout> change)
+        internal static void EditPage(PageLayout? current, Action<PageLayout> set, Action<PageLayout> change)
         {
-            if (editor.Page is not PageLayout current) return;
+            if (current == null) return;
 
             PageLayout page = current.Clone();
             change(page);
-            if (CanBecome(current, page)) editor.SetPage(page);
+            if (CanBecome(current, page)) set(page);
         }
 
         // Whether a page may take a new layout: not one that leaves no room for text, unless it had none before.
         private static bool CanBecome(PageLayout current, PageLayout page) => page.HasTextRoom() || !current.HasTextRoom();
+        #endregion
+
+        #region ---- print ----
+        internal static List<ContextMenuEntry> PrintAreaEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(2)
+        {
+            new ContextMenuButton("Print the selection", () => editor.On(() => editor.SetPrintArea(true))),
+            new ContextMenuButton("Print everything", () => editor.On(() => editor.SetPrintArea(false)))
+        };
+
+        internal static List<ContextMenuEntry> RepeatEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(3)
+        {
+            new ContextMenuButton("Rows at the top", () => editor.On(() => editor.Repeat(false))),
+            new ContextMenuButton("Columns at the left", () => editor.On(() => editor.Repeat(true))),
+            new ContextMenuButton("None", () => editor.On(editor.RepeatNothing))
+        };
+
+        // A percentage, or how many sheets of paper to fit in; setting one clears the other.
+        internal static List<ContextMenuEntry> FitEntries(SheetEditorControl editor)
+        {
+            static float? Shown(int value) => value > 0 ? value : null;
+
+            return new List<ContextMenuEntry>(3)
+            {
+                Measure("Scale", "%", 1f, () => editor.printing.IsFitted ? null : editor.printing.scale,
+                    percent => editor.SetPrint(print =>
+                    {
+                        print.scale = (int)MathF.Min(percent, SheetPrint.mostScale);
+                        print.pagesWide = print.pagesTall = 0;
+                    }), SheetPrint.leastScale),
+                Measure("Pages wide", "", 1f, () => Shown(editor.printing.pagesWide), pages => editor.SetPrint(print =>
+                {
+                    print.pagesWide = (int)MathF.Min(pages, SheetPrint.mostPages);
+                    print.scale = 100;
+                })),
+                Measure("Pages tall", "", 1f, () => Shown(editor.printing.pagesTall), pages => editor.SetPrint(print =>
+                {
+                    print.pagesTall = (int)MathF.Min(pages, SheetPrint.mostPages);
+                    print.scale = 100;
+                }))
+            };
+        }
+
+        internal static List<ContextMenuEntry> PrintEntries(SheetEditorControl editor)
+        {
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(3) { new ContextMenuButton("Print...", () => editor.On(TextInputActions.Print)) };
+            if (editor.document.isCsv) return entries;
+
+            entries.Add(new ContextMenuLine());
+            entries.Add(new ContextMenuCheck("Grid lines", () => editor.printing.hasGridLines, isOn => editor.SetPrint(print => print.hasGridLines = isOn)));
+            return entries;
+        }
         #endregion
 
         #region ---- cells ----
@@ -788,6 +878,22 @@ namespace ArctisAurora.Core.UI.EditingBar
             Millimetres("Row height", () => editor.BandSize(false), px => editor.SetBandSize(false, px)),
             Millimetres("Column width", () => editor.BandSize(true), px => editor.SetBandSize(true, px))
         };
+
+        // Which edges of the selection get a line, then the line the next one is drawn with.
+        internal static List<ContextMenuEntry> BorderEntries(SheetEditorControl editor)
+        {
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(11);
+            foreach ((string caption, SheetEdges edges) in borderOptions)
+            {
+                SheetEdges picked = edges;
+                entries.Add(new ContextMenuButton(caption, () => editor.On(() => editor.SetBorders(picked, lastLine))));
+            }
+            entries.Insert(3, new ContextMenuButton("None", () => editor.On(() => editor.SetBorders(SheetEdges.All, SheetLine.None))));
+            entries.Insert(4, new ContextMenuLine());
+            entries.Add(new ContextMenuLine());
+            entries.Add(new ContextMenuChoices(string.Empty, lineNames, () => (int)lastLine - 1, index => lastLine = (SheetLine)(index + 1)));
+            return entries;
+        }
 
         internal static string NumberCaption(string? number)
         {

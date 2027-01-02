@@ -4,7 +4,11 @@ using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.UI.Containers;
+using ArctisAurora.Core.UI.Containers.Tabs;
+using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Document;
+using ArctisAurora.Core.UI.Files;
+using ArctisAurora.Core.UI.Graph;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Planner;
 using ArctisAurora.Core.UI.Sheets;
@@ -20,7 +24,16 @@ using System.Diagnostics;
     
 namespace ArctisAurora.Core.UI
 {
+    // What letting dragged files go would do with them.
+    internal enum FileDropAnswer
+    {
+        None,
+        Open,
+        Move
+    }
+
     // Entry point of the UI, on the main thread.
+    [A_HoldsContexts]
     public static class UIEngine
     {
         private static readonly LogChannel Log = LogChannel.For("UIEngine");
@@ -141,10 +154,11 @@ namespace ArctisAurora.Core.UI
                 if (e is not Control child) continue;
 
                 if (!child.hidden) VerifySubtreeCache(child);
-                bounds = LayoutRect.Union(bounds, child.arrange.subtreeBounds);
+                if (!control.IsBoundedByClip) bounds = LayoutRect.Union(bounds, child.arrange.subtreeBounds);
             }
 
             ref ArrangeData a = ref control.arrange;
+            if (control.IsBoundedByClip) bounds = LayoutRect.Union(bounds, a.clip);
             if (a.subtreeBounds.x != bounds.x || a.subtreeBounds.y != bounds.y
                 || a.subtreeBounds.width != bounds.width || a.subtreeBounds.height != bounds.height)
                 Log.Error($"'{control.name}' subtreeBounds ({a.subtreeBounds.x}, {a.subtreeBounds.y}, " +
@@ -229,6 +243,7 @@ namespace ArctisAurora.Core.UI
                     if (pointer.JustPressed(button)) SolvePress(point, delta, button);
                     if (pointer.JustReleased(button)) SolveRelease(point, delta, button, pointer.taps[button]);
                 }
+            if (pointer != null) SolveMiddle(pointer);
 
             // Claimant before target, so a lost release is caught before anything is offered a drop.
             if (ownsDrag)
@@ -271,10 +286,50 @@ namespace ArctisAurora.Core.UI
             (control as IContext)?.OnContextAdded("Hovering");
             if (control != null)
                 Dispatch(Event(control, point, delta, 0, 0), PointerPhase.Enter);
+            KeyWalker.Hovered(control);
+        }
+
+        // what the middle button went down on
+        private static Control? _middleTarget;
+
+        // A middle click on one control goes up to the first that takes it. No other phase carries the button.
+        private static void SolveMiddle(InputHandler.PointerState pointer)
+        {
+            if (pointer.JustPressed(PointerEvent.middleButton)) _middleTarget = hovering;
+            if (!pointer.JustReleased(PointerEvent.middleButton)) return;
+
+            bool isClick = _middleTarget != null && ReferenceEquals(_middleTarget, hovering);
+            _middleTarget = null;
+            for (Control c = isClick ? hovering : null; c != null; c = c.parent as Control)
+                if (c.OnMiddleClick()) return;
+        }
+
+        private static void SetPressTarget(Control target)
+        {
+            Control previous = pressTarget;
+            if (ReferenceEquals(target, previous)) return;
+
+            Context.Set("PressTarget", target);
+            (previous as IContext)?.OnContextRemoved("PressTarget");
+            (target as IContext)?.OnContextAdded("PressTarget");
+        }
+
+        // A click in the middle of a control, without the pointer or a change of the active control.
+        internal static void ClickByKey(Control control)
+        {
+            ContextMenus.DismissUnlessInside(control);
+            SetPressTarget(control.ActiveContextTarget());
+
+            LayoutRect r = control.arrangedRect;
+            PointerEvent click = Event(control, new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f), Vector2.Zero, PointerEvent.leftButton, 1);
+            Dispatch(click, PointerPhase.Press);
+            if (!control.destroyed) Dispatch(click, PointerPhase.Release);
         }
 
         private static void SolvePress(Vector2 point, Vector2 delta, int button)
         {
+            // a drag whose program ended without saying so
+            LeaveFiles();
             ContextMenus.DismissUnlessInside(hovering);
             if (hovering == null) return;
 
@@ -282,14 +337,8 @@ namespace ArctisAurora.Core.UI
             {
                 _pressPoint = point;
                 Control target = hovering.ActiveContextTarget();
-                Control previous = pressTarget;
-                _sameTargetTap = ReferenceEquals(target, previous);
-                if (!_sameTargetTap)
-                {
-                    Context.Set("PressTarget", target);
-                    (previous as IContext)?.OnContextRemoved("PressTarget");
-                    (target as IContext)?.OnContextAdded("PressTarget");
-                }
+                _sameTargetTap = ReferenceEquals(target, pressTarget);
+                SetPressTarget(target);
                 if (target?.takesActiveControl != false) SetActiveControl(target);
             }
 
@@ -408,6 +457,11 @@ namespace ArctisAurora.Core.UI
             if (dragging == null) return;
 
             Control target = HitFor(source, out Vector2 point);
+            DragOver(target, point);
+        }
+
+        private static void DragOver(Control target, Vector2 point)
+        {
             _dragPoint = point;
 
             if (!ReferenceEquals(target, _dragTarget))
@@ -421,9 +475,77 @@ namespace ArctisAurora.Core.UI
                     if (c.DraggingOverStart(dragging, point)) break;
             }
 
-            for (Control c = target; c != null; c = c.parent as Control)
-                if (c.DraggingOver(dragging, point)) break;
+            isDragTaken = false;
+            for (Control c = target; c != null && !isDragTaken; c = c.parent as Control)
+                isDragTaken = c.DraggingOver(dragging, point);
         }
+
+        #region ---- dragged files ----
+        // the files another program drags over a window, while it does
+        private static DroppedFilesControl droppedFiles;
+
+        // whether something under the drag takes it
+        private static bool isDragTaken;
+
+        // What letting the files go would do.
+        internal static FileDropAnswer fileAnswer =>
+            droppedFiles == null || !isDragTaken ? FileDropAnswer.None : droppedFiles.isMoving ? FileDropAnswer.Move : FileDropAnswer.Open;
+
+        // Moves files another program drags to a point of a window, in its pixels.
+        internal static void DragFiles(RenderWindow window, Vector2 position, string[] paths)
+        {
+            WindowRoot root = window?.ui?.uiRoot;
+            if (root == null || DroppedFilesControl.open == null) return;
+
+            if (droppedFiles == null)
+            {
+                string[] understood = DroppedFilesControl.Understood(paths);
+                if (dragging != null || understood.Length == 0) return;
+
+                droppedFiles = new DroppedFilesControl(understood);
+                SetDragging(droppedFiles);
+            }
+
+            SetMouseOverWindow(window);
+            Vector2 point = root.ToDesignSpace(position, window.os.windowSize);
+            DragOver(HitTest(root, point), point);
+        }
+
+        // The files left without a drop.
+        internal static void LeaveFiles()
+        {
+            if (droppedFiles == null) return;
+
+            AbandonDrag();
+            ReleaseFiles();
+        }
+
+        // Drops them. With no place known they open in the pane last worked in.
+        internal static void DropFiles(RenderWindow window, Vector2 position, string[] paths, FileDropAim aim)
+        {
+            if (aim == FileDropAim.Unknown)
+            {
+                string[] understood = DroppedFilesControl.Understood(paths);
+                if (understood.Length > 0 && WorkspaceControl.In(window?.ui?.uiRoot)?.FocusedView() is TabViewControl pane)
+                    DroppedFilesControl.Open(understood, pane, null);
+                return;
+            }
+
+            DragFiles(window, position, paths);
+            if (droppedFiles == null) return;
+
+            droppedFiles.isShown = aim == FileDropAim.Shown;
+            EndDrag();
+            ReleaseFiles();
+        }
+
+        private static void ReleaseFiles()
+        {
+            DroppedFilesControl files = droppedFiles;
+            droppedFiles = null;
+            files.Destroy();
+        }
+        #endregion
 
         // The window a control is drawn into — its root is some window's ui root. Null for a
         // subtree detached from every window.
@@ -468,19 +590,25 @@ namespace ArctisAurora.Core.UI
 
             if (!InputHandler.instance.IsKeyDown(Keys.MouseLeft))
             {
-                Control stale = dragging;
-
-                for (Control c = _dragTarget; c != null; c = c.parent as Control)
-                    if (c.DraggingOverEnd(stale)) break;
-
-                _dragTarget = null;
-                SetMouseOverWindow(null);
-                SetDragging(null);
-                stale.OnDragStop(false);
+                AbandonDrag();
                 return;
             }
 
             dragging.OnDrag(Event(dragging, point, delta, PointerEvent.leftButton, 0));
+        }
+
+        // Ends the drag without a drop.
+        private static void AbandonDrag()
+        {
+            Control stale = dragging;
+
+            for (Control c = _dragTarget; c != null; c = c.parent as Control)
+                if (c.DraggingOverEnd(stale)) break;
+
+            _dragTarget = null;
+            SetMouseOverWindow(null);
+            SetDragging(null);
+            stale.OnDragStop(false);
         }
 
         // The wheel walks up from the hovered control until something consumes it.
@@ -494,7 +622,7 @@ namespace ArctisAurora.Core.UI
                     else if (offset.Y < 0) UIScaling.ZoomOut();
                 }
                 else if (offset.Y != 0)
-                    ZoomContent(offset.Y > 0);
+                    ZoomContent(point, offset);
                 return;
             }
             if (hovering == null) return;
@@ -508,10 +636,16 @@ namespace ArctisAurora.Core.UI
         }
 
         // Steps the zoom of the editor under the pointer.
-        private static void ZoomContent(bool larger)
+        private static void ZoomContent(Vector2 point, Vector2 offset)
         {
+            bool larger = offset.Y > 0;
             for (Control c = hovering; c != null; c = c.parent as Control)
             {
+                if (c is GraphViewControl)
+                {
+                    c.OnPointerScroll(Event(c, point, offset, 0, 0));
+                    return;
+                }
                 if (c is DocumentEditorControl { zoomOverride: float own })
                 {
                     for (Control t = c; t != null; t = t.parent as Control)
@@ -565,6 +699,7 @@ namespace ArctisAurora.Core.UI
             if (ReferenceEquals(_dragTarget, control)) _dragTarget = null;
             if (ReferenceEquals(scrollOwner, control)) scrollOwner = null;
             if (control.Raised) raised.Remove(control);
+            ContextMenus.Forget(control);
             Context.Forget(control);
         }
 
@@ -633,6 +768,8 @@ namespace ArctisAurora.Core.UI
             Control control = e.target;
             while (control != null)
             {
+                if (phase == PointerPhase.Exit && ReferenceEquals(control, ContextMenus.held)) return;
+
                 bool consumed = phase switch
                 {
                     PointerPhase.Enter => control.OnPointerEnter(e),
@@ -647,6 +784,21 @@ namespace ArctisAurora.Core.UI
                 if (consumed) return;
                 control = control.parent as Control;
             }
+        }
+
+        // Sends the exit a held button was kept from, up to the first control the pointer is still in.
+        internal static void ExitLeft(Control control)
+        {
+            PointerEvent e = Event(control, _lastPoint, Vector2.Zero, 0, 0);
+            for (Control c = control; c != null; c = c.parent as Control)
+                if (IsWithin(hovering, c) || c.OnPointerExit(e)) return;
+        }
+
+        private static bool IsWithin(Control control, Control ancestor)
+        {
+            for (Control c = control; c != null; c = c.parent as Control)
+                if (ReferenceEquals(c, ancestor)) return true;
+            return false;
         }
 
         private static PointerEvent Event(Control target, Vector2 point, Vector2 delta,

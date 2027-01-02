@@ -27,6 +27,14 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         private bool armed;
         private Vector2 grab;
 
+        // Its explanation is the tab's full name, and the folder its file is in.
+        public override bool OnPointerEnter(PointerEvent e)
+        {
+            string? folder = Path.GetFileName(Path.GetDirectoryName(TabViewControl.FileEditorOf(item)?.path));
+            explanation = string.IsNullOrEmpty(folder) ? item.header : $"{item.header}, in {folder}";
+            return base.OnPointerEnter(e);
+        }
+
         public override bool OnPointerPress(PointerEvent e)
         {
             grab = e.point;
@@ -58,6 +66,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             armed = false;
             base.OnPointerRelease(e);
             if (e.button == PointerEvent.leftButton) owner.SetActive(item);
+            return true;
+        }
+
+        public override bool OnMiddleClick()
+        {
+            if (item.closable) owner.CloseTab(item);
             return true;
         }
 

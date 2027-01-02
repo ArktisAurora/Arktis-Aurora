@@ -111,6 +111,10 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
         // Raised once a tab has closed, whether or not it was the active one.
         public static event Action? tabClosed;
 
+        // the files whose tabs were closed, the last one last
+        private const int closedKept = 20;
+        private static readonly List<(string path, bool isXml, SessionTab state)> closed = new List<(string, bool, SessionTab)>(closedKept);
+
         // The view last worked in; only its active tab carries the accent.
         public static TabViewControl? focused { get; private set; }
 
@@ -452,9 +456,38 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
 
             IFileEditor file = FileEditorOf(item);
             if (file != null && file.isDirty) file.Save();
+            if (file?.path is string path)
+            {
+                if (closed.Count == closedKept) closed.RemoveAt(0);
+                closed.Add((path, file is XmlEditorControl, file.ViewState()));
+            }
 
             FinishClose(item);
             onClosed?.Invoke();
+        }
+
+        // Shows the file whose tab was closed last, in a new tab here unless one shows it already; false with none left.
+        internal bool ReopenClosed()
+        {
+            while (closed.Count > 0)
+            {
+                (string path, bool isXml, SessionTab state) = closed[^1];
+                closed.RemoveAt(closed.Count - 1);
+                if (!File.Exists(path)) continue;
+
+                if (FindOpenDocument(path, out TabViewControl owner) is TabItemControl shown)
+                {
+                    owner.SetActive(shown);
+                    return ReferenceEquals(owner, this);
+                }
+                if (SessionLayout.tabFactory?.Invoke(path, isXml) is not TabItemControl item) continue;
+
+                AddChild(item);
+                SetActive(item);
+                FileEditorOf(item)?.RestoreView(state);
+                return true;
+            }
+            return false;
         }
 
         // Snapshotted, because closing detaches the tab from children as it goes.

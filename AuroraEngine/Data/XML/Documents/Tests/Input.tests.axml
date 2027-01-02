@@ -3,6 +3,7 @@
 		  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 		  xsi:schemaLocation="http://arctisaurora/AuroraTestTypes ../../Schemas/TestTypeSchema.xsd" >
 	<Test Action="Input.ClickFiresRelease"/>
+	<Test Action="Input.ContextHoldersMarked"/>
 	<Test Action="Input.KeyWithModifierFiresKeybind"/>
 	<Test Action="Input.DragMovesSplitter"/>
 	<Test Action="Input.RepeatJoinsUndoStep"/>
@@ -10,4 +11,21 @@
 	<Test Action="Input.PressSlidesOntoPart"/>
 	<Test Action="Input.SourceSubmenu"/>
 	<Test Action="Input.DropToggles"/>
+	<Test Action="Input.MenuHoldsItem"/>
+	<Test Action="Input.RebindMovesOne"/>
+	<Test Action="Input.CaptureCancels"/>
+	<Test Action="Input.KeybindRows"/>
+	<Test Action="Input.SettingsReopen"/>
+	<Test Action="Input.GraphicsChoices"/>
+	<Test Action="Input.MenuKeys"/>
+	<Test Action="Input.MenuPointer"/>
+	<Test Action="Input.MenuShortcuts"/>
+	<Test Action="Input.WalksControls"/>
+	<Test Action="Input.WalksRows"/>
+	<Test Action="Input.ConfirmKeys"/>
+	<Test Action="Input.LeavesQuestion"/>
+	<Test Action="Input.StartsClear"/>
+	<Test Action="Input.SettingsKeys"/>
+	<Test Action="Input.UltraSettings"/>
+	<Test Action="Input.MiddleClick"/>
 </TestSuite>

@@ -66,6 +66,7 @@ namespace ArctisAurora.Core.UI.Tex
         // the tree the preview shows, and whether an export waits for it to settle
         private XElement? shown;
         private bool exportWaiting;
+        private Action<XElement>? printWaiting;
 
         // whether edits recompile, and the errors of the last compile
         internal bool live { get; private set; } = true;
@@ -136,7 +137,7 @@ namespace ArctisAurora.Core.UI.Tex
             if (pageRefs != null && (editedAt <= compiledAt || !live))
             {
                 ResolvePages();
-                if (pageRefs == null && exportWaiting) WritePdf();
+                if (pageRefs == null) HandOver();
                 return;
             }
             if (Engine.totalTime < editedAt + recompileDelay)
@@ -147,7 +148,7 @@ namespace ArctisAurora.Core.UI.Tex
 
             SetTicking(false);
             Recompile();
-            if (pageRefs == null && exportWaiting) WritePdf();
+            if (pageRefs == null) HandOver();
         }
 
         // Typesets the source into the preview and lists what went wrong.
@@ -192,8 +193,25 @@ namespace ArctisAurora.Core.UI.Tex
             if (path == null) return null;
             if (editedAt > compiledAt) Recompile();
             exportWaiting = true;
-            if (pageRefs == null) WritePdf();
+            if (pageRefs == null) HandOver();
             return Path.ChangeExtension(path, ".pdf");
+        }
+
+        // Gives print the preview's tree once it has settled.
+        internal void Print(Action<XElement> print)
+        {
+            if (editedAt > compiledAt) Recompile();
+            printWaiting = print;
+            if (pageRefs == null) HandOver();
+        }
+
+        // The preview has settled: what waited for it goes on.
+        private void HandOver()
+        {
+            if (exportWaiting) WritePdf();
+            Action<XElement>? print = printWaiting;
+            printWaiting = null;
+            if (shown != null) print?.Invoke(shown);
         }
 
         private void WritePdf()

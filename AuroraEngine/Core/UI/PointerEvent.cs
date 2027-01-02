@@ -22,6 +22,7 @@ namespace ArctisAurora.Core.UI
     {
         public const int leftButton = 0;
         public const int rightButton = 1;
+        public const int middleButton = 2;
 
         public Control target;
         public Vector2 point;

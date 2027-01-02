@@ -29,6 +29,13 @@ namespace ArctisAurora.Core.UI.Search
         public bool isIcon => which is SearchSwitch.MatchAccents or SearchSwitch.WholeWord;
         public string icon => which == SearchSwitch.MatchAccents ? "match-accents" : "whole-word";
         public string text => which == SearchSwitch.MatchCase ? "Aa" : ".*";
+        public string explanation => which switch
+        {
+            SearchSwitch.MatchCase => "Match Case",
+            SearchSwitch.MatchAccents => "Match Accents",
+            SearchSwitch.WholeWord => "Whole Word",
+            _ => "Regular Expression"
+        };
 
         public SearchSwitchItem(SearchSwitch which, bool isOn)
         {

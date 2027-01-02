@@ -552,7 +552,15 @@ namespace ArctisAurora.Core.UI
             else Animations.Direct(_hoverRun, false);
         }
 
-        // The same for it and everything in it.
+        // Looks as it does with the pointer on it, or without, wherever the pointer is.
+        protected internal virtual void ShowHovered(bool over)
+        {
+            _pointerOver = over;
+            PlayHover(over);
+            Interacted();
+        }
+
+        // Runs the HoverClips of it and everything in it.
         public void PlayHoverAll(bool over)
         {
             PlayHover(over);
@@ -758,7 +766,7 @@ namespace ArctisAurora.Core.UI
             InvalidateLayout();
         }
 
-        private static void CollapseClip(Control control)
+        protected static void CollapseClip(Control control)
         {
             control.ClipRect = hiddenClip;
             foreach (Entity child in control.children)
@@ -784,6 +792,9 @@ namespace ArctisAurora.Core.UI
         internal Vector2 CallMeasureCore(Vector2 offer) => MeasureCore(offer);
 
         internal void CallArrangeCore(LayoutRect rect) => ArrangeCore(rect);
+
+        // Its subtree's bounds are its own rect and clip, not its children's: it leaves the ones out of view unarranged.
+        internal virtual bool IsBoundedByClip => false;
 
         // What a control with its own layout overrides.
         protected virtual Vector2 MeasureCore(Vector2 availableSize) => LayoutEngine.MeasureOwn(this, availableSize);
@@ -854,7 +865,7 @@ namespace ArctisAurora.Core.UI
                 VulkanControl panel = visual;
                 PaintRow(ref panel);
                 if (panel.type == VulkanControlType.PanelControl && panel.paint != 0 && panel.alpha > 0f && gradientWord == 0)
-                    UIEngine.recorder.Rect(r.x, r.y, r.width, r.height, panel.paint, new Vector4(c.x, c.y, c.Right, c.Bottom));
+                    UIEngine.recorder.Rect(r.x, r.y, r.width, r.height, panel.paint, panel.alpha, new Vector4(c.x, c.y, c.Right, c.Bottom));
                 return;
             }
 
@@ -946,6 +957,9 @@ namespace ArctisAurora.Core.UI
         }
         public virtual bool OnPointerTap(PointerEvent e) => onTap?.Invoke(e) ?? false;
 
+        // A click of the middle button; true keeps it from the control above.
+        public virtual bool OnMiddleClick() => false;
+
         // The wheel, carried in PointerEvent.delta. Walks up like every other phase.
         public virtual bool OnPointerScroll(PointerEvent e) => onScroll?.Invoke(e) ?? false;
 
@@ -980,6 +994,12 @@ namespace ArctisAurora.Core.UI
         // False leaves the active control where it was when this one is pressed.
         public virtual bool takesActiveControl => true;
 
+        // Whether a KeyWalker stops on it.
+        protected internal virtual bool takesKeys => false;
+
+        // What Enter does while a KeyWalker is on it.
+        protected internal virtual void TakeByKey() => UIEngine.ClickByKey(this);
+
         // context menu
         [A_XSDElementProperty("ContextMenu", "UI", "The menu document, or registered menu, this control offers on right click.")]
         public string? contextMenu;
@@ -988,6 +1008,25 @@ namespace ArctisAurora.Core.UI
 
         // The control a context menu opened on this one acts on. Itself by default.
         public virtual Control ContextMenuTarget() => this;
+
+        // hover card
+        [A_XSDElementProperty("Explanation", "UI", "What resting the pointer on this control says beside it: its name.")]
+        public string explanation = "";
+        [A_XSDElementProperty("ExplanationKeys", "UI", "Keybind actions that do the same as this control, separated by commas; the explanation shows the keys of the first that has any.")]
+        public string explanationKeys = "";
+        [A_XSDElementProperty("ExplanationSide", "UI", "Which side of this control its explanation opens on.")]
+        public CardSide explanationSide;
+
+        // Whether using it does anything now; its explanation says so when not.
+        protected internal virtual bool canBeUsed => true;
+
+        // The card resting on a point of this control opens, and the part of the control the point is on; null for none.
+        // Asked every frame.
+        protected internal virtual HoverCardControl? CardAt(Vector2 point, out int part)
+        {
+            part = 0;
+            return explanation.Length > 0 ? ExplanationControl.In(this) : null;
+        }
 
         // Whether a left press on this control begins a drag.
         [A_XSDElementProperty("Draggable", "UI", "A left press on this control begins a drag.")]

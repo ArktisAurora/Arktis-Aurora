@@ -35,6 +35,7 @@ namespace ArctisAurora.Core.UI.Document
         {
             rect = LayoutRect.Empty;
             rotation = Quaternion.Identity;
+            Settle(block);
             if (!StoredPicture(block, index).IsFloating) return block.PictureFrame(index, out rect, out rotation);
 
             foreach (FloatingPicture view in FloatViews())
@@ -202,7 +203,7 @@ namespace ArctisAurora.Core.UI.Document
                 after.imageX = 0f;
                 after.imageY = 0f;
             }
-            else if (!before.IsFloating && block.PictureFrame(index, out LayoutRect box, out Quaternion rotation))
+            else if (!before.IsFloating && PictureFrame(block, index, out LayoutRect box, out Quaternion rotation))
             {
                 after.imageX = MathF.Round((box.x - block.arrangedRect.x) / zoom);
                 after.imageY = MathF.Max(MinPictureY(box.size, rotation), MathF.Round((box.y - block.arrangedRect.y) / zoom));
@@ -394,6 +395,31 @@ namespace ArctisAurora.Core.UI.Document
             public LayoutRect bounds;
 
             public bool Wraps => wrap != PictureWrap.Behind && wrap != PictureWrap.InFront;
+        }
+
+        // paragraphs LiftFloats took floats from, last one first
+        private readonly List<BlockControl> lifted = new List<BlockControl>();
+
+        // Takes out the floats of every block from a flow index on, and of blocks no longer in the flow.
+        private void LiftFloats(int from)
+        {
+            lifted.Clear();
+            for (int i = floats.Count - 1; i >= 0; i--)
+            {
+                BlockControl block = floats[i].block;
+                int index = block.parent == this ? FlowIndex(block) : -1;
+                if (index >= 0 && index < from) continue;
+
+                floats.RemoveAt(i);
+                if (index >= 0 && (lifted.Count == 0 || lifted[^1] != block)) lifted.Add(block);
+            }
+        }
+
+        // Registers again the lifted floats of the blocks a settled pagination left where they were.
+        private void DropFloats(int from)
+        {
+            for (int i = lifted.Count - 1; i >= 0; i--)
+                if (FlowIndex(lifted[i]) is int index && index >= from) RegisterFloats(lifted[i], blockTops[index]);
         }
 
         // Replaces a paragraph's floats with where they sit for this top.

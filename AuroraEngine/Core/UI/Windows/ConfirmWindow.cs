@@ -8,24 +8,31 @@ using System.Numerics;
 
 namespace ArctisAurora.Core.UI.Windows
 {
-    // One answer button of the open question.
+    // One answer row of the open question.
     public readonly struct ConfirmAnswer : IListItem
     {
         public readonly int index;
         public readonly string caption;
+        public readonly string detail;
         public readonly bool enabled;
+        public readonly bool isCancel;
+        public readonly bool isDanger;
 
         public object Key => index;
+        public bool hasDetail => detail.Length > 0;
 
-        public ConfirmAnswer(int index, string caption, bool enabled)
+        public ConfirmAnswer(int index, string caption, string detail, bool enabled, bool isCancel, bool isDanger)
         {
             this.index = index;
             this.caption = caption;
+            this.detail = detail;
             this.enabled = enabled;
+            this.isCancel = isCancel;
+            this.isDanger = isDanger;
         }
     }
 
-    // Asks a question with a row of answers and an optional check line. One window per process,
+    // Asks a question with a row per answer and an optional check line. One window per process,
     // built on the first ask and hidden between them, the same shape as NoteNameWindow.
     public static class ConfirmWindow
     {
@@ -41,25 +48,29 @@ namespace ArctisAurora.Core.UI.Windows
         private static LabelControl checkLabel = null!;
         private static StackPanelControl answerRow = null!;
 
-        // the open question's answers
+        // the open question's answers, and what walks them by key
+        private static KeyWalker? walker;
         private static (string caption, Action<bool>? answer)[] asked = Array.Empty<(string, Action<bool>?)>();
 
         public static bool isOpen { get; private set; }
 
-        public static void Ask(RenderWindow source, string message, Action onConfirm, Action? onCancel) =>
-            Ask(source, message, null,
-                ("Cancel", _ => onCancel?.Invoke()),
-                ("Confirm", _ => onConfirm()));
-
         // A prompt at a time, as with the name prompt — a second ask would strand the first one's
-        // callbacks. Each answer is handed the check line's state.
-        public static unsafe void Ask(RenderWindow source, string message, string? check, params (string caption, Action<bool>? answer)[] answers)
+        // callbacks. Each answer is handed the check line's state. The first of several answers cancels.
+        public static void Ask(RenderWindow source, string message, string? check, params (string caption, Action<bool>? answer)[] answers) =>
+            Open(source, message, check, null, false, answers);
+
+        // The same, where every answer but the first deletes; detail says what deleting does.
+        public static void AskDelete(RenderWindow source, string message, string? detail, params (string caption, Action<bool>? answer)[] answers) =>
+            Open(source, message, null, detail, true, answers);
+
+        private static unsafe void Open(RenderWindow source, string message, string? check, string? detail, bool isDelete,
+            (string caption, Action<bool>? answer)[] answers)
         {
             if (isOpen || source == null) return;
 
             Build();
             _source = source;
-            Fill(message, check, answers);
+            Fill(message, check, detail, isDelete, answers);
 
             float least = _window.ui.uiRoot.preferredWidth;
             Vector2 size = _column.Measure(new Vector2(least, float.MaxValue));
@@ -77,18 +88,29 @@ namespace ArctisAurora.Core.UI.Windows
             _window.os.SeedIsInWindow();
 
             isOpen = true;
+
+            // Cancel is the last row, where a delete question starts so that Enter alone deletes nothing
+            walker = KeyWalker.Begin(_column, (Control)answerRow.children[isDelete ? ^1 : 0]);
+            walker.onCancel = () => Give(0);
         }
 
         [A_XSDActionDependency("Confirm.Answer", "UI", "Answers the open question with the answer that was clicked")]
         public static void Answer()
         {
-            if (!isOpen || !ItemList.TryItem(UIEngine.pressTarget, out ConfirmAnswer item)) return;
+            if (isOpen && ItemList.TryItem(UIEngine.pressTarget, out ConfirmAnswer item)) Give(item.index);
+        }
 
-            Action<bool> answer = asked[item.index].answer!;
+        private static void Give(int index)
+        {
+            if (asked[index].answer is not Action<bool> answer) return;
+
             bool isChecked = checkBox.isChecked;
             Hide();
             answer(isChecked);
         }
+
+        // Closes the open question with no answer given.
+        internal static void Close() => Hide();
 
         // Cleared before the callbacks, so a handler that asks again is not refused by the ask it
         // was called from.
@@ -98,6 +120,8 @@ namespace ArctisAurora.Core.UI.Windows
 
             _window.os.Hide();
             isOpen = false;
+            walker?.End();
+            walker = null;
 
             _source?.os.Focus();
             _source = null;
@@ -119,8 +143,8 @@ namespace ArctisAurora.Core.UI.Windows
             answerRow = (StackPanelControl)root.FindByName("Answers");
         }
 
-        // Writes the message, check line and answers for one ask.
-        private static void Fill(string message, string? check, (string caption, Action<bool>? answer)[] answers)
+        // Writes the message, check line and answers for one ask, the cancelling answer last.
+        private static void Fill(string message, string? check, string? detail, bool isDelete, (string caption, Action<bool>? answer)[] answers)
         {
             messageLabel.text = message ?? string.Empty;
 
@@ -135,7 +159,13 @@ namespace ArctisAurora.Core.UI.Windows
             asked = answers;
             ConfirmAnswer[] items = new ConfirmAnswer[answers.Length];
             for (int i = 0; i < items.Length; i++)
-                items[i] = new ConfirmAnswer(i, answers[i].caption, answers[i].answer != null);
+            {
+                int index = (i + 1) % items.Length;
+                bool isCancel = index == 0 && items.Length > 1;
+                bool isDanger = isDelete && !isCancel;
+                items[i] = new ConfirmAnswer(index, answers[index].caption, isDanger ? detail ?? string.Empty : string.Empty,
+                    answers[index].answer != null, isCancel, isDanger);
+            }
             answerRow.Fill<ConfirmAnswer>(items);
 
             _column.InvalidateLayout();

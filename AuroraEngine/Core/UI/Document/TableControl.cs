@@ -47,6 +47,9 @@ namespace ArctisAurora.Core.UI.Document
         public readonly NoteTable model;
         private readonly Dictionary<StackPanelControl, NoteCell> cellOf = new Dictionary<StackPanelControl, NoteCell>();
 
+        // how many rows a cell covers, for those over more than one
+        private readonly Dictionary<StackPanelControl, int> rowSpans = new Dictionary<StackPanelControl, int>();
+
         // column widths in design pixels, before zoom
         public float[] widths => model.widths;
 
@@ -100,8 +103,11 @@ namespace ArctisAurora.Core.UI.Document
             this.model = model;
             foreach (float width in widths)
                 columnDefinitions.Add(new ColumnDefinition { sizeMode = GridSizeMode.Fixed, value = width });
+            StackPanelControl[] latest = new StackPanelControl[widths.Length];
             foreach (NoteCell[] row in model.rows)
-                AddRow(row);
+                AddRow(row, latest);
+            foreach ((StackPanelControl cell, int span) in rowSpans)
+                SetRowSpan(cell, span);
 
             // after the cells, so the lines are drawn over them
             ParseXML("table", this);
@@ -123,8 +129,9 @@ namespace ArctisAurora.Core.UI.Document
             MarkTreeOrderDirty();
         }
 
-        // Appends a view row over a model row, one cell per model cell.
-        private void AddRow(NoteCell[] cells)
+        // Appends a view row over a model row, one cell per model cell; a continued cell grows the one above it, which
+        // latest holds by the column it starts at.
+        private void AddRow(NoteCell[] cells, StackPanelControl[] latest)
         {
             int row = rowDefinitions.Count;
             rowDefinitions.Add(new RowDefinition { sizeMode = GridSizeMode.Auto });
@@ -132,11 +139,19 @@ namespace ArctisAurora.Core.UI.Document
             int c = 0;
             foreach (NoteCell source in cells)
             {
+                if (source.continues)
+                {
+                    rowSpans[latest[c]] = row - latest[c].gridRow + 1;
+                    c += source.span;
+                    continue;
+                }
+
                 StackPanelControl cell = new StackPanelControl
                 {
                     gridRow = (short)row,
                     gridColumn = (short)c
                 };
+                latest[c] = cell;
                 c += source.span;
 
                 foreach (NoteBlock note in source.blocks)
@@ -161,9 +176,22 @@ namespace ArctisAurora.Core.UI.Document
 
         public int RowCount => rowDefinitions.Count;
 
-        // A cell's blocks by grid position; a column inside a span gives the spanning cell's.
+        // A cell's blocks by grid position; a place inside a span gives the spanning cell's.
         internal List<BlockControl> CellBlocks(int row, int column) =>
-            Cells().Last(c => c.gridRow == row && c.gridColumn <= column).children.OfType<BlockControl>().ToList();
+            CellAt(row, column).children.OfType<BlockControl>().ToList();
+
+        // The cell covering a grid position.
+        internal StackPanelControl CellAt(int row, int column)
+        {
+            foreach (Entity child in children)
+                if (child is StackPanelControl cell && cell.gridRow <= row && row < cell.gridRow + RowSpan(cell)
+                    && cell.gridColumn <= column && column < cell.gridColumn + cellOf[cell].span) return cell;
+
+            throw new ArgumentOutOfRangeException(nameof(row), $"no cell at row {row}, column {column}");
+        }
+
+        // Rows a cell covers.
+        internal int RowSpan(StackPanelControl cell) => rowSpans.TryGetValue(cell, out int span) ? span : 1;
 
         // Cells in reading order.
         public List<StackPanelControl> Cells()
@@ -272,12 +300,13 @@ namespace ArctisAurora.Core.UI.Document
                     top[row] = MathF.Max(top[row], Band(r.above, r.aboveWidth, em) + Gap(r.above, TableRules.belowRuleSep, em));
                     if (row > 0) bottom[row - 1] = MathF.Max(bottom[row - 1], Gap(r.above, TableRules.aboveRuleSep, em));
                 }
+                int last = row + RowSpan(cell) - 1;
                 if (r.below != TableRule.None)
-                    bottom[row] = MathF.Max(bottom[row], Gap(r.below, TableRules.aboveRuleSep, em) + Band(r.below, r.belowWidth, em));
+                    bottom[last] = MathF.Max(bottom[last], Gap(r.below, TableRules.aboveRuleSep, em) + Band(r.below, r.belowWidth, em));
             }
 
             foreach (StackPanelControl cell in cells)
-                cell.margin = new Thickness(pad.Y + top[cell.gridRow], pad.X, pad.Y + bottom[cell.gridRow], pad.X);
+                cell.margin = new Thickness(pad.Y + top[cell.gridRow], pad.X, pad.Y + bottom[cell.gridRow + RowSpan(cell) - 1], pad.X);
         }
 
         // The cell's type size, zoomed.
@@ -306,7 +335,33 @@ namespace ArctisAurora.Core.UI.Document
             kind is TableRule.Heavy or TableRule.Light or TableRule.Cmid ? ex * TableRules.exPerEm * em : 0f;
 
         #region ---- pages ----
-        internal float FirstRowHeight => rowDefinitions.Count > 0 ? rowDefinitions[0].resolvedSize : 0f;
+        // The height that has to fit for the table to start on a page: its first row, with those merged into it.
+        internal float FirstRowHeight(PageBands bands)
+        {
+            if (rowDefinitions.Count == 0) return 0f;
+
+            LastMerged(0, out float height);
+            return height <= bands.height ? height : rowDefinitions[0].resolvedSize;
+        }
+
+        // The last of the rows that merged cells tie to this one, and the height of them all.
+        private int LastMerged(int row, out float height)
+        {
+            height = rowDefinitions[row].resolvedSize;
+            while (row + 1 < rowDefinitions.Count && ContinuesInto(row + 1))
+                height += rowDefinitions[++row].resolvedSize;
+            return row;
+        }
+
+        // Whether a cell from above reaches into a row.
+        private bool ContinuesInto(int row)
+        {
+            NoteCell[] cells = model.rows[row];
+            for (int i = 0; i < cells.Length; i++)
+                if (cells[i].continues) return true;
+            return false;
+        }
+
         internal float Axis => model.axis * zoom;
 
         // How far the table rises above the baseline of the line it is centred on, as TeX's \vcenter.
@@ -318,20 +373,27 @@ namespace ArctisAurora.Core.UI.Document
             return height * 0.5f + Axis;
         }
 
-        // Pushes each row that would cross a page break to the next page, through the gap above it;
-        // returns the table's height.
+        // Pushes each row that would cross a page break to the next page, through the gap above it, merged rows together
+        // when a page holds them; returns the table's height.
         internal float Paginate(float top, PageBands bands, PageSpace? space = null)
         {
             float y = top;
-            for (int r = 0; r < rowDefinitions.Count; r++)
+            for (int r = 0; r < rowDefinitions.Count;)
             {
-                if (r > 0)
+                int first = r;
+                int last = LastMerged(r, out float together);
+                bool isWhole = together <= bands.height;
+                for (; r <= last; r++)
                 {
-                    float pushed = space?.Push(bands, y, rowDefinitions[r].resolvedSize) ?? bands.Push(y, rowDefinitions[r].resolvedSize);
-                    rowDefinitions[r - 1].gapAfter = pushed - y;
-                    y = pushed;
+                    if (r > 0)
+                    {
+                        float height = isWhole ? together : rowDefinitions[r].resolvedSize;
+                        float pushed = isWhole && r > first ? y : space?.Push(bands, y, height) ?? bands.Push(y, height);
+                        rowDefinitions[r - 1].gapAfter = pushed - y;
+                        y = pushed;
+                    }
+                    y += rowDefinitions[r].resolvedSize;
                 }
-                y += rowDefinitions[r].resolvedSize;
             }
 
             if (rowDefinitions.Count > 0) rowDefinitions[^1].gapAfter = 0f;
@@ -476,17 +538,32 @@ namespace ArctisAurora.Core.UI.Document
             for (int i = 0; i < cells.Count; i++)
             {
                 LayoutRect box = Box(cells[i]);
-                int row = cells[i].gridRow;
+                int last = cells[i].gridRow + RowSpan(cells[i]) - 1;
                 bool lastColumn = cells[i].gridColumn + ColumnSpan(cells[i]) == widths.Length;
 
-                borders.Next().Arrange(new LayoutRect(box.x, box.y, box.width, borderWidth));
-                borders.Next().Arrange(new LayoutRect(box.x, box.y, borderWidth, box.height));
-                if (lastColumn)
-                    borders.Next().Arrange(new LayoutRect(box.Right - borderWidth, box.y, borderWidth, box.height));
-                if (row == rowDefinitions.Count - 1 || rowDefinitions[row].gapAfter > 0.5f)
-                    borders.Next().Arrange(new LayoutRect(box.x, box.Bottom - borderWidth, box.width, borderWidth));
+                // a cell over a page gap has a box on each page
+                float top = box.y;
+                float y = box.y;
+                for (int r = cells[i].gridRow; r < last; r++)
+                {
+                    y += rowDefinitions[r].resolvedSize;
+                    if (rowDefinitions[r].gapAfter <= 0.5f) continue;
+
+                    Border(new LayoutRect(box.x, top, box.width, y - top), lastColumn, true);
+                    top = y += rowDefinitions[r].gapAfter;
+                }
+                Border(new LayoutRect(box.x, top, box.width, box.Bottom - top), lastColumn,
+                    last == rowDefinitions.Count - 1 || rowDefinitions[last].gapAfter > 0.5f);
             }
             borders.Settle(arrangedRect);
+        }
+
+        private void Border(LayoutRect box, bool isRight, bool isBottom)
+        {
+            borders.Next().Arrange(new LayoutRect(box.x, box.y, box.width, borderWidth));
+            borders.Next().Arrange(new LayoutRect(box.x, box.y, borderWidth, box.height));
+            if (isRight) borders.Next().Arrange(new LayoutRect(box.Right - borderWidth, box.y, borderWidth, box.height));
+            if (isBottom) borders.Next().Arrange(new LayoutRect(box.x, box.Bottom - borderWidth, box.width, borderWidth));
         }
 
         // A cell's rect with its inset added back.

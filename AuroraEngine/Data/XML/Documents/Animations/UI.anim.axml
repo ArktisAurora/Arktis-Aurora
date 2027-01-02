@@ -17,6 +17,14 @@
 		</Track>
 	</Clip>
 
+	<!-- a hover card sliding open beside what the pointer rests on -->
+	<Clip Name="card-open">
+		<Track Property="Amount">
+			<Key Time="0" Value="0" Ease="CubicOut"/>
+			<Key Time="0.18" Value="1"/>
+		</Track>
+	</Clip>
+
 	<!-- a folder's rows growing in and shrinking away; 22 is the rows' own Height in VaultBrowser.ui.axml, and
 		 the shrinking stops short of 0, which is an automatic height -->
 	<Clip Name="row-open">
@@ -221,6 +229,16 @@
 	<Binding Name="menu-row">
 		<BindingTrack Property="EdgeThickness" Rest="0,0,0,0" Hover="0,0,0,2" Press="0,0,0,3"/>
 		<BindingTrack Property="Padding" Rest="4,10,4,10" Hover="4,10,4,14"/>
+	</Binding>
+
+	<Binding Name="settings-row">
+		<BindingTrack Property="EdgeThickness" Rest="0,0,1,0" Hover="0,0,1,2"/>
+		<BindingTrack Property="Padding" Rest="0,12,0,0" Hover="0,12,0,8"/>
+	</Binding>
+
+	<Binding Name="settings-row-dashed">
+		<BindingTrack Property="EdgeThickness" Rest="1,1,1,1" Hover="1,1,1,2"/>
+		<BindingTrack Property="Padding" Rest="0,12,0,12" Hover="0,12,0,20"/>
 	</Binding>
 
 </Animations>

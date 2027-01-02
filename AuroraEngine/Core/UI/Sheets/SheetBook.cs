@@ -2,6 +2,7 @@ using ArctisAurora.Core.Editing;
 using ArctisAurora.Core.Security;
 using ArctisAurora.Core.UI.Containers.Tabs;
 using ArctisAurora.Core.UI.Notes;
+using ArctisAurora.Core.UI.Search;
 
 namespace ArctisAurora.Core.UI.Sheets
 {
@@ -202,11 +203,8 @@ namespace ArctisAurora.Core.UI.Sheets
             foreach ((string path, SheetDocument loaded) in documents)
                 if (ReferenceEquals(loaded, document)) home = path;
 
-            Func<SheetPage, string, string> ShiftIn(SheetDocument owner, string? ownerPath) => (formulaPage, raw) => SheetFormula.ShiftCells(raw, (file, page) =>
-                file != null ? home != null && Points(ownerPath, file, home) && page!.Equals(shifted.name, StringComparison.OrdinalIgnoreCase)
-                : page == null ? ReferenceEquals(formulaPage, shifted)
-                : ReferenceEquals(owner, document) && page.Equals(shifted.name, StringComparison.OrdinalIgnoreCase),
-                column, at, count);
+            Func<SheetPage, string, string> ShiftIn(SheetDocument owner, string? ownerPath) => (formulaPage, raw) => SheetFormula.ShiftCells(raw,
+                (file, page) => IsOn(document, shifted, home, owner, ownerPath, formulaPage, file, page), column, at, count);
 
             RewriteFormulas(document, ShiftIn(document, home));
             foreach ((string path, SheetDocument other) in documents)
@@ -229,6 +227,114 @@ namespace ArctisAurora.Core.UI.Sheets
 
             calc.RecalcAll();
             changed?.Invoke(document);
+        }
+
+        // Whether a formula on a page of owner means target, a page of the document at home, by a file part and page as it writes them.
+        private static bool IsOn(SheetDocument document, SheetPage target, string? home, SheetDocument owner, string? ownerPath,
+            SheetPage formulaPage, string? file, string? page) =>
+            file != null ? home != null && Points(ownerPath, file, home) && page!.Equals(target.name, StringComparison.OrdinalIgnoreCase)
+            : page == null ? ReferenceEquals(formulaPage, target)
+            : ReferenceEquals(owner, document) && page.Equals(target.name, StringComparison.OrdinalIgnoreCase);
+
+        // Rewrites a document's own formulas for rows or columns of a page about to be deleted; before gets each as it was.
+        internal static void RewriteDeleted(SheetDocument document, SheetPage deleted, bool column, SheetCut cut,
+            List<(SheetLayer layer, long key, string raw)> before)
+        {
+            string? home = PathOf(document);
+            foreach (SheetPage page in document.pages)
+                foreach (SheetLayer layer in page.layers)
+                    foreach ((long key, SheetCell cell) in layer.cells)
+                    {
+                        if (!SheetFormula.IsFormula(cell.raw)) continue;
+                        string rewritten = SheetFormula.DeleteCells(cell.raw,
+                            (file, name) => IsOn(document, deleted, home, document, home, page, file, name), column, cut);
+                        if (rewritten == cell.raw) continue;
+                        before.Add((layer, key, cell.raw));
+                        cell.raw = rewritten;
+                    }
+        }
+
+        // Rewrites every other sheet and note that reads rows or columns just deleted, as one step with the document's own;
+        // what goes in its history, null when no other file changed.
+        internal static LinkedEdit? DeletedElsewhere(SheetDocument document, SheetPage deleted, bool column, SheetCut cut, string label)
+        {
+            string? home = PathOf(document);
+            if (string.IsNullOrEmpty(home)) return null;
+
+            Func<SheetPage, string, string> DeleteIn(SheetDocument owner, string ownerPath) => (formulaPage, raw) => SheetFormula.DeleteCells(raw,
+                (file, page) => IsOn(document, deleted, home, owner, ownerPath, formulaPage, file, page), column, cut);
+
+            LinkedStep step = new LinkedStep(label);
+            step.Add(home, null, null);
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach ((string path, SheetDocument other) in new List<KeyValuePair<string, SheetDocument>>(documents))
+            {
+                seen.Add(path);
+                if (ReferenceEquals(other, document) || other.isCsv) continue;
+                if (OpenCopy.Find(path) is OpenCopy copy) RewriteOpen(in copy, other, DeleteIn(other, path), step, label);
+                else if (RewriteFormulas(other, DeleteIn(other, path))) SaveIn(step, other, path);
+            }
+
+            foreach (string file in Linked(home, vaultSheets))
+            {
+                string path = Path.GetFullPath(file);
+                if (!seen.Add(path) || !File.Exists(path)) continue;
+                if (EncryptedFile.IsEncrypted(path))
+                {
+                    RewriteOnDisk(path, other => RewriteFormulas(other, DeleteIn(other, path)));
+                    continue;
+                }
+                SheetDocument closed = SheetDocument.Load(path);
+                if (RewriteFormulas(closed, DeleteIn(closed, path))) SaveIn(step, closed, path);
+            }
+            SheetLinks.Deleted(home, deleted.name, column, cut, Linked(home, vaultNotes), step, label);
+            if (step.fileCount == 1) return null;
+
+            step.Keep();
+            calc.RecalcAll();
+            RaiseAll();
+            return new LinkedEdit(step, home);
+        }
+
+        // Rewrites a sheet its editors share, as a step of its own history.
+        private static void RewriteOpen(in OpenCopy copy, SheetDocument document, Func<SheetPage, string, string> rewrite, LinkedStep step, string label)
+        {
+            List<SheetCellEdit> edits = new List<SheetCellEdit>();
+            foreach (SheetPage page in document.pages)
+                foreach (SheetLayer layer in page.layers)
+                {
+                    List<(int, int, string?, string?)> cells = new List<(int, int, string?, string?)>();
+                    foreach ((long key, SheetCell cell) in layer.cells)
+                    {
+                        if (!SheetFormula.IsFormula(cell.raw)) continue;
+                        string rewritten = rewrite(page, cell.raw);
+                        if (rewritten != cell.raw) cells.Add((SheetDocument.RowOf(key), SheetDocument.ColumnOf(key), cell.raw, rewritten));
+                    }
+                    if (cells.Count > 0) edits.Add(new SheetCellEdit(document, page, layer, cells));
+                }
+            if (edits.Count == 0) return;
+
+            bool wasUnsaved = copy.isUnsaved;
+            byte[]? before = copy.Save(wasUnsaved);
+            using (copy.undo.Begin(label))
+            {
+                foreach (SheetCellEdit edit in edits)
+                {
+                    edit.Redo();
+                    copy.undo.Push(edit);
+                }
+                copy.undo.Push(new LinkedEdit(step, copy.path));
+            }
+            copy.MarkEdited();
+            step.Add(copy.path, before, copy.Save(wasUnsaved));
+        }
+
+        // Saves a rewritten sheet no editor has; an encrypted one's step keeps no content to put back.
+        private static void SaveIn(LinkedStep step, SheetDocument document, string path)
+        {
+            byte[]? before = document.encryption == null ? DocumentPieces.ReadBytes(path) : null;
+            document.Save(path);
+            step.Add(path, before, before == null ? null : DocumentPieces.ReadBytes(path));
         }
 
         private static bool RewritePages(SheetDocument document, Func<string?, string, string?> rename) =>
@@ -259,7 +365,8 @@ namespace ArctisAurora.Core.UI.Sheets
         }
 
         // Rekeys the file and rewrites every reference to it, loaded or on disk; a CSV renamed to a CSV renames its page too.
-        public static void Renamed(string oldPath, string newPath, IEnumerable<string> vaultSheets)
+        // follow answers for a moved file's references as in NoteLinks.Renamed.
+        public static void Renamed(string oldPath, string newPath, IEnumerable<string> vaultSheets, Func<string, string, string?>? follow = null)
         {
             oldPath = Path.GetFullPath(oldPath);
             newPath = Path.GetFullPath(newPath);
@@ -278,7 +385,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
             string NewPage(string page) => pageFollows && page.Equals(oldName, StringComparison.OrdinalIgnoreCase) ? newName : page;
             Func<string, string> RenameIn(SheetDocument owner, string ownerPath) => raw => SheetFormula.RenamePrefix(raw, (file, page) =>
-                file != null ? (Points(ownerPath, file, oldPath) ? (Renamed(file, oldPath, newPath), NewPage(page)) : null)
+                file != null && follow != null ? (follow(ownerPath, file) is string followed ? (followed, NewPage(page)) : null)
+                : file != null ? (Points(ownerPath, file, oldPath) ? (Renamed(file, oldPath, newPath), NewPage(page)) : null)
                 : ReferenceEquals(owner, moved) ? (null, NewPage(page)) : null);
 
             foreach ((string path, SheetDocument document) in documents)
@@ -367,7 +475,7 @@ namespace ArctisAurora.Core.UI.Sheets
         public static string FilePart(string? destination, string source) => (filePrefix?.Invoke(destination, source) ?? "") + FileName(source);
 
         // A file part names a path when it is the file's name or the end of its path, as vault links resolve.
-        internal static bool Names(string file, string path)
+        public static bool Names(string file, string path)
         {
             string name = file.Trim().Replace('\\', '/');
             string target = path.Replace('\\', '/');

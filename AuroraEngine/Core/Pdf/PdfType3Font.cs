@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Filing.Serialization;
+using ArctisAurora.Core.UI;
 using System.Numerics;
 using System.Text;
 
@@ -42,7 +43,7 @@ namespace ArctisAurora.Core.Pdf
         // Reads the used glyphs' outlines and writes every font object.
         public void Write()
         {
-            AuroraFont font = ReadDirectory(out float unitsPerEm);
+            AuroraFont font = ReadDirectory(path, face, out float unitsPerEm);
             for (int f = 0; f < fonts.Count; f++)
             {
                 font.textData = new AuroraFont.TextData { characterCount = fonts[f].Count, characters = fonts[f].ToArray() };
@@ -77,37 +78,66 @@ namespace ArctisAurora.Core.Pdf
         // A glyph's drawing in 1000 units per em, and its ink box; an empty glyph draws nothing.
         private static (string proc, Vector4 ink) Procedure(Glyph glyph, float advance, float unitsPerEm)
         {
-            GlyphMetrics m = glyph.regular;
-            float scale = MathF.Max(m.xMax - m.xMin, m.yMax - m.yMin);
-            if (scale <= 0f) scale = 1f;
-            float k = 1000f / unitsPerEm;
-            Vector2 At(Vector2 p) => new Vector2((p.X * scale + m.xMin) * k, (p.Y * scale + m.yMin) * k);
             string P(Vector2 p) => $"{PdfDocument.Num(p.X)} {PdfDocument.Num(p.Y)}";
 
-            StringBuilder path = new StringBuilder();
+            Outline outline = OutlineOf(glyph, 1000f / unitsPerEm);
+            Vector2[] points = outline.points;
             Vector4 ink = new Vector4(float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
-            void Grow(Vector2 p) => ink = new Vector4(MathF.Min(ink.X, p.X), MathF.Min(ink.Y, p.Y), MathF.Max(ink.Z, p.X), MathF.Max(ink.W, p.Y));
-
-            foreach (List<Edge> contour in glyph.edgeContours)
+            for (int i = 0; i < points.Length; i++)
             {
-                if (contour.Count == 0) continue;
-                Vector2 start = At(contour[0].p0);
-                Grow(start);
-                path.Append(P(start)).Append(" m\n");
-                foreach (Edge e in contour)
-                {
-                    Vector2 c0 = At(e.c0), c1 = At(e.c1), p1 = At(e.p1);
-                    Grow(c0);
-                    Grow(c1);
-                    Grow(p1);
-                    path.Append($"{P(c0)} {P(c1)} {P(p1)} c\n");
-                }
-                path.Append("h\n");
+                Vector2 p = points[i];
+                ink = new Vector4(MathF.Min(ink.X, p.X), MathF.Min(ink.Y, p.Y), MathF.Max(ink.Z, p.X), MathF.Max(ink.W, p.Y));
             }
 
+            string path = outline.ToPdf(P, '\n');
             if (path.Length == 0)
                 return ($"{PdfDocument.Num(advance)} 0 0 0 0 0 d1\n", ink);
             return ($"{PdfDocument.Num(advance)} 0 {PdfDocument.Num(ink.X)} {PdfDocument.Num(ink.Y)} {PdfDocument.Num(ink.Z)} {PdfDocument.Num(ink.W)} d1\n{path}f\n", ink);
+        }
+
+        // The outlines of a face's glyphs for some characters, in ems with y up.
+        internal static Outline[] ReadOutlines(string path, int face, char[] characters)
+        {
+            AuroraFont font = ReadDirectory(path, face, out float unitsPerEm);
+            font.textData = new AuroraFont.TextData { characterCount = characters.Length, characters = characters };
+            Glyph[] glyphs = AuroraFont.ReadFaceGlyphs(font, path);
+            Outline[] outlines = new Outline[glyphs.Length];
+            for (int i = 0; i < outlines.Length; i++) outlines[i] = OutlineOf(glyphs[i], 1f / unitsPerEm);
+            return outlines;
+        }
+
+        // A glyph's contours in font units times k.
+        private static Outline OutlineOf(Glyph glyph, float k)
+        {
+            GlyphMetrics m = glyph.regular;
+            float scale = MathF.Max(m.xMax - m.xMin, m.yMax - m.yMin);
+            if (scale <= 0f) scale = 1f;
+            Vector2 At(Vector2 p) => new Vector2((p.X * scale + m.xMin) * k, (p.Y * scale + m.yMin) * k);
+
+            int count = 0;
+            foreach (List<Edge> contour in glyph.edgeContours)
+                if (contour.Count > 0) count += 1 + contour.Count * 3;
+
+            Vector2[] points = new Vector2[count];
+            OutlineStep[] steps = new OutlineStep[count];
+            int at = 0;
+            foreach (List<Edge> contour in glyph.edgeContours)
+            {
+                if (contour.Count == 0) continue;
+                points[at] = At(contour[0].p0);
+                steps[at++] = OutlineStep.Move;
+                foreach (Edge e in contour)
+                {
+                    points[at] = At(e.c0);
+                    steps[at++] = OutlineStep.Curve;
+                    points[at] = At(e.c1);
+                    steps[at++] = OutlineStep.Curve;
+                    points[at] = At(e.p1);
+                    steps[at++] = OutlineStep.Curve;
+                }
+                steps[at - 1] |= OutlineStep.Close;
+            }
+            return new Outline(points, steps);
         }
 
         // Codes back to text; a ligature maps to its letters so search finds the word.
@@ -137,7 +167,7 @@ namespace ArctisAurora.Core.Pdf
         }
 
         // The face's table directory and units per em, read from the source file itself.
-        private AuroraFont ReadDirectory(out float unitsPerEm)
+        private static AuroraFont ReadDirectory(string path, int face, out float unitsPerEm)
         {
             using BinaryReader reader = new BinaryReader(DataFiles.Open(path));
             reader.BaseStream.Position = AssetImporter.FaceOffset(reader, face);

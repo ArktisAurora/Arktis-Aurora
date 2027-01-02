@@ -52,6 +52,8 @@
       <xs:enumeration value="FrameCap" />
       <xs:enumeration value="Idle" />
       <xs:enumeration value="Threading" />
+      <xs:enumeration value="UltraAdvanced" />
+      <xs:enumeration value="Advanced" />
       <xs:enumeration value="SettingScope" />
       <xs:enumeration value="Setting" />
       <xs:enumeration value="SettingCategory" />
@@ -83,10 +85,13 @@
       <xs:enumeration value="EffectLoop" />
       <xs:enumeration value="Effect" />
       <xs:enumeration value="Effects" />
+      <xs:enumeration value="Explanation" />
       <xs:enumeration value="GradientKind" />
       <xs:enumeration value="Stop" />
       <xs:enumeration value="Gradient" />
       <xs:enumeration value="Gradients" />
+      <xs:enumeration value="CardSide" />
+      <xs:enumeration value="HoverCard" />
       <xs:enumeration value="Template" />
       <xs:enumeration value="PaletteRole" />
       <xs:enumeration value="CornerRole" />
@@ -111,6 +116,7 @@
       <xs:enumeration value="SheetEditor" />
       <xs:enumeration value="SheetLayers" />
       <xs:enumeration value="SheetPageStrip" />
+      <xs:enumeration value="SheetPane" />
       <xs:enumeration value="SearchHits" />
       <xs:enumeration value="SearchPanel" />
       <xs:enumeration value="AppCalendar" />
@@ -123,6 +129,7 @@
       <xs:enumeration value="PlannerBoard" />
       <xs:enumeration value="PlannerEditor" />
       <xs:enumeration value="ViewSwitch" />
+      <xs:enumeration value="Figure" />
       <xs:enumeration value="LinksPanel" />
       <xs:enumeration value="LockedFile" />
       <xs:enumeration value="PropertyChoices" />
@@ -143,6 +150,9 @@
       <xs:enumeration value="MenuField" />
       <xs:enumeration value="GraphEditor" />
       <xs:enumeration value="GraphView" />
+      <xs:enumeration value="FileRow" />
+      <xs:enumeration value="FolderDrop" />
+      <xs:enumeration value="FolderList" />
       <xs:enumeration value="BarTool" />
       <xs:enumeration value="SlotMenu" />
       <xs:enumeration value="BarSlot" />
@@ -174,6 +184,7 @@
       <xs:enumeration value="Icon" />
       <xs:enumeration value="Image" />
       <xs:enumeration value="KeyCapture" />
+      <xs:enumeration value="PagePreview" />
       <xs:enumeration value="Ring" />
       <xs:enumeration value="Slider" />
       <xs:enumeration value="Switch" />

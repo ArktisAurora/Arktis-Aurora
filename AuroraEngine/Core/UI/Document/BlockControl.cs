@@ -108,6 +108,9 @@ namespace ArctisAurora.Core.UI.Document
         [A_XSDElementProperty("Underline", "UI", "Run is underlined.")]
         public bool underline { get; set; }
 
+        [A_XSDElementProperty("Script", "UI", "Run is small, below the line (Subscript) or above it (Superscript); absent is None.")]
+        public TextScript script { get; set; }
+
         [A_XSDElementProperty("HighlightHex", "UI", "Colour drawn behind the run's text; absent draws none.")]
         public string highlightHex { get; set; }
 
@@ -328,6 +331,9 @@ namespace ArctisAurora.Core.UI.Document
 
         // a code block that wraps its lines; .axml only, so Markdown code never wraps
         public bool codeWrap { get => note.codeWrap; set => note.codeWrap = value; }
+
+        // its place in the flow as the document last laid it out
+        internal int flowIndex;
 
         // set by a Paged document: code wraps at the text column whatever codeWrap says
         internal bool pagedWrap

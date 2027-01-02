@@ -39,6 +39,27 @@ namespace ArctisAurora.Core.UI.Files
         // Opens a folder without rebuilding, so a caller that is about to rebuild anyway does it once.
         protected void Expand(string path) => expanded.Add(path);
 
+        // The open folders still on disk, relative to the root.
+        public string[] OpenFolders()
+        {
+            int count = 0;
+            foreach (string path in expanded)
+                if (Directory.Exists(path)) count++;
+
+            string[] folders = new string[count];
+            int next = 0;
+            foreach (string path in expanded)
+                if (next < count && Directory.Exists(path)) folders[next++] = Path.GetRelativePath(RootPath, path);
+            return folders;
+        }
+
+        // Opens exactly these folders, relative to the root, without rebuilding.
+        public void SetOpenFolders(ReadOnlySpan<string> folders)
+        {
+            expanded.Clear();
+            for (int i = 0; i < folders.Length; i++) expanded.Add(Path.Combine(RootPath, folders[i]));
+        }
+
         // Opens the folders down to an entry, and the entry itself when it is one, highlights it and scrolls to it.
         public void Reveal(string path)
         {

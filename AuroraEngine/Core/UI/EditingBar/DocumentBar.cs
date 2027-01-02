@@ -123,7 +123,9 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Italic: return One(canStyle, style?.italic == true && !Has(SelectionMix.Italic));
                 case BarSlot.Underline: return One(canStyle, style?.underline == true && !Has(SelectionMix.Underline));
                 case BarSlot.Strikethrough: return One(canStyle, style?.strikethrough == true && !Has(SelectionMix.Strikethrough));
-                case BarSlot.MoreText: return One(canStyle, style?.code == true && !Has(SelectionMix.Code));
+                case BarSlot.MoreText:
+                    return Many(canStyle, style?.code == true && !Has(SelectionMix.Code)
+                        || style is { script: not TextScript.None } && !Has(SelectionMix.Script));
                 case BarSlot.TextColour: return Many(canStyle, false, null, BarMenus.lastColour);
                 case BarSlot.Highlight: return Many(canStyle, style?.highlightHex != null && !Has(SelectionMix.Highlight), null, BarMenus.lastHighlight);
                 case BarSlot.AlignLeft: return One(canLayOut, IsAligned(TextAlignment.Left));
@@ -180,7 +182,6 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Italic: TextInputActions.Italic(); break;
                 case BarSlot.Underline: TextInputActions.Underline(); break;
                 case BarSlot.Strikethrough: TextInputActions.Strikethrough(); break;
-                case BarSlot.MoreText: TextInputActions.InlineCode(); break;
                 case BarSlot.TextColour: editor.ApplyStyle(new StyleDelta(colorHex: BarMenus.lastColour)); break;
                 case BarSlot.Highlight: editor.ApplyStyle(new StyleDelta(highlightHex: BarMenus.lastHighlight)); break;
                 case BarSlot.AlignLeft: editor.SetAlignment(TextAlignment.Left); break;
@@ -214,7 +215,7 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         private void ChangePage(Action<PageLayout> change)
         {
-            BarMenus.EditPage(editor, change);
+            BarMenus.EditPage(editor.Page, page => editor.SetPage(page), change);
             editor.FocusCaret();
         }
 
@@ -238,6 +239,14 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Style: return BarMenus.StyleEntries(editor);
                 case BarSlot.Font: return BarMenus.FontEntries(editor);
                 case BarSlot.TextSize: return BarMenus.TextSizeEntries(editor, Has(SelectionMix.Size) ? string.Empty : sizeText);
+                case BarSlot.MoreText:
+                    return new List<ContextMenuEntry>
+                    {
+                        new ContextMenuButton("Subscript", TextInputActions.Subscript),
+                        new ContextMenuButton("Superscript", TextInputActions.Superscript),
+                        new ContextMenuLine(),
+                        new ContextMenuButton("Inline code", TextInputActions.InlineCode)
+                    };
                 case BarSlot.TextColour: return BarMenus.ColourEntries(editor);
                 case BarSlot.Highlight: return BarMenus.HighlightEntries(editor);
                 case BarSlot.Bullets: return BarMenus.BulletEntries(editor);
@@ -269,6 +278,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                     return new List<ContextMenuEntry>
                     {
                         new ContextMenuButton("Merge with the cell to the right", TextInputActions.MergeCellRight),
+                        new ContextMenuButton("Merge with the cell below", TextInputActions.MergeCellDown),
                         new ContextMenuButton("Split", TextInputActions.SplitCell)
                     };
                 case BarSlot.TableSize: return BarMenus.TableSizeEntries(editor);
@@ -277,8 +287,8 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.ObjectWrap: return BarMenus.WrapEntries(editor);
                 case BarSlot.View:
                     return editor.ViewedPage is PageLayout viewed ? BarMenus.ViewPanel(editor, viewed) : base.Menu(slot);
-                case BarSlot.Paper: return BarMenus.PaperEntries(editor);
-                case BarSlot.Margins: return BarMenus.MarginEntries(editor);
+                case BarSlot.Paper: return BarMenus.PaperEntries(() => editor.Page, page => editor.SetPage(page));
+                case BarSlot.Margins: return BarMenus.MarginEntries(() => editor.Page, page => editor.SetPage(page));
                 case BarSlot.PlannerView: return PlannerBar.NoteViews(editor);
                 case BarSlot.PlannerShow: return BarMenus.ListShowEntries(editor);
                 case BarSlot.PlannerDepth: return BarMenus.ListDepthEntries(editor);

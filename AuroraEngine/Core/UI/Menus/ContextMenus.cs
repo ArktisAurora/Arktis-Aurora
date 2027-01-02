@@ -1,6 +1,7 @@
 using ArctisAurora.Core.Diagnostics;
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Registry.Assets;
+using ArctisAurora.Core.UI.Controls;
 using ArctisAurora.EngineWork;
 using ArctisAurora.EngineWork.Registry;
 using ArctisAurora.EngineWork.Rendering;
@@ -17,6 +18,9 @@ namespace ArctisAurora.Core.UI.Menus
 
         // the control the open menu was opened on
         public static Control? target { get; private set; }
+
+        // the right-clicked button shown pressed while its menu is open
+        internal static ButtonControl? held { get; private set; }
 
         // whether any menu panel is open
         public static bool IsOpen => _open.Count > 0;
@@ -139,6 +143,38 @@ namespace ArctisAurora.Core.UI.Menus
         {
             if (control == null) return;
             Open(Collect(control), control.ContextMenuTarget(), point);
+            if (IsOpen) Hold(control);
+        }
+
+        // Holds the nearest button from the control up, unless it is disabled.
+        private static void Hold(Control control)
+        {
+            for (Control? c = control; c != null; c = c.parent as Control)
+            {
+                if (c is not ButtonControl button) continue;
+                if (!button.enabled) return;
+
+                held = button;
+                button.held = true;
+                return;
+            }
+        }
+
+        // Lets the held button go back to hovered or rest.
+        private static void Unhold()
+        {
+            if (held == null) return;
+
+            ButtonControl button = held;
+            held = null;
+            button.held = false;
+            UIEngine.ExitLeft(button);
+        }
+
+        // Drops a destroyed button without touching it.
+        internal static void Forget(Control control)
+        {
+            if (ReferenceEquals(held, control)) held = null;
         }
 
         // Opens a menu of entries on a control, at a point in its window's design space.
@@ -211,6 +247,7 @@ namespace ArctisAurora.Core.UI.Menus
             {
                 ContextMenuControl panel = _open[i];
                 _open.RemoveAt(i);
+                EndKeys(panel);
 
                 if (panel.window != null)
                 {
@@ -225,6 +262,7 @@ namespace ArctisAurora.Core.UI.Menus
             if (depth > 0) return;
             target = null;
             _origin = null;
+            Unhold();
         }
 
         // Over the origin window's tree when the panel fits inside it, in a window of its own when not.
@@ -242,6 +280,7 @@ namespace ArctisAurora.Core.UI.Menus
             Vector2 size = panel.Measure(viewport);
             HostInWindow(panel, size, viewport);
             _open.Add(panel);
+            BeginKeys(panel);
 
             int width = (int)UIScaling.ToPixels(scaleFrom, (uint)MathF.Ceiling(size.X));
             int height = (int)UIScaling.ToPixels(scaleFrom, (uint)MathF.Ceiling(size.Y));
@@ -268,6 +307,7 @@ namespace ArctisAurora.Core.UI.Menus
                 HostInWindow(panel, size, viewport);
 
             _open.Add(panel);
+            if (panel.opener == null) BeginKeys(panel);
         }
 
         private static unsafe void HostInWindow(ContextMenuControl panel, Vector2 size, Vector2 viewport)
@@ -293,9 +333,23 @@ namespace ArctisAurora.Core.UI.Menus
         // A hovered row closes the panels deeper than its own; a submenu row opens one beside it.
         internal static void Entered(ContextMenuControl panel, ContextMenuControl.Row row)
         {
-            int deeper = panel.depth + 1;
-            if (_open.Count > deeper && ReferenceEquals(_open[deeper].opener, row)) return;
+            if (panel.opener != null) BeginKeys(panel);
 
+            int deeper = panel.depth + 1;
+            if (_open.Count > deeper && ReferenceEquals(_open[deeper].opener, row))
+            {
+                CloseFrom(deeper + 1);
+                EndKeys(_open[deeper]);
+                return;
+            }
+
+            OpenSubmenu(panel, row);
+        }
+
+        // Opens a submenu row's panel beside it, in place of the panels deeper than its own.
+        private static void OpenSubmenu(ContextMenuControl panel, ContextMenuControl.Row row)
+        {
+            int deeper = panel.depth + 1;
             CloseFrom(deeper);
             if (row.entry is not ContextMenuSubmenu submenu) return;
             List<ContextMenuEntry> entries = EntriesOf(submenu);
@@ -306,6 +360,38 @@ namespace ArctisAurora.Core.UI.Menus
             Vector2 at = panel.position + new Vector2(r.x + r.width - p.x, r.y - p.y - panel.padding.top);
 
             Host(new ContextMenuControl(entries, deeper) { position = at, opener = row });
+        }
+
+        // Puts the keys in a submenu row's panel, opening it when it is not.
+        internal static void EnterSubmenu(ContextMenuControl.Row row)
+        {
+            ContextMenuControl panel = (ContextMenuControl)row.parent;
+            int deeper = panel.depth + 1;
+            if (_open.Count <= deeper || !ReferenceEquals(_open[deeper].opener, row)) OpenSubmenu(panel, row);
+            if (_open.Count > deeper) BeginKeys(_open[deeper]);
+        }
+
+        // Lets keys walk a panel's rows, from its first.
+        private static void BeginKeys(ContextMenuControl panel)
+        {
+            if (!panel.isWalked || panel.walker != null) return;
+
+            KeyWalker walker = KeyWalker.Begin(panel);
+            panel.walker = walker;
+            walker.onMoved = () =>
+            {
+                int deeper = panel.depth + 1;
+                if (_open.Count > deeper && !ReferenceEquals(_open[deeper].opener, walker.current)) CloseFrom(deeper);
+            };
+            walker.onRight = () => { if (walker.current is ContextMenuControl.Row { entry: ContextMenuSubmenu } row) EnterSubmenu(row); };
+            walker.onLeft = () => { if (panel.opener != null) CloseFrom(panel.depth); };
+            walker.onCancel = () => CloseFrom(NestedFrom(panel));
+        }
+
+        private static void EndKeys(ContextMenuControl panel)
+        {
+            panel.walker?.End();
+            panel.walker = null;
         }
 
         // A clicked button row runs its action, then closes the menu, or only the list opened from inside a panel.

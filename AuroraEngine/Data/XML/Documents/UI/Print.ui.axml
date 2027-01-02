@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PrintWindow: the page as it prints, the printer's choices and the page's settings. Every setting is a name 88 wide and a
+	 box 152 by 28. SheetRows is for a sheet, PageRows for a file whose page can be set here. -->
+<WindowRoot Width="900" Height="680" WindowingMode="WindowSize" Autoscaling="false" ScalingAxis="Vertical">
+	<WindowFrame Role="Surface">
+	<StackPanel Orientation="Vertical">
+		<TitleBar Orientation="Horizontal" Height="32">
+			<Label Name="PrintWindow.Title" FontSize="14" Width="600" Height="32" HorizontalPos="0" Margin="0,0,0,12" MaxLines="1" Role="MutedInk"/>
+			<Panel WidthStar="1" Height="32"/>
+			<Button Width="46" Height="32" Alpha="0" PlaysParts="true" onRelease="Window.Close">
+				<Overlay Width="46" Height="32" HitTestable="false">
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Line" Alpha="0" HoverClip="tab-show"/>
+					<Panel Width="16" Height="16" Rotation="45" CornerRadius="3" Role="Ink" Alpha="0" PressClip="close-darken"/>
+					<Overlay Width="14.709677" Height="14.709677" HorizontalAlignment="Center" VerticalAlignment="Center" HoverClip="close-grow" PressClip="close-shrink">
+						<Icon Icon="close" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+					</Overlay>
+				</Overlay>
+			</Button>
+		</TitleBar>
+
+		<StackPanel Orientation="Horizontal" HeightStar="1">
+			<StackPanel Orientation="Vertical" WidthStar="1" Role="Chrome" EdgeThickness="0,1,0,0" EdgeRole="Line">
+				<StackPanel Orientation="Vertical" HeightStar="1" Alpha="0" Padding="16">
+					<PagePreview Name="PrintWindow.Preview" HeightStar="1" HorizontalAlignment="Stretch" Role="Clear"/>
+				</StackPanel>
+				<Panel Height="1" Role="Line"/>
+				<Panel Height="52" HorizontalAlignment="Stretch" Alpha="0">
+					<StackPanel Orientation="Horizontal" Alpha="0" Spacing="12">
+						<Button Width="28" Height="28" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Explanation="Previous page" onRelease="Print.PreviousPage">
+							<Icon Width="14" Height="14" Icon="chevron-left-outline" HitTestable="false"/>
+						</Button>
+						<Label Name="PrintWindow.Count" FontSize="13" Width="72" Height="28" Role="Ink"/>
+						<Button Width="28" Height="28" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" Explanation="Next page" onRelease="Print.NextPage">
+							<Icon Width="14" Height="14" Icon="chevron-right-outline" HitTestable="false"/>
+						</Button>
+					</StackPanel>
+				</Panel>
+			</StackPanel>
+
+			<StackPanel Name="PrintWindow.Options" Orientation="Vertical" Width="264" Alpha="0">
+				<StackPanel Orientation="Vertical" HeightStar="1" Alpha="0" Padding="12" Spacing="8">
+					<Label Text="Printer" FontSize="13" Height="16" HorizontalPos="0" Role="Ink"/>
+					<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="Printer" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<Dropdown Name="PrintWindow.Printer" AlignStart="true" Width="152" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					</StackPanel>
+					<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="Copies" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<TextBox Name="PrintWindow.Copies" Text="1" Hint="1" Width="152" Height="28" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					</StackPanel>
+					<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="Pages" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<TextBox Name="PrintWindow.Pages" Hint="All, or 1-3, 5" Width="152" Height="28" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					</StackPanel>
+					<StackPanel Name="PrintWindow.ProblemRow" Orientation="Horizontal" Alpha="0" Height="16" Hidden="true">
+						<Panel Width="88" Height="16" Alpha="0" HitTestable="false"/>
+						<Label Name="PrintWindow.Problem" FontSize="13" Width="152" Height="16" HorizontalPos="0" Role="Danger"/>
+					</StackPanel>
+					<StackPanel Name="PrintWindow.ColourRow" Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="Colour" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<Dropdown Name="PrintWindow.Colour" Options="Colour,Black and white" Selected="Colour" AlignStart="true" Width="152" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					</StackPanel>
+					<StackPanel Name="PrintWindow.SidesRow" Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="Sides" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<Dropdown Name="PrintWindow.Sides" Options="One side,Both sides" Selected="One side" AlignStart="true" Width="152" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+					</StackPanel>
+					<StackPanel Name="PrintWindow.DriverRow" Orientation="Horizontal" Alpha="0" Height="28">
+						<Label Text="More" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+						<Button Width="152" Height="28" Padding="8,0" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" onRelease="Print.DriverSettings">
+							<Label Text="Printer settings..." FontSize="13" HorizontalPos="0" Role="Ink"/>
+						</Button>
+					</StackPanel>
+
+					<StackPanel Name="PrintWindow.PageRows" Orientation="Vertical" Alpha="0" Spacing="8">
+						<Panel Height="1" Role="Line"/>
+						<Label Text="Page" FontSize="13" Height="16" HorizontalPos="0" Role="Ink"/>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Paper" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<Dropdown Name="PrintWindow.Paper" AlignStart="true" Width="152" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Direction" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<Button Name="PrintWindow.Portrait" Width="76" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" onRelease="Print.Portrait">
+								<Overlay Width="76" Height="28" HitTestable="false">
+									<Label Text="Portrait" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Ink"/>
+									<Panel Name="PrintWindow.PortraitMark" Height="2" HorizontalAlignment="Stretch" VerticalPos="1" Role="Accent"/>
+								</Overlay>
+							</Button>
+							<Button Name="PrintWindow.Landscape" Width="76" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" onRelease="Print.Landscape">
+								<Overlay Width="76" Height="28" HitTestable="false">
+									<Label Text="Landscape" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Role="Ink"/>
+									<Panel Name="PrintWindow.LandscapeMark" Height="2" HorizontalAlignment="Stretch" VerticalPos="1" Role="Accent"/>
+								</Overlay>
+							</Button>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Margins" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<Dropdown Name="PrintWindow.Margins" AlignStart="true" Width="152" Height="28" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+						</StackPanel>
+					</StackPanel>
+					<StackPanel Name="PrintWindow.SheetRows" Orientation="Vertical" Alpha="0" Spacing="8">
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Scale" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<TextBox Name="PrintWindow.Scale" Hint="To fit" Width="152" Height="28" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Pages wide" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<TextBox Name="PrintWindow.Wide" Hint="Any" Width="152" Height="28" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Pages tall" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<TextBox Name="PrintWindow.Tall" Hint="Any" Width="152" Height="28" FontSize="13" Padding="8,0" Role="Field" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"/>
+						</StackPanel>
+						<StackPanel Orientation="Horizontal" Alpha="0" Height="28">
+							<Label Text="Grid lines" FontSize="13" Width="88" Height="28" HorizontalPos="0" Role="MutedInk"/>
+							<CheckBox Name="PrintWindow.GridLines" Role="Field" EdgeRole="Line" EdgeThickness="1" VerticalAlignment="Center"/>
+						</StackPanel>
+					</StackPanel>
+				</StackPanel>
+				<Panel Height="1" Role="Line"/>
+				<StackPanel Orientation="Horizontal" Alpha="0" Height="52" Padding="12" Spacing="8">
+					<Button WidthStar="1" Height="28" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1" onRelease="Window.Close">
+						<Label Text="Cancel" FontSize="13" Role="Ink"/>
+					</Button>
+					<Button Name="PrintWindow.Print" WidthStar="1" Height="28" Role="Accent" CornerRole="Control" onRelease="Print.Send">
+						<Label Text="Print" FontSize="13" Role="Ink"/>
+					</Button>
+				</StackPanel>
+			</StackPanel>
+		</StackPanel>
+	</StackPanel>
+	</WindowFrame>
+</WindowRoot>

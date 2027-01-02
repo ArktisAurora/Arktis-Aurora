@@ -90,6 +90,29 @@ namespace Arctis.Imaging.Tests
                 Assert.Equal(data, Inflate(Chunked(Compress(data, level), 1 << 16), data.Length));
         }
 
+        [Theory]
+        [InlineData(CompressionLevel.NoCompression)]
+        [InlineData(CompressionLevel.Fastest)]
+        [InlineData(CompressionLevel.Optimal)]
+        [InlineData(CompressionLevel.SmallestSize)]
+        public void InflatesBareDeflate(CompressionLevel level)
+        {
+            byte[][] inputs = { Random(70000, 1), Text(90000, 2), Runs(120000, 3), new byte[] { 42 } };
+            foreach (byte[] data in inputs)
+            {
+                MemoryStream packed = new MemoryStream();
+                using (DeflateStream deflate = new DeflateStream(packed, level, true))
+                    deflate.Write(data);
+                byte[] raw = packed.ToArray();
+
+                byte[] output = new byte[data.Length];
+                Inflater.InflateRaw(raw, output);
+                Assert.Equal(data, output);
+                Assert.Throws<ImageFormatException>(() => Inflater.InflateRaw(raw.AsSpan(0, raw.Length - 1), new byte[data.Length]));
+                Assert.Throws<ImageFormatException>(() => Inflater.InflateRaw(raw, new byte[data.Length + 1]));
+            }
+        }
+
         [Fact]
         public void DecodesTheEmptyStream()
         {

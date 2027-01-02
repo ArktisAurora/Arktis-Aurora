@@ -31,16 +31,37 @@ namespace ArctisAurora.Core.UI.Document
             return true;
         }
 
-        // toNew puts the caret in the new row's first cell, as Tab past the last cell does.
+        // Below a merged cell is under all of its rows; a merged cell the row falls inside reaches over it. toNew puts
+        // the caret in the new row's first cell, as Tab past the last cell does.
         internal bool InsertTableRow(bool below, bool toNew = false) => ChangeTable((xml, row, column) =>
         {
             List<XElement> rows = Named(xml, "Row");
-            XElement added = new XElement(rows[row].Name,
-                Enumerable.Range(0, Named(xml, "Column").Count).Select(_ => new XElement(xml.Name.Namespace + "Cell")));
-            if (below) rows[row].AddAfterSelf(added);
-            else rows[row].AddBeforeSelf(added);
+            XName cellName = xml.Name.Namespace + "Cell";
+            int at = below ? row + RowSpan(rows, row, column) : row;
+            XElement added = new XElement(rows[row].Name);
+            if (at == rows.Count)
+            {
+                int columns = Named(xml, "Column").Count;
+                for (int c = 0; c < columns; c++) added.Add(new XElement(cellName));
+                rows[^1].AddAfterSelf(added);
+            }
+            else
+            {
+                foreach (XElement cell in Named(rows[at], "Cell"))
+                {
+                    if (Continues(cell))
+                    {
+                        XElement covered = new XElement(cellName);
+                        Continue(covered, Span(cell));
+                        added.Add(covered);
+                        continue;
+                    }
+                    for (int c = 0; c < Span(cell); c++) added.Add(new XElement(cellName));
+                }
+                rows[at].AddBeforeSelf(added);
+            }
 
-            if (toNew) return (below ? row + 1 : row, 0, false);
+            if (toNew) return (at, 0, false);
             return (below ? row : row + 1, column, true);
         });
 
@@ -68,7 +89,7 @@ namespace ArctisAurora.Core.UI.Document
             return (row, right ? column : column + 1, true);
         });
 
-        // The last row deletes the table.
+        // A merged cell that starts in the row moves down to the next; the last row deletes the table.
         internal bool DeleteTableRow()
         {
             if (CaretTable() is { RowCount: 1 }) return DeleteTable();
@@ -76,6 +97,16 @@ namespace ArctisAurora.Core.UI.Document
             return ChangeTable((xml, row, column) =>
             {
                 List<XElement> rows = Named(xml, "Row");
+                if (row + 1 < rows.Count)
+                {
+                    int start = 0;
+                    foreach (XElement cell in Named(rows[row], "Cell"))
+                    {
+                        XElement under = Covering(rows[row + 1], start).cell;
+                        if (!Continues(cell) && Continues(under)) under.ReplaceWith(new XElement(cell));
+                        start += Span(cell);
+                    }
+                }
                 rows[row].Remove();
                 return (Math.Min(row, rows.Count - 2), column, false);
             });
@@ -100,20 +131,55 @@ namespace ArctisAurora.Core.UI.Document
             });
         }
 
-        // The next cell's blocks join the caret's, an empty side dropped; refused on a row's last cell.
+        // The next cell's blocks join the caret's, an empty side dropped; refused on a row's last cell, and beside a cell
+        // over other rows.
         internal bool MergeTableCellRight()
         {
-            if (caretBlock?.parent is not StackPanelControl caretCell || caretCell.parent is not TableControl table
-                || caretCell.gridColumn + table.ColumnSpan(caretCell) >= table.widths.Length) return false;
+            if (caretBlock?.parent is not StackPanelControl caretCell || caretCell.parent is not TableControl table) return false;
+
+            int nextColumn = caretCell.gridColumn + table.ColumnSpan(caretCell);
+            if (nextColumn >= table.widths.Length) return false;
+
+            StackPanelControl beside = table.CellAt(caretCell.gridRow, nextColumn);
+            int rowSpan = table.RowSpan(caretCell);
+            if (beside.gridRow != caretCell.gridRow || table.RowSpan(beside) != rowSpan) return false;
 
             return ChangeTable((xml, row, column) =>
             {
-                XElement cell = Covering(Named(xml, "Row")[row], column).cell;
-                XElement next = cell.ElementsAfterSelf().First();
-                if (EmptyCell(cell)) cell.RemoveNodes();
-                if (!EmptyCell(next) || !cell.HasElements) cell.Add(next.Elements());
-                SetSpan(cell, Span(cell) + Span(next));
-                next.Remove();
+                List<XElement> rows = Named(xml, "Row");
+                for (int r = row; r < row + rowSpan; r++)
+                {
+                    XElement cell = Covering(rows[r], column).cell;
+                    XElement next = cell.ElementsAfterSelf().First();
+                    if (r == row) TakeBlocks(cell, next);
+                    SetSpan(cell, Span(cell) + Span(next));
+                    next.Remove();
+                }
+                return (row, column, true);
+            });
+        }
+
+        // The blocks of the cell below join the caret's, an empty side dropped; refused in the last row, and above a cell
+        // over other columns.
+        internal bool MergeTableCellDown()
+        {
+            if (caretBlock?.parent is not StackPanelControl caretCell || caretCell.parent is not TableControl table) return false;
+
+            int nextRow = caretCell.gridRow + table.RowSpan(caretCell);
+            if (nextRow >= table.RowCount) return false;
+
+            StackPanelControl under = table.CellAt(nextRow, caretCell.gridColumn);
+            if (under.gridColumn != caretCell.gridColumn || table.ColumnSpan(under) != table.ColumnSpan(caretCell)) return false;
+
+            return ChangeTable((xml, row, column) =>
+            {
+                List<XElement> rows = Named(xml, "Row");
+                XElement cell = Covering(rows[row], column).cell;
+                XElement next = Covering(rows[nextRow], column).cell;
+                TakeBlocks(cell, next);
+                MoveRuleBelow(next, cell);
+                next.RemoveAll();
+                Continue(next, Span(cell));
                 return (row, column, true);
             });
         }
@@ -140,23 +206,40 @@ namespace ArctisAurora.Core.UI.Document
         internal bool SplitTableCell()
         {
             if (caretBlock?.parent is not StackPanelControl caretCell || caretCell.parent is not TableControl table
-                || table.ColumnSpan(caretCell) == 1) return false;
+                || table.ColumnSpan(caretCell) == 1 && table.RowSpan(caretCell) == 1) return false;
 
+            int rowSpan = table.RowSpan(caretCell);
             return ChangeTable((xml, row, column) =>
             {
-                XElement cell = Covering(Named(xml, "Row")[row], column).cell;
-                for (int i = 1; i < Span(cell); i++)
-                    cell.AddAfterSelf(new XElement(cell.Name, cell.Attributes().Where(a => a.Name.LocalName.StartsWith("Rule")).Select(a => new XAttribute(a))));
-                XElement last = cell.ElementsAfterSelf().ElementAt(Span(cell) - 2);
-                foreach (string name in new[] { "TrimAbove", "TrimBelow" })
-                    if (Enum.TryParse((string?)cell.Attribute(name), out RuleTrim trim))
-                    {
-                        if ((trim & RuleTrim.Right) != 0) last.SetAttributeValue(name, "Right");
-                        cell.SetAttributeValue(name, (trim & RuleTrim.Left) != 0 ? "Left" : null);
-                    }
-                SetSpan(cell, 1);
+                List<XElement> rows = Named(xml, "Row");
+                XElement top = Covering(rows[row], column).cell;
+                for (int r = row + 1; r < row + rowSpan; r++)
+                {
+                    XElement freed = Covering(rows[r], column).cell;
+                    freed.SetAttributeValue("Continues", null);
+                    if (r == row + rowSpan - 1) MoveRuleBelow(top, freed);
+                }
+                for (int r = row; r < row + rowSpan; r++)
+                    SplitColumns(Covering(rows[r], column).cell);
                 return (row, column, true);
             });
+        }
+
+        // A cell over several columns as single cells, its rules along all of them.
+        private static void SplitColumns(XElement cell)
+        {
+            if (Span(cell) == 1) return;
+
+            for (int i = 1; i < Span(cell); i++)
+                cell.AddAfterSelf(new XElement(cell.Name, cell.Attributes().Where(a => a.Name.LocalName.StartsWith("Rule")).Select(a => new XAttribute(a))));
+            XElement last = cell.ElementsAfterSelf().ElementAt(Span(cell) - 2);
+            foreach (string name in new[] { "TrimAbove", "TrimBelow" })
+                if (Enum.TryParse((string?)cell.Attribute(name), out RuleTrim trim))
+                {
+                    if ((trim & RuleTrim.Right) != 0) last.SetAttributeValue(name, "Right");
+                    cell.SetAttributeValue(name, (trim & RuleTrim.Left) != 0 ? "Left" : null);
+                }
+            SetSpan(cell, 1);
         }
 
         // Refused when the note would be left with no paragraph to hold the caret.
@@ -275,6 +358,7 @@ namespace ArctisAurora.Core.UI.Document
                     contents.Rebuild(document.Blocks());
                     added = contents;
                 }
+                else if (node is NoteFigure figure) added = new FigureControl(figure);
                 else
                 {
                     BlockControl block = new BlockControl((NoteBlock)node);
@@ -300,6 +384,7 @@ namespace ArctisAurora.Core.UI.Document
             BlockControl block => block.note,
             SealedControl locked => locked.note,
             TocControl contents => contents.note,
+            FigureControl figure => figure.note,
             _ => TableIn(child)?.model
         };
 
@@ -314,6 +399,7 @@ namespace ArctisAurora.Core.UI.Document
                 if (child is BlockControl block && block.note == node) return block;
                 if (child is SealedControl locked && locked.note == node) return locked;
                 if (child is TocControl contents && contents.note == node) return contents;
+                if (child is FigureControl figure && figure.note == node) return figure;
                 if (TableIn(child) is TableControl table && table.model == node) return table;
             }
 
@@ -343,6 +429,40 @@ namespace ArctisAurora.Core.UI.Document
             && !cell.Descendants().Any(e => e.Name.LocalName == "Run" && e.Attributes().Any(a => a.Value.Length > 0));
 
         private static void SetSpan(XElement cell, int span) => cell.SetAttributeValue("ColumnSpan", span > 1 ? span : (object?)null);
+
+        // Whether a cell is covered by the one above it.
+        private static bool Continues(XElement cell) => (bool?)cell.Attribute("Continues") ?? false;
+
+        private static void Continue(XElement cell, int span)
+        {
+            SetSpan(cell, span);
+            cell.SetAttributeValue("Continues", "true");
+        }
+
+        // Rows the cell at a place covers, from that row down.
+        private static int RowSpan(List<XElement> rows, int row, int column)
+        {
+            int next = row + 1;
+            while (next < rows.Count && Continues(Covering(rows[next], column).cell)) next++;
+            return next - row;
+        }
+
+        // Puts a cell's blocks after another's, an empty side dropped.
+        private static void TakeBlocks(XElement cell, XElement from)
+        {
+            if (EmptyCell(cell)) cell.RemoveNodes();
+            if (!EmptyCell(from) || !cell.HasElements) cell.Add(from.Elements());
+        }
+
+        // Hands the rule along a cell's foot to another, in place of the one it had.
+        private static void MoveRuleBelow(XElement from, XElement to)
+        {
+            foreach (string name in new[] { "RuleBelow", "TrimBelow" })
+            {
+                to.SetAttributeValue(name, (string?)from.Attribute(name));
+                from.SetAttributeValue(name, null);
+            }
+        }
         #endregion
     }
 }

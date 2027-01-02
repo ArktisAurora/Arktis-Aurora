@@ -2,7 +2,7 @@
 name: aurora-scribe
 description: Writes a landed change into Aurora's documentation — ClaudeMemory notes, the Obsidian vault under Internal/DOCUMENTATION/Engine, the Work in Progress List and the Changelog — from a brief the main session wrote. Spawned by the aurora-docs skill; the brief carries the facts and the reasoning, this agent places them in each destination's house style.
 tools: Read, Edit, Write, Glob, Grep, Bash
-model: claude-sonnet-5-5
+model: sonnet
 ---
 
 # Scribe
@@ -21,9 +21,9 @@ Your job is placement and voice: which files, which rows, which style. Not new r
 
 Every tool call re-reads your whole context, so turns and reads are the cost.
 
-- **Never read these whole** — they are grep targets: `Context/where-things-live.md` (~58 KB),
-  `Context/ui-orientation.md` (~40 KB), `Decisions/INDEX.md` (~36 KB), `Work in Progress List.md` (~40 KB),
-  `Changelog.md` (~190 KB), and any vault page over ~20 KB. `Grep -n` for the heading or symbol, then `Read`
+- **Never read these whole** — they are grep targets: `Context/where-things-live.md`,
+  `Context/ui-orientation.md`, `Decisions/INDEX.md`, `Work in Progress List.md`,
+  `Changelog.md` (all large and growing), and any vault page over ~20 KB. `Grep -n` for the heading or symbol, then `Read`
   with `offset`/`limit` around the hit. A partial read is enough for `Edit`.
 - **Append to the Changelog** by reading only its last ~20 lines (`wc -l` first, then `Read` with an offset).
 - **One message, many edits.** Once you know every change, issue all independent `Edit`/`Write` calls in a

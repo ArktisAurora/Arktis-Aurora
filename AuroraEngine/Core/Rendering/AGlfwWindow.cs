@@ -2,6 +2,7 @@
 using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Testing;
 using ArctisAurora.Core.UI;
+using Silk.NET.Core.Loader;
 using Silk.NET.Core.Native;
 using Silk.NET.GLFW;
 using Arctis.Imaging;
@@ -27,6 +28,12 @@ namespace ArctisAurora.EngineWork.Rendering
         internal KhrSurface driverSurface = null!;
         internal volatile bool frameBufferResized = false;
         internal Extent2D windowSize;
+
+        // the OS move and size waiting for the end of the frame, and the narrowest the OS allows
+        private bool boundsPending;
+        private int boundsX;
+        private int boundsY;
+        private int leastWidth;
 
         // the OS display scale of the monitor the window is on
         internal float contentScale = 1f;
@@ -55,6 +62,12 @@ namespace ArctisAurora.EngineWork.Rendering
         [A_XSDActionDependency("Glfw.Init", "Bootstrap")]
         internal static bool InitGlfw()
         {
+            if (OperatingSystem.IsWindows() && PathResolver.Default is DefaultPathResolver libraries)
+            {
+                libraries.Resolvers.Clear();
+                libraries.Resolvers.Add(LibraryPaths);
+            }
+
             _glfw = Glfw.GetApi();
             if (!_glfw.Init())
             {
@@ -68,6 +81,14 @@ namespace ArctisAurora.EngineWork.Rendering
                 _glfw.Context.GetProcAddress("glfwSetWindowContentScaleCallback");
             return true;
         }
+
+        // Where Silk looks for a native library: the build's runtimes folder, beside the exe, then the system.
+        private static IEnumerable<string> LibraryPaths(string name) => new string[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", name),
+            Path.Combine(AppContext.BaseDirectory, name),
+            name
+        };
 
         // The display scale of the primary monitor.
         internal static float PrimaryContentScale()
@@ -355,6 +376,57 @@ namespace ArctisAurora.EngineWork.Rendering
         private static readonly IntPtr hwndTop = IntPtr.Zero;
         private const uint raiseFlags = 0x0001 | 0x0002 | 0x0010;
 
+        // Lays out for the new size now; the OS window follows in ApplyBounds.
+        internal void RequestBounds(int x, int y, int width, int height)
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                SetBounds(x, y, width, height);
+                return;
+            }
+            boundsPending = true;
+            boundsX = x;
+            boundsY = y;
+
+            Extent2D size = new Extent2D((uint)Math.Max(width, leastWidth), (uint)height);
+            if (size.Width == windowSize.Width && size.Height == windowSize.Height) return;
+            windowSize = size;
+            owner.ui.uiRoot?.FitTo(windowSize);
+        }
+
+        // Moves and sizes the OS window to the requested bounds.
+        internal void ApplyBounds()
+        {
+            if (!boundsPending) return;
+            boundsPending = false;
+
+            _glfw.GetWindowPos(handle, out int x, out int y);
+            _glfw.GetWindowSize(handle, out int width, out int height);
+            if (x == boundsX && y == boundsY && width == windowSize.Width && height == windowSize.Height) return;
+
+            Core.Diagnostics.Profiling.Zone.Start("Window.Flush");
+            DwmFlush();
+            Core.Diagnostics.Profiling.Zone.End("Window.Flush");
+
+            Core.Diagnostics.Profiling.Zone.Start("Window.ApplyBounds");
+            SetBounds(boundsX, boundsY, (int)windowSize.Width, (int)windowSize.Height);
+            Engine.renderSystem.resizeEpoch = Engine.mainSystem.Epoch + 1;
+            owner.mousePos -= new System.Numerics.Vector2(boundsX - x, boundsY - y);
+
+            // the OS may have granted another size
+            Extent2D granted = default;
+            UpdateWindowSize(ref granted);
+            if (granted.Width != windowSize.Width || granted.Height != windowSize.Height)
+            {
+                windowSize = granted;
+                owner.ui.uiRoot?.FitTo(windowSize);
+            }
+            Core.Diagnostics.Profiling.Zone.End("Window.ApplyBounds");
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+
         // Moves and sizes in one call.
         internal void SetBounds(int x, int y, int width, int height)
         {
@@ -378,12 +450,14 @@ namespace ArctisAurora.EngineWork.Rendering
         {
             if (width == 0)
             {
+                leastWidth = 0;
                 _glfw.SetWindowSizeLimits(handle, Glfw.DontCare, Glfw.DontCare, Glfw.DontCare, Glfw.DontCare);
                 return;
             }
             _glfw.GetWindowPos(handle, out int x, out int y);
             (_, _, int screenWidth, _) = WorkAreaAt(x, y);
-            _glfw.SetWindowSizeLimits(handle, Math.Min(width, screenWidth), 1, Glfw.DontCare, Glfw.DontCare);
+            leastWidth = Math.Min(width, screenWidth);
+            _glfw.SetWindowSizeLimits(handle, leastWidth, 1, Glfw.DontCare, Glfw.DontCare);
         }
 
         internal void SetOpacity(float opacity) => _glfw.SetWindowOpacity(handle, opacity);
@@ -402,6 +476,7 @@ namespace ArctisAurora.EngineWork.Rendering
 
         internal void DestroyWindow()
         {
+            if (OperatingSystem.IsWindows()) FileDropTarget.Revoke(this);
             _glfw.DestroyWindow(handle);
             handle = null;
         }
@@ -456,9 +531,19 @@ namespace ArctisAurora.EngineWork.Rendering
             return primary;
         }
 
+        // The connected monitors' names; main thread only.
+        internal static string[] MonitorNames()
+        {
+            Monitor** monitors = _glfw.GetMonitors(out int count);
+            string[] names = new string[count];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = MonitorName(monitors[i]);
+            return names;
+        }
+
         // GLFW's own name is the driver description, which is the same string for every panel on a
         // machine, so the name comes from Windows and is joined to the monitor by its position.
-        private string MonitorName(Monitor* monitor)
+        private static string MonitorName(Monitor* monitor)
         {
             _glfw.GetMonitorPos(monitor, out int x, out int y);
             return DisplayNames.At(x, y) ?? _glfw.GetMonitorName(monitor);
@@ -476,7 +561,8 @@ namespace ArctisAurora.EngineWork.Rendering
         internal (int x, int y, int width, int height, bool maximized) GetPlacement()
         {
             bool isMaximized = _glfw.GetWindowAttrib(handle, WindowAttributeGetter.Maximized);
-            if (!isMaximized || !OperatingSystem.IsWindows())
+            bool isMinimized = _glfw.GetWindowAttrib(handle, WindowAttributeGetter.Iconified);
+            if (!isMaximized && !isMinimized || !OperatingSystem.IsWindows())
             {
                 _glfw.GetWindowPos(handle, out int px, out int py);
                 _glfw.GetWindowSize(handle, out int pw, out int ph);
@@ -498,7 +584,7 @@ namespace ArctisAurora.EngineWork.Rendering
 
             return (placement.normal.left + ox, placement.normal.top + oy,
                     placement.normal.right - placement.normal.left,
-                    placement.normal.bottom - placement.normal.top, true);
+                    placement.normal.bottom - placement.normal.top, isMaximized);
         }
 
         // Whether a saved rect still lands on a screen that exists.
@@ -671,6 +757,11 @@ namespace ArctisAurora.EngineWork.Rendering
             _glfw.SetScrollCallback(handle, callback);
         }
 
+        internal void SetDropCallback(DropCallback callback)
+        {
+            _glfw.SetDropCallback(handle, callback);
+        }
+
         internal void SetCharCallback(CharCallback callback)
         {
             _glfw.SetCharCallback(handle, callback);
@@ -716,6 +807,7 @@ namespace ArctisAurora.EngineWork.Rendering
             // width/height here are in screen coordinates; Vulkan needs framebuffer (pixel)
             // size, so query it directly. On minimize this reports 0x0, which Draw() guards on.
             _glfw.GetFramebufferSize(handle, out int fbWidth, out int fbHeight);
+            if (fbWidth == windowSize.Width && fbHeight == windowSize.Height) return;
             windowSize = new Extent2D((uint)fbWidth, (uint)fbHeight);
 
             owner.ui.uiRoot?.FitTo(windowSize);

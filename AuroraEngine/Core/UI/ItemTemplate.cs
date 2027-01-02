@@ -126,7 +126,7 @@ namespace ArctisAurora.Core.UI
             if (parts.Count == 0) throw new Exception("A <Template> is empty.");
 
             steps.Add(parts[0]);
-            Build = Expression.Lambda<Func<Control[], int, Control>>(Expression.Block(typeof(Control), parts, steps), bound, first).Compile();
+            Build = Expression.Lambda<Func<Control[], int, Control>>(Expression.Block(typeof(Control), parts, steps), bound, first).Compile(preferInterpretation: true);
         }
 
         #region ---- reading ----
@@ -143,7 +143,7 @@ namespace ArctisAurora.Core.UI
             reader.AddInside(element, root, parts, steps);
             if (reader.BoundCount > 0) throw new Exception($"Bind on a part of <{element.Name.LocalName}> is outside a <Template>.");
 
-            return Expression.Lambda<Action<Control>>(Expression.Block(typeof(void), parts, steps), control).Compile();
+            return Expression.Lambda<Action<Control>>(Expression.Block(typeof(void), parts, steps), control).Compile(preferInterpretation: true);
         }
 
         // Adds the steps that make an element, put it in its owner and make what is inside it.

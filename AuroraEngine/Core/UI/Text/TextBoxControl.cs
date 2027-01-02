@@ -126,6 +126,17 @@ namespace ArctisAurora.Core.UI.Text
             }
         }
 
+        [A_XSDElementProperty("FontName", "UI", "Font family, as named in the asset manifest.")]
+        public string fontName
+        {
+            get => line.fontName;
+            set
+            {
+                line.fontName = value;
+                if (hintLine != null) hintLine.fontName = value;
+            }
+        }
+
         [A_XSDElementProperty("FontSize", "UI", "Font size in pixels.")]
         public int fontSize
         {
@@ -186,6 +197,15 @@ namespace ArctisAurora.Core.UI.Text
         // A box is its three parts; nothing is authored inside it.
         public override void AddChild(Entity entity) =>
             throw new Exception("TextBoxControl takes no children.");
+
+        protected internal override bool takesKeys => true;
+
+        // Starts typing in it.
+        protected internal override void TakeByKey()
+        {
+            UIEngine.SetActiveControl(this);
+            Focus();
+        }
 
         public void Focus()
         {

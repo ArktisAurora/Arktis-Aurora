@@ -46,6 +46,7 @@ namespace ArctisAurora.EngineWork.Rendering
         internal static Vk vk = Vk.GetApi();
         internal static Instance instance;
         internal static PhysicalDevice gpu;
+        internal static string[] deviceNames = Array.Empty<string>();    // every device that can run the renderer
         internal static Device logicalDevice;
 
         // commands
@@ -569,6 +570,8 @@ namespace ArctisAurora.EngineWork.Rendering
             bool matched = false;
             int chosen = -1;
             string reasons = "";
+            string[] usable = new string[devices.Length];
+            int usableCount = 0;
             for (int i = 0; i < devices.Length; i++)
             {
                 string name = DeviceName(devices[i]);
@@ -579,12 +582,13 @@ namespace ArctisAurora.EngineWork.Rendering
                     Log.Info($"skipping {name} — no {missing}.");
                     continue;
                 }
+                usable[usableCount++] = name;
                 if (chosen < 0) chosen = i;
-                if (!hasPreferred || !name.Contains(preferred, StringComparison.OrdinalIgnoreCase)) continue;
+                if (matched || !hasPreferred || !name.Contains(preferred, StringComparison.OrdinalIgnoreCase)) continue;
                 chosen = i;
                 matched = true;
-                break;
             }
+            deviceNames = usable.AsSpan(0, usableCount).ToArray();
             if (chosen < 0)
                 throw new Exception($"No GPU can run the renderer (Vulkan 1.3 with dynamic rendering — NVIDIA Maxwell, AMD Polaris, Intel Skylake or newer):{reasons}");
 
@@ -1102,6 +1106,12 @@ namespace ArctisAurora.EngineWork.Rendering
             // skip rendering while minimized (0-area framebuffer) — also avoids recreating at 0x0
             if (window.hidden || window.os.windowSize.Width == 0 || window.os.windowSize.Height == 0)
                 return;
+
+            if (window.os.frameBufferResized)
+            {
+                window.os.frameBufferResized = false;
+                if (!SwapchainMatchesSurface(window)) RecreateSwapchain(window);
+            }
 
             ulong waitValue = (window.frameCounter - MAX_FRAMES_IN_FLIGHT) * 2 + 2;
             Profiling.Zone.Start("Draw.Wait");

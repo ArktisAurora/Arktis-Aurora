@@ -20,6 +20,9 @@ namespace ArctisAurora.Core.Registry
         [A_XSDElementProperty("OnChanged", "Settings")]
         public string onChanged { get; set; } = "";
 
+        // Shown only while AdvancedSettings.ultra is on.
+        public virtual bool isUltraAdvanced => false;
+
         // the values the last Apply handed to OnChanged
         internal Dictionary<MemberInfo, object> applied = new Dictionary<MemberInfo, object>();
 
@@ -34,6 +37,9 @@ namespace ArctisAurora.Core.Registry
     public abstract class SettingCategory : ISettingsGroup
     {
         private List<Setting> declared = null!;
+
+        // Shown only while AdvancedSettings.ultra is on.
+        public virtual bool isUltraAdvanced => false;
 
         // Collected on first use, so the derived class's field initializers have already run.
         public List<Setting> settings

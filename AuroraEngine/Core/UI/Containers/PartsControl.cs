@@ -21,11 +21,17 @@ namespace ArctisAurora.Core.UI.Containers
         public readonly PaletteRole ink;
         public readonly bool isBold;
 
-        public TextPart(string text, PaletteRole ink = PaletteRole.Ink, bool isBold = false)
+        // the user's font and size, from their file
+        public readonly string fontName;
+        public readonly float fontSize;
+
+        public TextPart(string text, PaletteRole ink = PaletteRole.Ink, bool isBold = false, string fontName = "default", float fontSize = 0f)
         {
             this.text = text;
             this.ink = ink;
             this.isBold = isBold;
+            this.fontName = fontName;
+            this.fontSize = fontSize;
         }
     }
 
