@@ -186,6 +186,12 @@ namespace ArctisAurora.Core.UI
             a = ref arrange[row];
             LayoutRect bounds = a.arranged;
             if (a.rotation != 0f) bounds = bounds.Turned(Turn(a.rotation));
+            if (kind == LayoutNodeKind.Custom && control!.IsBoundedByClip)
+            {
+                a.subtreeBounds = LayoutRect.Union(bounds, a.clip);
+                a.flags = (byte)((ArrangeFlags)a.flags & ~(ArrangeFlags.ArrangeDirty | ArrangeFlags.Remeasured));
+                return;
+            }
             ChildCursor children = kind == LayoutNodeKind.Custom ? new ChildCursor(control!.children) : new ChildCursor(row, nodes[row].count);
             while (children.Next(nodes, pool, out int child, out _))
                 bounds = LayoutRect.Union(bounds, arrange[child].subtreeBounds);

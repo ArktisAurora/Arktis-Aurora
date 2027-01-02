@@ -154,10 +154,11 @@ namespace ArctisAurora.Core.UI
                 if (e is not Control child) continue;
 
                 if (!child.hidden) VerifySubtreeCache(child);
-                bounds = LayoutRect.Union(bounds, child.arrange.subtreeBounds);
+                if (!control.IsBoundedByClip) bounds = LayoutRect.Union(bounds, child.arrange.subtreeBounds);
             }
 
             ref ArrangeData a = ref control.arrange;
+            if (control.IsBoundedByClip) bounds = LayoutRect.Union(bounds, a.clip);
             if (a.subtreeBounds.x != bounds.x || a.subtreeBounds.y != bounds.y
                 || a.subtreeBounds.width != bounds.width || a.subtreeBounds.height != bounds.height)
                 Log.Error($"'{control.name}' subtreeBounds ({a.subtreeBounds.x}, {a.subtreeBounds.y}, " +
