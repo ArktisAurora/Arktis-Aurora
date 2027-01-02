@@ -16,7 +16,7 @@ sources fall cosmetically out of step while every `.spv` stayed identical, so no
 
 ## Compile
 
-`glslc` is on PATH (`$VULKAN_SDK/Bin/glslc`, currently `C:\Program Files (x86)\Vulkan`).
+`glslc` is on PATH (`$VULKAN_SDK/Bin/glslc`; the SDK folder differs per machine).
 
 One shader — the usual case:
 

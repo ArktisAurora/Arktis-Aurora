@@ -5,6 +5,7 @@ using ArctisAurora.Core.Registry;
 using ArctisAurora.Core.Threading;
 using ArctisAurora.Core.UI;
 using ArctisAurora.Core.UI.EditingBar;
+using ArctisAurora.Core.UI.Windows;
 using ArctisAurora.EngineWork;
 using ArctisAurora.Core.Imaging;
 using System.Diagnostics;
@@ -509,6 +510,7 @@ namespace ArctisAurora.Core.Testing
                     _wait = 0;
                     _errorsAtStart = Volatile.Read(ref LogSpool.errorCount);
                     BarMenus.ForgetLast();
+                    ConfirmWindow.Close();
                     try
                     {
                         _test = (IEnumerator<int>)method.Invoke(null, new object[] { _context })!;

@@ -136,7 +136,7 @@ namespace ArctisAurora.Core.UI.Windows
             if (source == null) return;
 
             // One screen at a time; a second ask raises the one already up.
-            if (Engine.windows.TryGetValue(windowName, out RenderWindow existing))
+            if (Engine.windows.TryGetValue(windowName, out RenderWindow existing) && !existing.closeRequested)
             {
                 existing.os.Show();
                 existing.os.Focus();

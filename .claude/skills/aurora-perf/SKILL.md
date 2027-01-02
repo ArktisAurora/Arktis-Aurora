@@ -73,7 +73,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/aurora-perf/p
 | which methods a zone's time goes to, with no code change | `dotnet-trace` (Split a zone, below) |
 | what one loop or operation costs, or what the JIT made of it | `aurora-optimize`'s `bench/bench.sh` |
 | data-pool sizes per frame | add `--profile-pools` to any capture |
-| a pass/fail guard that the cost stays under a limit | a perf test with `<Budget>` (§5) |
+| a pass/fail guard that the cost stays under a limit | a perf test with `<Budget>` (§6) |
 | a rough per-second reading without a capture | `<Profiling><ProfilingReport Enabled="true"/>` — one `[Profiling]` log line per zone per second |
 | look at it, compare two captures by eye | Carbon — Load, **Pin as baseline**, load the second, zone table shows ms/frame and the change |
 
