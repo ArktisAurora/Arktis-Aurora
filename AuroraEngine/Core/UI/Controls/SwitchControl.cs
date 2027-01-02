@@ -230,7 +230,18 @@ namespace ArctisAurora.Core.UI.Controls
                 float distance = Vector2.DistanceSquared(e.point, new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f));
                 if (distance < nearest) { nearest = distance; picked = i; }
             }
-            if (picked == _selected) return true;
+            Pick(picked);
+            return true;
+        }
+
+        protected internal override bool takesKeys => _options.Length > 0;
+
+        // Goes on to the next option, round to the first.
+        protected internal override void TakeByKey() => Pick((_selected + 1) % _options.Length);
+
+        private void Pick(int picked)
+        {
+            if (picked == _selected) return;
 
             _from = _selected;
             _selected = picked;
@@ -238,7 +249,6 @@ namespace ArctisAurora.Core.UI.Controls
             Thumb.horizontalPosition = 0f;
             Animations.Play(Thumb, "switch-slide", false);
             onChanged?.Invoke(picked);
-            return true;
         }
         #endregion
     }

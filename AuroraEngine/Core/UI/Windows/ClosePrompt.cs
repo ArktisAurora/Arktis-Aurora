@@ -40,7 +40,7 @@ namespace ArctisAurora.Core.UI.Windows
             if (canTray) Answers((Control)tray.children[0], WindowSetting.CloseAction.Tray);
             Answers(content.FindByName("ClosePrompt.Quit"), WindowSetting.CloseAction.Quit);
 
-            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(1) { new ContextMenuContent(content) };
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(1) { new ContextMenuContent(content, true) };
             if (button != null) ContextMenus.OpenUnder(entries, button);
             else ContextMenus.Open(entries, root, new Vector2(root.arrangedRect.Right - content.preferredWidth, 0f));
 

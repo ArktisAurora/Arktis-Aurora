@@ -242,6 +242,7 @@ namespace ArctisAurora.Core.UI
                     if (pointer.JustPressed(button)) SolvePress(point, delta, button);
                     if (pointer.JustReleased(button)) SolveRelease(point, delta, button, pointer.taps[button]);
                 }
+            if (pointer != null) SolveMiddle(pointer);
 
             // Claimant before target, so a lost release is caught before anything is offered a drop.
             if (ownsDrag)
@@ -284,6 +285,44 @@ namespace ArctisAurora.Core.UI
             (control as IContext)?.OnContextAdded("Hovering");
             if (control != null)
                 Dispatch(Event(control, point, delta, 0, 0), PointerPhase.Enter);
+            KeyWalker.Hovered(control);
+        }
+
+        // what the middle button went down on
+        private static Control? _middleTarget;
+
+        // A middle click on one control goes up to the first that takes it. No other phase carries the button.
+        private static void SolveMiddle(InputHandler.PointerState pointer)
+        {
+            if (pointer.JustPressed(PointerEvent.middleButton)) _middleTarget = hovering;
+            if (!pointer.JustReleased(PointerEvent.middleButton)) return;
+
+            bool isClick = _middleTarget != null && ReferenceEquals(_middleTarget, hovering);
+            _middleTarget = null;
+            for (Control c = isClick ? hovering : null; c != null; c = c.parent as Control)
+                if (c.OnMiddleClick()) return;
+        }
+
+        private static void SetPressTarget(Control target)
+        {
+            Control previous = pressTarget;
+            if (ReferenceEquals(target, previous)) return;
+
+            Context.Set("PressTarget", target);
+            (previous as IContext)?.OnContextRemoved("PressTarget");
+            (target as IContext)?.OnContextAdded("PressTarget");
+        }
+
+        // A click in the middle of a control, without the pointer or a change of the active control.
+        internal static void ClickByKey(Control control)
+        {
+            ContextMenus.DismissUnlessInside(control);
+            SetPressTarget(control.ActiveContextTarget());
+
+            LayoutRect r = control.arrangedRect;
+            PointerEvent click = Event(control, new Vector2(r.x + r.width * 0.5f, r.y + r.height * 0.5f), Vector2.Zero, PointerEvent.leftButton, 1);
+            Dispatch(click, PointerPhase.Press);
+            if (!control.destroyed) Dispatch(click, PointerPhase.Release);
         }
 
         private static void SolvePress(Vector2 point, Vector2 delta, int button)
@@ -297,14 +336,8 @@ namespace ArctisAurora.Core.UI
             {
                 _pressPoint = point;
                 Control target = hovering.ActiveContextTarget();
-                Control previous = pressTarget;
-                _sameTargetTap = ReferenceEquals(target, previous);
-                if (!_sameTargetTap)
-                {
-                    Context.Set("PressTarget", target);
-                    (previous as IContext)?.OnContextRemoved("PressTarget");
-                    (target as IContext)?.OnContextAdded("PressTarget");
-                }
+                _sameTargetTap = ReferenceEquals(target, pressTarget);
+                SetPressTarget(target);
                 if (target?.takesActiveControl != false) SetActiveControl(target);
             }
 

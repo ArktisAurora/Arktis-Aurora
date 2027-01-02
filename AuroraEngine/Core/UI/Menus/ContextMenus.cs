@@ -247,6 +247,7 @@ namespace ArctisAurora.Core.UI.Menus
             {
                 ContextMenuControl panel = _open[i];
                 _open.RemoveAt(i);
+                EndKeys(panel);
 
                 if (panel.window != null)
                 {
@@ -279,6 +280,7 @@ namespace ArctisAurora.Core.UI.Menus
             Vector2 size = panel.Measure(viewport);
             HostInWindow(panel, size, viewport);
             _open.Add(panel);
+            BeginKeys(panel);
 
             int width = (int)UIScaling.ToPixels(scaleFrom, (uint)MathF.Ceiling(size.X));
             int height = (int)UIScaling.ToPixels(scaleFrom, (uint)MathF.Ceiling(size.Y));
@@ -305,6 +307,7 @@ namespace ArctisAurora.Core.UI.Menus
                 HostInWindow(panel, size, viewport);
 
             _open.Add(panel);
+            if (panel.opener == null) BeginKeys(panel);
         }
 
         private static unsafe void HostInWindow(ContextMenuControl panel, Vector2 size, Vector2 viewport)
@@ -330,9 +333,23 @@ namespace ArctisAurora.Core.UI.Menus
         // A hovered row closes the panels deeper than its own; a submenu row opens one beside it.
         internal static void Entered(ContextMenuControl panel, ContextMenuControl.Row row)
         {
-            int deeper = panel.depth + 1;
-            if (_open.Count > deeper && ReferenceEquals(_open[deeper].opener, row)) return;
+            if (panel.opener != null) BeginKeys(panel);
 
+            int deeper = panel.depth + 1;
+            if (_open.Count > deeper && ReferenceEquals(_open[deeper].opener, row))
+            {
+                CloseFrom(deeper + 1);
+                EndKeys(_open[deeper]);
+                return;
+            }
+
+            OpenSubmenu(panel, row);
+        }
+
+        // Opens a submenu row's panel beside it, in place of the panels deeper than its own.
+        private static void OpenSubmenu(ContextMenuControl panel, ContextMenuControl.Row row)
+        {
+            int deeper = panel.depth + 1;
             CloseFrom(deeper);
             if (row.entry is not ContextMenuSubmenu submenu) return;
             List<ContextMenuEntry> entries = EntriesOf(submenu);
@@ -343,6 +360,38 @@ namespace ArctisAurora.Core.UI.Menus
             Vector2 at = panel.position + new Vector2(r.x + r.width - p.x, r.y - p.y - panel.padding.top);
 
             Host(new ContextMenuControl(entries, deeper) { position = at, opener = row });
+        }
+
+        // Puts the keys in a submenu row's panel, opening it when it is not.
+        internal static void EnterSubmenu(ContextMenuControl.Row row)
+        {
+            ContextMenuControl panel = (ContextMenuControl)row.parent;
+            int deeper = panel.depth + 1;
+            if (_open.Count <= deeper || !ReferenceEquals(_open[deeper].opener, row)) OpenSubmenu(panel, row);
+            if (_open.Count > deeper) BeginKeys(_open[deeper]);
+        }
+
+        // Lets keys walk a panel's rows, from its first.
+        private static void BeginKeys(ContextMenuControl panel)
+        {
+            if (!panel.isWalked || panel.walker != null) return;
+
+            KeyWalker walker = KeyWalker.Begin(panel);
+            panel.walker = walker;
+            walker.onMoved = () =>
+            {
+                int deeper = panel.depth + 1;
+                if (_open.Count > deeper && !ReferenceEquals(_open[deeper].opener, walker.current)) CloseFrom(deeper);
+            };
+            walker.onRight = () => { if (walker.current is ContextMenuControl.Row { entry: ContextMenuSubmenu } row) EnterSubmenu(row); };
+            walker.onLeft = () => { if (panel.opener != null) CloseFrom(panel.depth); };
+            walker.onCancel = () => CloseFrom(NestedFrom(panel));
+        }
+
+        private static void EndKeys(ContextMenuControl panel)
+        {
+            panel.walker?.End();
+            panel.walker = null;
         }
 
         // A clicked button row runs its action, then closes the menu, or only the list opened from inside a panel.

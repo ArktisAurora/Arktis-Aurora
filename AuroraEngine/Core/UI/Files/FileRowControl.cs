@@ -18,6 +18,12 @@ namespace ArctisAurora.Core.UI.Files
         private bool armed;
         private Vector2 grab;
 
+        protected internal override HoverCardControl? CardAt(Vector2 point, out int part)
+        {
+            part = 0;
+            return FileBrowserControl.Of(this)?.CardFor(this) ?? base.CardAt(point, out part);
+        }
+
         public override bool OnPointerPress(PointerEvent e)
         {
             armed = e.button == PointerEvent.leftButton && ItemList.TryItem(this, out FileItem item)

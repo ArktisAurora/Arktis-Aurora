@@ -59,6 +59,9 @@ namespace ArctisAurora.Core.UI.Files
         // Whether a file's row can be dragged.
         protected internal virtual bool CanDrag(FileObject file) => false;
 
+        // The card resting on a file's row opens; null for none. Asked every frame.
+        protected internal virtual HoverCardControl? CardFor(FileRowControl row) => null;
+
         // What dropping a file on a pane does, as ITabSource.Offer says it, and doing it.
         protected internal virtual string Offer(FileObject file, TabViewControl pane, ref SplitViewControl.SplitEdge? edge) => "";
         protected internal virtual void Drop(FileObject file, TabViewControl pane, SplitViewControl.SplitEdge? edge) { }

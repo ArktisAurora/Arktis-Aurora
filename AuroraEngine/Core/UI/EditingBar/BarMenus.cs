@@ -162,7 +162,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                 entries.Add(weight);
                 entries.Add(new ContextMenuLine());
             }
-            entries.Add(new ContextMenuContent(FontList(editor)));
+            entries.Add(new ContextMenuContent(FontList(editor), true));
             return entries;
         }
 

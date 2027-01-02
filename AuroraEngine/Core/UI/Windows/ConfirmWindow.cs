@@ -48,7 +48,8 @@ namespace ArctisAurora.Core.UI.Windows
         private static LabelControl checkLabel = null!;
         private static StackPanelControl answerRow = null!;
 
-        // the open question's answers
+        // the open question's answers, and what walks them by key
+        private static KeyWalker? walker;
         private static (string caption, Action<bool>? answer)[] asked = Array.Empty<(string, Action<bool>?)>();
 
         public static bool isOpen { get; private set; }
@@ -87,14 +88,22 @@ namespace ArctisAurora.Core.UI.Windows
             _window.os.SeedIsInWindow();
 
             isOpen = true;
+
+            // Cancel is the last row, where a delete question starts so that Enter alone deletes nothing
+            walker = KeyWalker.Begin(_column, (Control)answerRow.children[isDelete ? ^1 : 0]);
+            walker.onCancel = () => Give(0);
         }
 
         [A_XSDActionDependency("Confirm.Answer", "UI", "Answers the open question with the answer that was clicked")]
         public static void Answer()
         {
-            if (!isOpen || !ItemList.TryItem(UIEngine.pressTarget, out ConfirmAnswer item)) return;
+            if (isOpen && ItemList.TryItem(UIEngine.pressTarget, out ConfirmAnswer item)) Give(item.index);
+        }
 
-            Action<bool> answer = asked[item.index].answer!;
+        private static void Give(int index)
+        {
+            if (asked[index].answer is not Action<bool> answer) return;
+
             bool isChecked = checkBox.isChecked;
             Hide();
             answer(isChecked);
@@ -108,6 +117,8 @@ namespace ArctisAurora.Core.UI.Windows
 
             _window.os.Hide();
             isOpen = false;
+            walker?.End();
+            walker = null;
 
             _source?.os.Focus();
             _source = null;

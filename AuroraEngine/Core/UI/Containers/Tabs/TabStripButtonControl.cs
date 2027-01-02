@@ -69,6 +69,12 @@ namespace ArctisAurora.Core.UI.Containers.Tabs
             return true;
         }
 
+        public override bool OnMiddleClick()
+        {
+            if (item.closable) owner.CloseTab(item);
+            return true;
+        }
+
         // A double tap renames in place when the caption can be edited.
         public override bool OnPointerTap(PointerEvent e)
         {
