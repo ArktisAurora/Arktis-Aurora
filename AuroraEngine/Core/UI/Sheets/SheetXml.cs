@@ -1,5 +1,6 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Security;
+using ArctisAurora.Core.UI.Document;
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
@@ -7,7 +8,7 @@ using System.Xml.Linq;
 namespace ArctisAurora.Core.UI.Sheets
 {
     // <Sheet Name Fixed><Page Name Rows Columns FrozenRows FrozenColumns><Column At Width/><Row At Height/><Format At Bold Fill Number/>
-    // <Filter At Hidden><Keep Column Test Value Other><Shown>text</Shown></Keep></Filter><Layer Name Visible><Cell At>text</Cell></Layer></Page></Sheet>
+    // <Filter At Hidden><Keep Column Test Value Other><Shown>text</Shown></Keep></Filter><Print Size Landscape Area Scale/><Layer Name Visible><Cell At>text</Cell></Layer></Page></Sheet>
     public static class SheetXml
     {
         public static SheetDocument Load(string path, PasswordKey? key = null)
@@ -92,6 +93,10 @@ namespace ArctisAurora.Core.UI.Sheets
                         if (page.filter == null && ReadFilter(child) is SheetFilter filter) page.filter = filter;
                         else page.extra.Add(new XElement(child));
                         break;
+                    case "Print":
+                        if (page.print == null && ReadPrint(child) is SheetPrint print) page.print = print;
+                        else page.extra.Add(new XElement(child));
+                        break;
                     case "Layer":
                         page.layers.Add(ReadLayer(child));
                         break;
@@ -151,6 +156,57 @@ namespace ArctisAurora.Core.UI.Sheets
                 : null;
         }
 
+        // Null when any of it does not read, so it is kept as it came.
+        private static SheetPrint? ReadPrint(XElement element)
+        {
+            SheetPrint print = new SheetPrint
+            {
+                scale = Count(element, "Scale") ?? 100,
+                pagesWide = Count(element, "PagesWide") ?? 0,
+                pagesTall = Count(element, "PagesTall") ?? 0,
+                hasGridLines = (string?)element.Attribute("GridLines") == "true"
+            };
+            if (print.scale < SheetPrint.leastScale || print.scale > SheetPrint.mostScale) return null;
+
+            PageLayout paper = print.paper;
+            if ((string?)element.Attribute("Size") is string size)
+            {
+                if (!Enum.TryParse(size, out PageSize named) || !Enum.IsDefined(named)) return null;
+                paper.size = named;
+            }
+            paper.landscape = (string?)element.Attribute("Landscape") == "true";
+            paper.width = Number(element, "Width") ?? paper.width;
+            paper.height = Number(element, "Height") ?? paper.height;
+            paper.marginTop = Margin(element, "MarginTop") ?? paper.marginTop;
+            paper.marginBottom = Margin(element, "MarginBottom") ?? paper.marginBottom;
+            paper.marginLeft = Margin(element, "MarginLeft") ?? paper.marginLeft;
+            paper.marginRight = Margin(element, "MarginRight") ?? paper.marginRight;
+            if (!paper.HasTextRoom()) return null;
+
+            if ((string?)element.Attribute("Area") is string area)
+            {
+                if (!TryCells(area, out SheetRange range) || range.top < 0 || range.left < 0) return null;
+                print.area = range;
+            }
+            if ((string?)element.Attribute("RepeatRows") is string rows)
+            {
+                if (!TryCells(rows, out SheetRange range) || range.top < 0 || range.right >= 0) return null;
+                print.repeatRows = new SheetRows(range.top, range.bottom);
+            }
+            if ((string?)element.Attribute("RepeatColumns") is string columns)
+            {
+                if (!TryCells(columns, out SheetRange range) || range.left < 0 || range.bottom >= 0) return null;
+                print.repeatColumns = new SheetRows(range.left, range.right);
+            }
+            return print;
+        }
+
+        // A margin may be 0.
+        private static float? Margin(XElement element, string attribute) =>
+            float.TryParse((string?)element.Attribute(attribute), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && value >= 0f
+                ? value
+                : null;
+
         // "4:9 12" as runs of rows under a range's first, from the top down.
         private static bool TryRows(string text, in SheetRange range, out List<SheetRows> runs)
         {
@@ -189,14 +245,18 @@ namespace ArctisAurora.Core.UI.Sheets
         };
 
         // "A1:B3" from its top left to its bottom right; a single cell is no range.
-        private static bool TryRange(string text, out SheetRange range)
+        private static bool TryRange(string text, out SheetRange range) =>
+            TryCells(text, out range) && range.top >= 0 && range.left >= 0 && !range.IsCell;
+
+        // Two addresses of cells, rows or columns, the second not before the first; what neither names is -1.
+        private static bool TryCells(string text, out SheetRange range)
         {
             range = default;
             int colon = text.IndexOf(':');
             if (colon < 0 || !SheetDocument.TryParseAddress(text[..colon], out int top, out int left)
                 || !SheetDocument.TryParseAddress(text[(colon + 1)..], out int bottom, out int right)) return false;
             range = new SheetRange(top, left, bottom, right);
-            return top >= 0 && left >= 0 && bottom >= top && right >= left && !range.IsCell;
+            return bottom >= top && right >= left && top >= 0 == bottom >= 0 && left >= 0 == right >= 0;
         }
 
         private static bool IsOverlapping(SheetPage page, in SheetRange range)
@@ -268,6 +328,7 @@ namespace ArctisAurora.Core.UI.Sheets
                     pageElement.Add(new XElement("Merge", new XAttribute("At", AddressOf(in merge))));
 
                 if (page.filter != null) pageElement.Add(WriteFilter(page.filter));
+                if (page.print != null) pageElement.Add(WritePrint(page.print));
 
                 foreach (SheetLayer layer in page.layers)
                 {
@@ -293,6 +354,33 @@ namespace ArctisAurora.Core.UI.Sheets
 
         private static string AddressOf(in SheetRange range) =>
             SheetDocument.Address(range.top, range.left) + ":" + SheetDocument.Address(range.bottom, range.right);
+
+        internal static XElement WritePrint(SheetPrint print)
+        {
+            static string Text(float mm) => mm.ToString(CultureInfo.InvariantCulture);
+
+            PageLayout paper = print.paper;
+            XElement element = new XElement("Print", new XAttribute("Size", paper.size.ToString()));
+            if (paper.size == PageSize.Custom)
+            {
+                element.SetAttributeValue("Width", Text(paper.width));
+                element.SetAttributeValue("Height", Text(paper.height));
+            }
+            if (paper.landscape) element.SetAttributeValue("Landscape", "true");
+            element.SetAttributeValue("MarginTop", Text(paper.marginTop));
+            element.SetAttributeValue("MarginBottom", Text(paper.marginBottom));
+            element.SetAttributeValue("MarginLeft", Text(paper.marginLeft));
+            element.SetAttributeValue("MarginRight", Text(paper.marginRight));
+            if (print.area is SheetRange area) element.SetAttributeValue("Area", AddressOf(in area));
+            if (print.repeatRows is SheetRows rows) element.SetAttributeValue("RepeatRows", $"{rows.first + 1}:{rows.last + 1}");
+            if (print.repeatColumns is SheetRows columns)
+                element.SetAttributeValue("RepeatColumns", SheetDocument.ColumnName(columns.first) + ":" + SheetDocument.ColumnName(columns.last));
+            if (print.scale != 100) element.SetAttributeValue("Scale", print.scale);
+            if (print.pagesWide > 0) element.SetAttributeValue("PagesWide", print.pagesWide);
+            if (print.pagesTall > 0) element.SetAttributeValue("PagesTall", print.pagesTall);
+            if (print.hasGridLines) element.SetAttributeValue("GridLines", "true");
+            return element;
+        }
 
         private static XElement WriteFilter(SheetFilter filter)
         {

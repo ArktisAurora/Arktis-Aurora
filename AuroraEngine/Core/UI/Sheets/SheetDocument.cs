@@ -131,6 +131,9 @@ namespace ArctisAurora.Core.UI.Sheets
 
         public SheetFilter? filter;
 
+        // null prints with the defaults
+        public SheetPrint? print;
+
         public readonly List<SheetLayer> layers = new List<SheetLayer>();
         public readonly List<XElement> extra = new List<XElement>();
 
@@ -311,6 +314,7 @@ namespace ArctisAurora.Core.UI.Sheets
             Shift(formats, column, at, count);
             ShiftMerges(column, at, count);
             filter = filter?.Shifted(column, at, count);
+            print = print?.Shifted(column, at, count);
             if (column && at < frozenColumns) frozenColumns += count;
             if (!column && at < frozenRows) frozenRows += count;
 
@@ -331,6 +335,7 @@ namespace ArctisAurora.Core.UI.Sheets
             Remap(column, cut, false);
             CutMerges(column, cut);
             filter = filter?.Cut(column, cut);
+            print = print?.Cut(column, cut);
             if (column)
             {
                 frozenColumns = cut.To(frozenColumns);
@@ -343,7 +348,7 @@ namespace ArctisAurora.Core.UI.Sheets
             }
         }
 
-        // Opens a cut's gaps again, empty; the size, merges, filter and freeze are the caller's to put back.
+        // Opens a cut's gaps again, empty; the size, merges, filter, print and freeze are the caller's to put back.
         internal void Uncut(bool column, SheetCut cut) => Remap(column, cut, true);
 
         // Moves cells, formats and band sizes to where a cut puts them, or back from there.

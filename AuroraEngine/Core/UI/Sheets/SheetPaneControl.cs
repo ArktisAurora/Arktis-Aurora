@@ -135,16 +135,39 @@ namespace ArctisAurora.Core.UI.Sheets
 
         private LayoutRect RectOf(in SheetRange range) => grid.RectOf(in range, origin);
 
-        // Lines at every visible band's far edge, then the text of every visible cell.
+        // The grid's lines, then the text of every visible cell.
         private void ArrangeGrid()
+        {
+            (int firstRow, int firstColumn, int lastRow, int lastColumn) = inView;
+            page.MergesIn(in inView, merges);
+            if (grid.HasGridLines) ArrangeLines();
+
+            for (int i = 0; i < merges.Count; i++)
+                ArrangeCell(merges[i].top, merges[i].left, RectOf(merges[i]));
+            for (int r = firstRow; r <= lastRow; r = page.NextShown(r + 1))
+                for (int c = firstColumn; c <= lastColumn; c++)
+                {
+                    SheetRange own = MergeInView(r, c);
+                    SheetBorders drawn = page.Format(r, c).borders;
+                    if (drawn != default) ArrangeBorders(in drawn, r, c, in own);
+                    if (own.IsCell) ArrangeCell(r, c, RectOf(in own));
+                }
+        }
+
+        // Lines at every visible band's far edge, and on paper at the near edges too.
+        private void ArrangeLines()
         {
             (int firstRow, int firstColumn, int lastRow, int lastColumn) = inView;
             bool fixedSize = editor.document.fixedSize;
             float lineHeight = fixedSize ? MathF.Min(view.Bottom, origin.Y + grid.RowTop(page.rows)) - view.y : view.height;
             float lineLength = fixedSize ? MathF.Min(view.Right, origin.X + grid.ColumnLeft(page.columns)) - view.x : view.width;
 
-            page.MergesIn(in inView, merges);
             float hairline = UIScaling.Hairline(this, grid.lineWidth);
+            if (grid.isPaper)
+            {
+                PlaceLine(view.x, view.y, hairline, view.height);
+                PlaceLine(view.x, view.y, view.width, hairline);
+            }
             for (int c = firstColumn; c <= lastColumn; c++)
             {
                 float right = UIScaling.Snap(this, origin.X + grid.ColumnLeft(c + 1));
@@ -167,17 +190,6 @@ namespace ArctisAurora.Core.UI.Sheets
                 }
                 PlaceLine(left, bottom - hairline, view.x + lineLength - left, hairline);
             }
-
-            for (int i = 0; i < merges.Count; i++)
-                ArrangeCell(merges[i].top, merges[i].left, RectOf(merges[i]));
-            for (int r = firstRow; r <= lastRow; r = page.NextShown(r + 1))
-                for (int c = firstColumn; c <= lastColumn; c++)
-                {
-                    SheetRange own = MergeInView(r, c);
-                    SheetBorders drawn = page.Format(r, c).borders;
-                    if (drawn != default) ArrangeBorders(in drawn, r, c, in own);
-                    if (own.IsCell) ArrangeCell(r, c, RectOf(in own));
-                }
         }
 
         private void PlaceLine(float x, float y, float width, float height) =>
@@ -196,17 +208,17 @@ namespace ArctisAurora.Core.UI.Sheets
         {
             SheetFormat format = page.Format(r, c);
             if (format.fill != null) fills.Next(new ColorPart(format.fill)).Arrange(cell);
-            if (editor.IsFound(r, c, out bool isPicked)) (isPicked ? foundPicked : found).Next().Arrange(cell);
+            if (!grid.isPaper && editor.IsFound(r, c, out bool isPicked)) (isPicked ? foundPicked : found).Next().Arrange(cell);
 
-            if (page.filter != null && page.filter.IsHeader(r, c) && !editor.bare)
+            if (page.filter != null && page.filter.IsHeader(r, c) && !grid.IsBare)
                 cell.width -= PlaceAtEnd(funnels.Next(new FunnelPart(page.filter.ConditionOn(c) != null)), cell);
-            if (editor.editing && r == editor.editRow && c == editor.editColumn) return;
-            if (format.isFindable && !editor.bare) cell.width -= PlaceAtEnd(findable.Next(), cell);
+            if (!grid.isPaper && editor.editing && r == editor.editRow && c == editor.editColumn) return;
+            if (format.isFindable && !grid.IsBare) cell.width -= PlaceAtEnd(findable.Next(), cell);
 
             SheetValue value = SheetBook.calc.Value(page, r, c);
             string? text = value.Display(format.number);
             if (string.IsNullOrEmpty(text)) return;
-            if (editor.bare && text == SheetFormula.reference) text = SheetFormula.skipped;
+            if (editor.bare && !grid.isPaper && text == SheetFormula.reference) text = SheetFormula.skipped;
 
             TextPart part = new TextPart(text, isBold: format.bold, fontName: format.font ?? "default", fontSize: grid.SizeOf(in format));
             PlaceCell(cells.Next(in part), cell, value.kind == SheetValueKind.Number);
@@ -215,6 +227,9 @@ namespace ArctisAurora.Core.UI.Sheets
         // The lines on a cell's sides, over the grid's own; none inside the merge it is in.
         private void ArrangeBorders(in SheetBorders drawn, int r, int c, in SheetRange merge)
         {
+            // a sheet of paper cuts off what is before its first cell, as the grid does before A1
+            int firstRow = grid.isPaper ? inView.top : 0;
+            int firstColumn = grid.isPaper ? inView.left : 0;
             LayoutRect cell = RectOf(new SheetRange(r, c, r, c));
             float left = UIScaling.Snap(this, cell.x);
             float top = UIScaling.Snap(this, cell.y);
@@ -224,7 +239,7 @@ namespace ArctisAurora.Core.UI.Sheets
             if (drawn.top != SheetLine.None && r == merge.top)
             {
                 float width = WidthOf(drawn.top);
-                borders.Next().Arrange(new LayoutRect(left, r == 0 ? top : top - width, right - left, width));
+                borders.Next().Arrange(new LayoutRect(left, r == firstRow ? top : top - width, right - left, width));
             }
             if (drawn.bottom != SheetLine.None && r == merge.bottom)
             {
@@ -234,18 +249,18 @@ namespace ArctisAurora.Core.UI.Sheets
             if (drawn.left != SheetLine.None && c == merge.left)
             {
                 float width = WidthOf(drawn.left);
-                float corner = drawn.top != SheetLine.None && r > 0 ? WidthOf(drawn.top) : 0f;
-                borders.Next().Arrange(new LayoutRect(c == 0 ? left : left - width, top - corner, width, bottom - top + corner));
+                float corner = drawn.top != SheetLine.None && r > firstRow ? WidthOf(drawn.top) : 0f;
+                borders.Next().Arrange(new LayoutRect(c == firstColumn ? left : left - width, top - corner, width, bottom - top + corner));
             }
             if (drawn.right != SheetLine.None && c == merge.right)
             {
                 float width = WidthOf(drawn.right);
-                float corner = drawn.top != SheetLine.None && r > 0 ? WidthOf(drawn.top) : 0f;
+                float corner = drawn.top != SheetLine.None && r > firstRow ? WidthOf(drawn.top) : 0f;
                 borders.Next().Arrange(new LayoutRect(right - width, top - corner, width, bottom - top + corner));
             }
         }
 
-        private float WidthOf(SheetLine line) => UIScaling.Hairline(this, line == SheetLine.Thick ? grid.thickBorderWidth : grid.borderWidth);
+        private float WidthOf(SheetLine line) => UIScaling.Hairline(this, (line == SheetLine.Thick ? grid.thickBorderWidth : grid.borderWidth) * grid.BorderScale);
 
         // A mark at the end of a cell; what it takes of the cell's width.
         private static float PlaceAtEnd(Control mark, LayoutRect cell)
@@ -259,7 +274,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // Shaded range and outlined active cell.
         private void ArrangeSelection()
         {
-            if (editor.bare)
+            if (grid.IsBare)
             {
                 selection.Arrange(new LayoutRect(arrangedRect.x, arrangedRect.y, 0f, 0f));
                 return;
