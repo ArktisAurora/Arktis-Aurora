@@ -1107,6 +1107,12 @@ namespace ArctisAurora.EngineWork.Rendering
             if (window.hidden || window.os.windowSize.Width == 0 || window.os.windowSize.Height == 0)
                 return;
 
+            if (window.os.frameBufferResized)
+            {
+                window.os.frameBufferResized = false;
+                if (!SwapchainMatchesSurface(window)) RecreateSwapchain(window);
+            }
+
             ulong waitValue = (window.frameCounter - MAX_FRAMES_IN_FLIGHT) * 2 + 2;
             Profiling.Zone.Start("Draw.Wait");
             fixed(Semaphore* timelineSemaphorePtr = &window.timelineSemaphore)

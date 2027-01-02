@@ -36,6 +36,79 @@ namespace ArctisAurora.Tests
             return width;
         }
 
+        [A_XSDActionDependency("Layout.RequestedBounds", "Test")]
+        private static IEnumerator<int> RequestedBounds(TestContext t)
+        {
+            RenderWindow window = Engine.OpenWindow("layout-bounds", 800, 400, 200, 100);
+            WindowRoot root = new WindowRoot();
+            window.ui.uiRoot = root;
+            yield return 5;
+
+            Vector2 pointer = window.mousePos;
+            window.os.RequestBounds(150, 100, 850, 500);
+            t.Check(root.arrangedRect.width == 850f && root.arrangedRect.height == 500f, $"the tree takes the new size at once: {root.arrangedRect.width}x{root.arrangedRect.height}");
+            if (OperatingSystem.IsWindows())
+                t.Check(Bounds(window) == (200, 100, 800, 400), $"the OS window waits for the end of the frame: {Bounds(window)}");
+            yield return 5;
+            t.Check(Bounds(window) == (150, 100, 850, 500), $"and then has the new bounds: {Bounds(window)}");
+            if (OperatingSystem.IsWindows())
+                t.Check(window.mousePos == pointer + new Vector2(50f, 0f), $"the pointer keeps its place on screen: {pointer} to {window.mousePos}");
+            t.Check(window.swapchainExtent.Width == 850 && window.swapchainExtent.Height == 500, $"the swapchain matches: {window.swapchainExtent.Width}x{window.swapchainExtent.Height}");
+
+            WindowFrameControl frame = new WindowFrameControl();
+            root = new WindowRoot();
+            root.AddChild(frame);
+            window.ui.uiRoot = root;
+            yield return 5;
+            yield return t.Drag(frame, new Vector2(848f, 250f), new Vector2(948f, 250f));
+            yield return 5;
+            t.Check(Bounds(window) == (150, 100, 950, 500), $"a dragged edge ends where the pointer let go: {Bounds(window)}");
+            t.Check(window.swapchainExtent.Width == 950, $"and the swapchain with it: {window.swapchainExtent.Width}");
+
+            root = new WindowRoot { minWidth = 820f };
+            window.ui.uiRoot = root;
+            yield return 5;
+            window.os.RequestBounds(150, 100, 600, 500);
+            yield return 5;
+            t.Check(Bounds(window).width >= 820 && root.arrangedRect.width == Bounds(window).width, $"a refused width lays out at the granted one: {root.arrangedRect.width} in {Bounds(window).width}");
+            Engine.CloseWindow(window);
+            yield return 3;
+        }
+
+        [A_XSDActionDependency("Layout.LongFrameDrag", "Test")]
+        private static IEnumerator<int> LongFrameDrag(TestContext t)
+        {
+            RenderWindow window = Engine.OpenWindow("layout-long-drag", 600, 400, 100, 100);
+            WindowFrameControl frame = new WindowFrameControl();
+            WindowRoot root = new WindowRoot();
+            root.AddChild(frame);
+            window.ui.uiRoot = root;
+            yield return 5;
+
+            int ticks = t.Drag(frame, new Vector2(598f, 200f), new Vector2(1198f, 200f), 150);
+            int moves = 0;
+            int last = 600;
+            for (int i = 0; i < ticks; i++)
+            {
+                yield return 1;
+                int width = Bounds(window).width;
+                if (width != last) moves++;
+                last = width;
+            }
+            t.Check(moves >= 15, $"the edge follows the pointer all the way: {moves} moves in {ticks} ticks");
+            yield return 5;
+            t.Check(Bounds(window).width == 1200, $"and ends where it let go: {Bounds(window).width}");
+            Engine.CloseWindow(window);
+            yield return 3;
+        }
+
+        private static unsafe (int x, int y, int width, int height) Bounds(RenderWindow window)
+        {
+            AGlfwWindow._glfw.GetWindowPos(window.os.handle, out int x, out int y);
+            AGlfwWindow._glfw.GetWindowSize(window.os.handle, out int width, out int height);
+            return (x, y, width, height);
+        }
+
         [A_XSDActionDependency("Layout.StackPanelArranges", "Test")]
         private static IEnumerator<int> StackPanelArranges(TestContext t)
         {

@@ -161,7 +161,8 @@ namespace ArctisAurora.Core.Diagnostics
                 Profiling.Zone.Start("Scenario.Resize");
                 int r = step - typeTicks;
                 int narrowed = r <= resizeTicks / 2 ? r : resizeTicks - r;
-                AGlfwWindow._glfw.SetWindowSize(Engine.primary.os.handle, startWidth - narrowed * resizeStep, startHeight);
+                AGlfwWindow._glfw.GetWindowPos(Engine.primary.os.handle, out int x, out int y);
+                Engine.primary.os.RequestBounds(x, y, startWidth - narrowed * resizeStep, startHeight);
                 Profiling.Zone.End("Scenario.Resize");
             }
             else if (step == typeTicks + resizeTicks + 1)
@@ -177,7 +178,8 @@ namespace ArctisAurora.Core.Diagnostics
                 Profiling.Zone.Start("Scenario.ResizeSettings");
                 int r = step - (typeTicks + resizeTicks + 1 + settingsSettleTicks);
                 int widened = r <= settingsResizeTicks / 2 ? r : settingsResizeTicks - r;
-                AGlfwWindow._glfw.SetWindowSize(settings.os.handle, settingsWidth + widened * resizeStep, settingsHeight);
+                AGlfwWindow._glfw.GetWindowPos(settings.os.handle, out int x, out int y);
+                settings.os.RequestBounds(x, y, settingsWidth + widened * resizeStep, settingsHeight);
                 Profiling.Zone.End("Scenario.ResizeSettings");
             }
             else if (step == typeTicks + resizeTicks + 1 + settingsSettleTicks + settingsResizeTicks + settingsHoldTicks + 1)

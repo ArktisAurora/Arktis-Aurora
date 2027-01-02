@@ -8,6 +8,7 @@ using ArctisAurora.Core.ECS.EngineEntity;
 using ArctisAurora.Core.Filing.Serialization;
 using ArctisAurora.Core.Testing;
 using ArctisAurora.Core.UI;
+using ArctisAurora.Core.UI.Containers.Workspace;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.EngineWork.Registry;
 using ArctisAurora.EngineWork.Rendering;
@@ -139,13 +140,23 @@ namespace ArctisAurora.EngineWork
         {
             GraphicsSettings settings = SettingsRegistry.Get<GraphicsSettings>();
             float scale = (TestRunner.active ? 1f : AGlfwWindow.PrimaryContentScale()) * UIScaling.Zoom;
-            RenderWindow window = new RenderWindow((uint)MathF.Ceiling(settings.window.width * scale),
-                                                   (uint)MathF.Ceiling(settings.window.height * scale));
+            SessionWindow? saved = TestRunner.active || settings.window.mode != WindowSetting.WindowMode.Windowed
+                ? null : SessionLayout.PrimaryRecord();
+            RenderWindow window = saved != null
+                ? new RenderWindow((uint)saved.width, (uint)saved.height)
+                : new RenderWindow((uint)MathF.Ceiling(settings.window.width * scale),
+                                   (uint)MathF.Ceiling(settings.window.height * scale));
             primary = window;
             window.hidden = Background.startsHidden;
             Publish(mainWindow, window);
 
             window.os.CreateWindow();
+            if (saved != null)
+            {
+                (int x, int y) = SessionLayout.PositionFor(saved);
+                window.os.SetPosition(x, y);
+                if (saved.maximized) window.os.Maximize();
+            }
             WireInput(window);
             window.os.SeedIsInWindow();
             window.gpuReady = true;   // the bootstrap steps build the primary's resources in stages
