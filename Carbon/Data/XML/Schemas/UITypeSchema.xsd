@@ -428,6 +428,7 @@
     <xs:attribute name="Text" type="xs:string" />
     <xs:attribute name="Masked" type="xs:boolean" />
     <xs:attribute name="Hint" type="xs:string" />
+    <xs:attribute name="FontName" type="xs:string" />
     <xs:attribute name="FontSize" type="xs:int" />
     <xs:attribute name="TextColorHex" type="xs:string" />
     <xs:attribute name="SelectionColorHex" type="xs:string" />
@@ -474,7 +475,10 @@
     <xs:attribute name="GrowWidth" type="xs:float" />
     <xs:attribute name="GrowGap" type="xs:float" />
     <xs:attribute name="MinBandSize" type="xs:float" />
+    <xs:attribute name="TextSize" type="xs:int" />
     <xs:attribute name="LineWidth" type="xs:float" />
+    <xs:attribute name="BorderWidth" type="xs:float" />
+    <xs:attribute name="ThickBorderWidth" type="xs:float" />
     <xs:attribute name="OutlineWidth" type="xs:float" />
     <xs:attribute name="GripSize" type="xs:float" />
     <xs:attribute name="SpareRows" type="xs:int" />
@@ -507,6 +511,11 @@
   <xs:complexType name="SheetPageStrip">
     <xs:sequence />
     <xs:attributeGroup ref="types:SheetPageStrip.Attributes" />
+  </xs:complexType>
+  <xs:element name="SheetPane" type="types:SheetPane" />
+  <xs:complexType name="SheetPane">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
   </xs:complexType>
   <xs:attributeGroup name="SearchHits.Attributes">
     <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
@@ -802,6 +811,25 @@
   <xs:complexType name="GraphView">
     <xs:sequence />
     <xs:attributeGroup ref="types:GraphView.Attributes" />
+  </xs:complexType>
+  <xs:attributeGroup name="FileRow.Attributes">
+    <xs:attributeGroup ref="types:Button.Attributes" />
+    <xs:attribute name="DragDistance" type="xs:float" />
+  </xs:attributeGroup>
+  <xs:element name="FileRow" type="types:FileRow" />
+  <xs:complexType name="FileRow">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:FileRow.Attributes" />
+  </xs:complexType>
+  <xs:element name="FolderDrop" type="types:FolderDrop" />
+  <xs:complexType name="FolderDrop">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
+  </xs:complexType>
+  <xs:element name="FolderList" type="types:FolderList" />
+  <xs:complexType name="FolderList">
+    <xs:sequence />
+    <xs:attributeGroup ref="types:Scrollable.Attributes" />
   </xs:complexType>
   <xs:simpleType name="BarTool">
     <xs:restriction base="xs:string">
@@ -1603,6 +1631,7 @@
     <xs:attribute name="Icon" type="xs:string" />
     <xs:attribute name="Panel" type="xs:string" />
     <xs:attribute name="Tab" type="xs:string" />
+    <xs:attribute name="Holds" type="xs:string" />
   </xs:attributeGroup>
   <xs:element name="RailButton" type="types:RailButton" />
   <xs:complexType name="RailButton">

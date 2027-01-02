@@ -126,6 +126,17 @@ namespace ArctisAurora.Core.UI.Text
             }
         }
 
+        [A_XSDElementProperty("FontName", "UI", "Font family, as named in the asset manifest.")]
+        public string fontName
+        {
+            get => line.fontName;
+            set
+            {
+                line.fontName = value;
+                if (hintLine != null) hintLine.fontName = value;
+            }
+        }
+
         [A_XSDElementProperty("FontSize", "UI", "Font size in pixels.")]
         public int fontSize
         {

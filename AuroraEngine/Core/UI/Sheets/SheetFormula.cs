@@ -123,21 +123,84 @@ namespace ArctisAurora.Core.UI.Sheets
         // moved by count when at or past at; a negative count moves those past the removed bands. Unparseable text is left alone.
         public static string ShiftCells(string raw, Func<string?, string?, bool> onPage, bool column, int at, int count)
         {
-            List<(int start, int end, string? file, string? page)> addresses = new List<(int, int, string?, string?)>();
+            int from = count < 0 ? at - count : at;
+            return MoveCells(raw, (string? file, string? page, ref Address first, ref Address last) =>
+            {
+                if (!onPage(file, page)) return true;
+                first.Shift(column, from, count);
+                last.Shift(column, from, count);
+                return true;
+            });
+        }
+
+        // The formula once rows or columns are deleted on the pages onPage answers for: ranges shrink, what was in them alone
+        // becomes #REF!. Unparseable text is left alone.
+        public static string DeleteCells(string raw, Func<string?, string?, bool> onPage, bool column, SheetCut cut) =>
+            MoveCells(raw, (string? file, string? page, ref Address first, ref Address last) =>
+            {
+                if (!onPage(file, page)) return true;
+                return column ? cut.Move(ref first.column, ref last.column) : cut.Move(ref first.row, ref last.row);
+            });
+
+        // The formula as it reads that many cells further down and right, the parts behind a $ staying; #REF! off the grid.
+        public static string MoveRelative(string raw, int rows, int columns) =>
+            MoveCells(raw, (string? file, string? page, ref Address first, ref Address last) =>
+            {
+                first.Move(rows, columns);
+                last.Move(rows, columns);
+                return first.IsOnGrid && last.IsOnGrid;
+            });
+
+        // Moves a cell, first and last alike, or a range's two corners; false when it reads nothing any more.
+        private delegate bool Mover(string? file, string? page, ref Address first, ref Address last);
+
+        private static string MoveCells(string raw, Mover move)
+        {
+            List<WrittenAddress> addresses = new List<WrittenAddress>(4);
             if (new Parser(raw, 1, null, addresses).Formula() == null) return raw;
 
-            int from = count < 0 ? at - count : at;
             string result = raw;
             for (int k = addresses.Count - 1; k >= 0; k--)
             {
-                (int start, int end, string? file, string? page) = addresses[k];
-                if (!onPage(file, page) || !SheetDocument.TryParseAddress(raw[start..end], out int row, out int col)) continue;
-                if ((column ? col : row) < from) continue;
-                string moved = column ? SheetDocument.Address(row, col + count) : SheetDocument.Address(row + count, col);
-                result = result[..start] + moved + result[end..];
+                WrittenAddress end = addresses[k];
+                WrittenAddress start = end.endsRange ? addresses[--k] : end;
+                Address first = start.address;
+                Address last = end.address;
+                bool isKept = move(start.file, start.page, ref first, ref last);
+                if (isKept && first == start.address && last == end.address) continue;
+
+                string moved = !isKept ? reference : end.endsRange ? first + raw[start.end..end.start] + last : first.ToString();
+                result = result[..start.start] + moved + result[end.end..];
             }
             return result;
         }
+
+        // A cell as a formula names it, its row and column each fixed by a $ or not.
+        private record struct Address(int row, int column, bool isRowFixed, bool isColumnFixed)
+        {
+            public int row = row;
+            public int column = column;
+
+            public readonly bool IsOnGrid => row >= 0 && column >= 0 && row < maxRows && column < maxColumns;
+
+            public void Shift(bool isColumn, int from, int count)
+            {
+                if (isColumn && column >= from) column += count;
+                if (!isColumn && row >= from) row += count;
+            }
+
+            public void Move(int rows, int columns)
+            {
+                if (!isRowFixed) row += rows;
+                if (!isColumnFixed) column += columns;
+            }
+
+            public override readonly string ToString() => (isColumnFixed ? "$" : "") + SheetDocument.ColumnName(column)
+                + (isRowFixed ? "$" : "") + (row + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        // An address where the formula writes it; endsRange on the second of a range, which follows its first.
+        private readonly record struct WrittenAddress(int start, int end, string? file, string? page, Address address, bool endsRange);
 
         // "Page", "[file]Page", quoted when a name needs it; the "!" is the caller's.
         public static string Prefix(string? file, string page)
@@ -362,9 +425,69 @@ namespace ArctisAurora.Core.UI.Sheets
                         if (!AsNumber(test, out double condition)) return Failure(test);
                         if (condition != 0d) return arguments[1].Evaluate(calc, home);
                         return arguments.Count == 3 ? arguments[2].Evaluate(calc, home) : SheetValue.Number(0d);
+                    case "COUNT":
+                        return Counted(calc, home);
+                    case "AND":
+                        return Joined(calc, home, true);
+                    case "OR":
+                        return Joined(calc, home, false);
                     default:
                         return SheetValue.Error(name);
                 }
+            }
+
+            // How many numbers the arguments hold; a cell's text, blanks and errors are not counted.
+            private SheetValue Counted(SheetCalc calc, SheetPage home)
+            {
+                int count = 0;
+                foreach (Node argument in arguments)
+                {
+                    if (argument is Reference cells)
+                    {
+                        SheetPage? target = cells.Target(calc, home);
+                        if (target == null) return cells.Missing(home);
+                        for (int r = cells.top; r <= cells.bottom; r++)
+                            for (int c = cells.left; c <= cells.right; c++)
+                                if (calc.Read(target, r, c).kind == SheetValueKind.Number) count++;
+                        continue;
+                    }
+
+                    SheetValue result = argument.Evaluate(calc, home);
+                    if (result.kind == SheetValueKind.Text) result = SheetValue.FromRaw(result.text);
+                    if (result.kind == SheetValueKind.Number) count++;
+                }
+                return SheetValue.Number(count);
+            }
+
+            // 1 when every number is other than 0, or with isAll off when any is, else 0; cells holding text or nothing are skipped.
+            private SheetValue Joined(SheetCalc calc, SheetPage home, bool isAll)
+            {
+                bool isAny = false;
+                bool isTrue = isAll;
+                foreach (Node argument in arguments)
+                {
+                    if (argument is Reference cells)
+                    {
+                        SheetPage? target = cells.Target(calc, home);
+                        if (target == null) return cells.Missing(home);
+                        for (int r = cells.top; r <= cells.bottom; r++)
+                            for (int c = cells.left; c <= cells.right; c++)
+                            {
+                                SheetValue v = calc.Read(target, r, c);
+                                if (v.kind == SheetValueKind.Error) return v;
+                                if (v.kind != SheetValueKind.Number) continue;
+                                isAny = true;
+                                isTrue = isAll ? isTrue && v.number != 0d : isTrue || v.number != 0d;
+                            }
+                        continue;
+                    }
+
+                    SheetValue result = argument.Evaluate(calc, home);
+                    if (!AsNumber(result, out double n)) return Failure(result);
+                    isAny = true;
+                    isTrue = isAll ? isTrue && n != 0d : isTrue || n != 0d;
+                }
+                return isAny ? SheetValue.Number(isTrue ? 1d : 0d) : SheetValue.Error(value);
             }
 
             // Sum, count, min and max of every argument; a range skips text and blanks. An error comes back, Empty otherwise.
@@ -456,10 +579,9 @@ namespace ArctisAurora.Core.UI.Sheets
             private readonly List<(int start, int end, string? file, string page)>? prefixes;
 
             // cell address spans met, when collected
-            private readonly List<(int start, int end, string? file, string? page)>? addresses;
+            private readonly List<WrittenAddress>? addresses;
 
-            public Parser(string s, int start, List<(int, int, string?, string)>? prefixes = null,
-                List<(int, int, string?, string?)>? addresses = null)
+            public Parser(string s, int start, List<(int, int, string?, string)>? prefixes = null, List<WrittenAddress>? addresses = null)
             {
                 this.s = s;
                 i = start;
@@ -597,12 +719,15 @@ namespace ArctisAurora.Core.UI.Sheets
                     i++;
                     return Cells(file, page);
                 }
-                if (char.IsAsciiLetter(c) || c == '_')
+                if (c == '"') return Text();
+                if (c == '#') return Lost();
+                if (char.IsAsciiLetter(c) || c == '_' || c == '$')
                 {
                     int start = i;
                     string word = Word();
                     int end = i;
                     char next = Peek();
+                    if ((next == '(' || next == '!') && word.Contains('$')) return null;
                     if (next == '(') return Function(word);
                     if (next == '!')
                     {
@@ -610,7 +735,7 @@ namespace ArctisAurora.Core.UI.Sheets
                         i++;
                         return Cells(null, word);
                     }
-                    return Address(word, start, null, null);
+                    return Cells(word, start, null, null);
                 }
                 return null;
             }
@@ -654,40 +779,66 @@ namespace ArctisAurora.Core.UI.Sheets
                 }
             }
 
+            // "text", with "" for a quote inside it.
+            private Node? Text()
+            {
+                StringBuilder text = new StringBuilder();
+                for (i++; i < s.Length; i++)
+                {
+                    if (s[i] == '"')
+                    {
+                        i++;
+                        if (i >= s.Length || s[i] != '"') return new Constant(SheetValue.Text(text.ToString()));
+                    }
+                    text.Append(s[i]);
+                }
+                return null;
+            }
+
+            // #REF!, what is left of a reference whose cells were deleted.
+            private Node? Lost()
+            {
+                if (string.Compare(s, i, reference, 0, reference.Length, StringComparison.OrdinalIgnoreCase) != 0) return null;
+                i += reference.Length;
+                return new Constant(SheetValue.Error(reference));
+            }
+
             // After "Page!" or "[file]Page!": an address, or a range.
             private Node? Cells(string? file, string page)
             {
-                SkipSpace();
-                if (i >= s.Length || !char.IsAsciiLetter(s[i])) return null;
+                char c = Peek();
+                if (c == '#') return Lost();
+                if (!char.IsAsciiLetter(c) && c != '$') return null;
                 int start = i;
-                return Address(Word(), start, file, page);
+                return Cells(Word(), start, file, page);
             }
 
             // A1, or A1:B3 when a second address follows.
-            private Node? Address(string first, int firstStart, string? file, string? page)
+            private Node? Cells(string first, int firstStart, string? file, string? page)
             {
-                if (!TryCell(first, out int row, out int column)) return Bad(first);
-                addresses?.Add((firstStart, firstStart + first.Length, file, page));
+                if (!TryCell(first, out Address from)) return Bad(first);
+                addresses?.Add(new WrittenAddress(firstStart, firstStart + first.Length, file, page, from, false));
                 if (Peek() != ':')
                 {
                     reads++;
-                    return new Reference(file, page, row, column, row, column);
+                    return new Reference(file, page, from.row, from.column, from.row, from.column);
                 }
 
                 i++;
-                SkipSpace();
-                if (i >= s.Length || !char.IsAsciiLetter(s[i])) return null;
+                char c = Peek();
+                if (!char.IsAsciiLetter(c) && c != '$') return null;
                 int secondStart = i;
                 string second = Word();
-                if (!TryCell(second, out int row2, out int column2)) return Bad(second);
-                addresses?.Add((secondStart, secondStart + second.Length, file, page));
-                reads += (Math.Abs((long)row2 - row) + 1) * (Math.Abs((long)column2 - column) + 1);
-                return new Reference(file, page, row, column, row2, column2);
+                if (!TryCell(second, out Address to)) return Bad(second);
+                addresses?.Add(new WrittenAddress(secondStart, secondStart + second.Length, file, page, to, true));
+                reads += (Math.Abs((long)to.row - from.row) + 1) * (Math.Abs((long)to.column - from.column) + 1);
+                return new Reference(file, page, from.row, from.column, to.row, to.column);
             }
 
             // A word that is not a cell: off the grid when shaped like one, otherwise an unknown name.
             private static Node Bad(string word)
             {
+                word = word.Replace("$", "");
                 int letters = 0;
                 while (letters < word.Length && char.IsAsciiLetter(word[letters])) letters++;
                 bool shaped = letters > 0 && letters < word.Length;
@@ -696,20 +847,27 @@ namespace ArctisAurora.Core.UI.Sheets
                 return new Constant(SheetValue.Error(shaped ? reference : name));
             }
 
-            private static bool TryCell(string word, out int row, out int column)
+            // A1, a $ before the letters or the digits fixing them.
+            private static bool TryCell(string word, out Address address)
             {
-                row = column = -1;
+                address = default;
+                bool isColumnFixed = word[0] == '$';
+                if (isColumnFixed) word = word[1..];
                 int letters = 0;
                 while (letters < word.Length && char.IsAsciiLetter(word[letters])) letters++;
                 if (letters == 0 || letters > 3 || letters == word.Length) return false;
-                return SheetDocument.TryParseAddress(word, out row, out column)
-                    && row >= 0 && column >= 0 && row < maxRows && column < maxColumns;
+
+                bool isRowFixed = word[letters] == '$';
+                if (isRowFixed) word = word.Remove(letters, 1);
+                if (!SheetDocument.TryParseAddress(word, out int row, out int column) || row < 0) return false;
+                address = new Address(row, column, isRowFixed, isColumnFixed);
+                return address.IsOnGrid;
             }
 
             private string Word()
             {
                 int start = i;
-                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_' || s[i] == '.')) i++;
+                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_' || s[i] == '.' || s[i] == '$')) i++;
                 return s.Substring(start, i - start);
             }
 
