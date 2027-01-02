@@ -215,7 +215,7 @@ namespace ArctisAurora.Core.UI.EditingBar
 
         private void ChangePage(Action<PageLayout> change)
         {
-            BarMenus.EditPage(editor, change);
+            BarMenus.EditPage(editor.Page, page => editor.SetPage(page), change);
             editor.FocusCaret();
         }
 
@@ -278,6 +278,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                     return new List<ContextMenuEntry>
                     {
                         new ContextMenuButton("Merge with the cell to the right", TextInputActions.MergeCellRight),
+                        new ContextMenuButton("Merge with the cell below", TextInputActions.MergeCellDown),
                         new ContextMenuButton("Split", TextInputActions.SplitCell)
                     };
                 case BarSlot.TableSize: return BarMenus.TableSizeEntries(editor);
@@ -286,8 +287,8 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.ObjectWrap: return BarMenus.WrapEntries(editor);
                 case BarSlot.View:
                     return editor.ViewedPage is PageLayout viewed ? BarMenus.ViewPanel(editor, viewed) : base.Menu(slot);
-                case BarSlot.Paper: return BarMenus.PaperEntries(editor);
-                case BarSlot.Margins: return BarMenus.MarginEntries(editor);
+                case BarSlot.Paper: return BarMenus.PaperEntries(() => editor.Page, page => editor.SetPage(page));
+                case BarSlot.Margins: return BarMenus.MarginEntries(() => editor.Page, page => editor.SetPage(page));
                 case BarSlot.PlannerView: return PlannerBar.NoteViews(editor);
                 case BarSlot.PlannerShow: return BarMenus.ListShowEntries(editor);
                 case BarSlot.PlannerDepth: return BarMenus.ListDepthEntries(editor);

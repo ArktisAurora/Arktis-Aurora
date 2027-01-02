@@ -46,6 +46,13 @@ namespace ArctisAurora.Core.Pdf
         public void Save(string path, int catalog, int info)
         {
             using MemoryStream file = new MemoryStream();
+            Save(file, catalog, info);
+            File.WriteAllBytes(path, file.ToArray());
+        }
+
+        // Writes the file into an empty stream that knows its position.
+        public void Save(MemoryStream file, int catalog, int info)
+        {
             Write(file, "%PDF-1.7\n%âãÏÓ\n");
 
             long[] offsets = new long[objects.Count];
@@ -64,8 +71,6 @@ namespace ArctisAurora.Core.Pdf
                 table.Append($"{offset:D10} 00000 n \n");
             table.Append($"trailer\n<< /Size {objects.Count + 1} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n");
             Write(file, table.ToString());
-
-            File.WriteAllBytes(path, file.ToArray());
         }
 
         // A number as PDF writes it: invariant, at most three decimals.

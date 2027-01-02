@@ -10,6 +10,7 @@ namespace ArctisAurora.Core.UI.Controls
     public sealed class DropdownControl : ButtonControl
     {
         private readonly LabelControl caption;
+        private readonly LabelControl startCaption;
 
         public IReadOnlyList<string> options = Array.Empty<string>();
         public Action<string>? onPicked;
@@ -25,13 +26,25 @@ namespace ArctisAurora.Core.UI.Controls
         public string selected
         {
             get => caption.text;
-            set => caption.text = value;
+            set => caption.text = startCaption.text = value;
+        }
+
+        [A_XSDElementProperty("AlignStart", "UI", "Puts the caption and the options at the left, as in a text box, not in the middle.")]
+        public bool alignStart
+        {
+            get => caption.hidden;
+            set
+            {
+                caption.hidden = value;
+                startCaption.hidden = !value;
+            }
         }
 
         public DropdownControl()
         {
             ControlParts.Build(this);
             caption = (LabelControl)FindByName("Dropdown.Caption");
+            startCaption = (LabelControl)FindByName("Dropdown.StartCaption");
         }
 
         public override bool OnPointerRelease(PointerEvent e)
@@ -44,7 +57,7 @@ namespace ArctisAurora.Core.UI.Controls
                 entries.Add(new ContextMenuButton(option, () => Pick(option)));
 
             ContextMenus.OpenFrom(entries, this,
-                new Vector2(arrangedRect.x, arrangedRect.y + arrangedRect.height), arrangedRect.width, centered: true);
+                new Vector2(arrangedRect.x, arrangedRect.y + arrangedRect.height), arrangedRect.width, centered: !alignStart);
             return true;
         }
 

@@ -176,7 +176,7 @@ namespace ArctisAurora.Core.UI.Document
 
                 Control item = block ?? (Control)child;
                 float blockTop = y;
-                if (table != null) blockTop = space?.Push(bands, y, table.FirstRowHeight) ?? bands.Push(y, table.FirstRowHeight);
+                if (table != null) blockTop = space?.Push(bands, y, table.FirstRowHeight(bands)) ?? bands.Push(y, table.FirstRowHeight(bands));
                 else if (locked != null) blockTop = space?.Push(bands, y, locked.DesiredSize.Y) ?? bands.Push(y, locked.DesiredSize.Y);
                 else if (contents != null) blockTop = space?.Push(bands, y, contents.FirstRowHeight) ?? bands.Push(y, contents.FirstRowHeight);
                 else if (figure != null) blockTop = space?.Push(bands, y, figure.DesiredSize.Y) ?? bands.Push(y, figure.DesiredSize.Y);

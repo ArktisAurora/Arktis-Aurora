@@ -1,4 +1,5 @@
 using ArctisAurora.Core.Filing;
+using ArctisAurora.Core.UI.Document;
 using ArctisAurora.Core.UI.Menus;
 using ArctisAurora.Core.UI.Sheets;
 using ArctisAurora.Core.UI.Text;
@@ -24,6 +25,10 @@ namespace ArctisAurora.Core.UI.EditingBar
         private int size;
         private string sizeText = string.Empty;
 
+        // its page's paper, and the caption made from it
+        private PageLayout? paper;
+        private string paperText = string.Empty;
+
         // what turns a CSV into a sheet in this bar's app
         private Action? convertCsv;
 
@@ -48,6 +53,11 @@ namespace ArctisAurora.Core.UI.EditingBar
             {
                 size = px;
                 sizeText = px.ToString(CultureInfo.InvariantCulture);
+            }
+            if (!ReferenceEquals(paper, editor.printing.paper))
+            {
+                paper = editor.printing.paper;
+                paperText = BarMenus.PaperCaption(paper);
             }
         }
 
@@ -77,9 +87,27 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.FindByResult: return canStyle ? new SlotState(SlotUse.One, format.isFindable) : default;
                 case BarSlot.Csv: return Use(hasSheet, editor.document?.isCsv == true && convertCsv == null ? SlotUse.One : SlotUse.Many);
 
+                case BarSlot.Paper: return CanSetPrint ? new SlotState(SlotUse.Many, false, paperText) : default;
+                case BarSlot.Portrait: return CanSetPrint ? new SlotState(SlotUse.One, !editor.printing.paper.landscape) : default;
+                case BarSlot.Landscape: return CanSetPrint ? new SlotState(SlotUse.One, editor.printing.paper.landscape) : default;
+                case BarSlot.Margins: return Use(CanSetPrint, SlotUse.Many);
+                case BarSlot.PrintArea: return CanSetPrint ? new SlotState(SlotUse.Many, editor.printing.area != null) : default;
+                case BarSlot.RepeatRows:
+                    return CanSetPrint ? new SlotState(SlotUse.Many, editor.printing.repeatRows != null || editor.printing.repeatColumns != null) : default;
+                case BarSlot.Fit: return CanSetPrint ? new SlotState(SlotUse.Many, editor.printing.IsFitted || editor.printing.scale != 100) : default;
+                case BarSlot.Print: return Use(hasSheet, SlotUse.Many);
+
                 default: return default;
             }
         }
+
+        // A CSV has nowhere to keep print settings.
+        private bool CanSetPrint => canStyle && !editor.document!.isCsv;
+
+        private void SetPaper(PageLayout page) => editor.SetPrint(print => print.paper = page);
+
+        private void Turn(bool isLandscape) =>
+            editor.On(() => BarMenus.EditPage(editor.printing.paper, SetPaper, page => page.landscape = isLandscape));
 
         private static SlotState Use(bool can, SlotUse use) => can ? new SlotState(use) : default;
 
@@ -107,6 +135,8 @@ namespace ArctisAurora.Core.UI.EditingBar
                 case BarSlot.Filter: editor.On(editor.ToggleFilter); break;
                 case BarSlot.FindByResult: editor.On(editor.ToggleFindable); break;
                 case BarSlot.Csv: ExportCsv(); break;
+                case BarSlot.Portrait: Turn(false); break;
+                case BarSlot.Landscape: Turn(true); break;
             }
         }
 
@@ -182,6 +212,12 @@ namespace ArctisAurora.Core.UI.EditingBar
                     entries.Add(new ContextMenuButton("Export page as CSV", ExportCsv));
                     if (editor.document?.isCsv == true && convertCsv != null) entries.Add(new ContextMenuButton("Convert CSV to sheet", convertCsv));
                     return entries;
+                case BarSlot.Paper: return BarMenus.PaperEntries(() => editor.printing.paper, SetPaper);
+                case BarSlot.Margins: return BarMenus.MarginEntries(() => editor.printing.paper, SetPaper);
+                case BarSlot.PrintArea: return BarMenus.PrintAreaEntries(editor);
+                case BarSlot.RepeatRows: return BarMenus.RepeatEntries(editor);
+                case BarSlot.Fit: return BarMenus.FitEntries(editor);
+                case BarSlot.Print: return BarMenus.PrintEntries(editor);
                 default: return base.Menu(slot);
             }
         }

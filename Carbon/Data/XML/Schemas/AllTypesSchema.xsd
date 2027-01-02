@@ -184,6 +184,7 @@
       <xs:enumeration value="Icon" />
       <xs:enumeration value="Image" />
       <xs:enumeration value="KeyCapture" />
+      <xs:enumeration value="PagePreview" />
       <xs:enumeration value="Ring" />
       <xs:enumeration value="Slider" />
       <xs:enumeration value="Switch" />

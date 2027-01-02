@@ -1405,6 +1405,7 @@
     <xs:attributeGroup ref="types:Button.Attributes" />
     <xs:attribute name="Options" type="xs:string" />
     <xs:attribute name="Selected" type="xs:string" />
+    <xs:attribute name="AlignStart" type="xs:boolean" />
   </xs:attributeGroup>
   <xs:element name="Dropdown" type="types:Dropdown" />
   <xs:complexType name="Dropdown">
@@ -1434,6 +1435,11 @@
   <xs:complexType name="KeyCapture">
     <xs:sequence />
     <xs:attributeGroup ref="types:Button.Attributes" />
+  </xs:complexType>
+  <xs:element name="PagePreview" type="types:PagePreview" />
+  <xs:complexType name="PagePreview">
+    <xs:sequence />
+    <xs:attributeGroup ref="EntityRegistry:Control.Attributes" />
   </xs:complexType>
   <xs:element name="Ring" type="types:Ring" />
   <xs:complexType name="Ring">

@@ -15,6 +15,7 @@ using ArctisAurora.Core.UI.Windows;
 using Image = Arctis.Imaging.Image;
 using System.Numerics;
 using System.Text;
+using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Sheets
 {
@@ -957,6 +958,59 @@ namespace ArctisAurora.Core.UI.Sheets
             bool isNothing = after == (0, 0) && (rows || columns);
             if (!isNothing && after != (shown.frozenRows, shown.frozenColumns))
                 Record(after == (0, 0) ? "Unfreeze" : "Freeze", new SheetFreezeEdit(document, shown, after));
+        }
+        #endregion
+
+        #region ---- printing ----
+        private static readonly SheetPrint defaultPrint = new SheetPrint();
+
+        // The shown page's print settings; never written through.
+        public SheetPrint printing => sheet != null ? PrintOf(sheet.page) : defaultPrint;
+
+        internal static SheetPrint PrintOf(SheetPage page) => page.print ?? defaultPrint;
+
+        // Changes a copy of the shown page's print settings. A CSV has nowhere to keep any.
+        public void SetPrint(Action<SheetPrint> change)
+        {
+            if (sheet != null) SetPrint(sheet.page, change);
+        }
+
+        // Changes a copy of any page's.
+        internal void SetPrint(SheetPage page, Action<SheetPrint> change)
+        {
+            if (editing || document.isCsv || !document.pages.Contains(page)) return;
+
+            SheetPrint before = PrintOf(page);
+            SheetPrint after = before.Clone();
+            change(after);
+            if (!XNode.DeepEquals(SheetXml.WritePrint(before), SheetXml.WritePrint(after)))
+                Record("Print settings", new SheetPrintEdit(document, page, after));
+        }
+
+        // Prints the selection alone, or everything.
+        public void SetPrintArea(bool isSelection) => SetPrint(print => print.area = isSelection ? Range() : null);
+
+        // Prints the selection's rows, or its columns, again on every sheet of paper after their own.
+        public void Repeat(bool columns)
+        {
+            SheetRange range = Range();
+            SetPrint(print =>
+            {
+                if (columns) print.repeatColumns = new SheetRows(range.left, range.right);
+                else print.repeatRows = new SheetRows(range.top, range.bottom);
+            });
+        }
+
+        public void RepeatNothing() => SetPrint(print => print.repeatRows = print.repeatColumns = null);
+
+        // What every sheet of paper of the document draws.
+        public RecordedPage[] PaperPages() => PaperPages(out _);
+
+        // The same, with the page each is of.
+        internal RecordedPage[] PaperPages(out SheetPage[] owners)
+        {
+            if (editing) sheet!.field.Commit();
+            return SheetPaper.Pages(this, out owners);
         }
         #endregion
 

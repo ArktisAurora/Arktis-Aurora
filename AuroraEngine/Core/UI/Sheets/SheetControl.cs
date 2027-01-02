@@ -101,10 +101,15 @@ namespace ArctisAurora.Core.UI.Sheets
         // content zoom, multiplying every design size above and the stored band sizes
         private float zoom = 1f;
 
-        public SheetControl(SheetEditorControl editor, SheetPage page)
+        // off screen for a PDF or a printer: one sheet of paper's cells alone
+        internal readonly bool isPaper;
+        private PaperCells paper;
+
+        public SheetControl(SheetEditorControl editor, SheetPage page, bool isPaper = false)
         {
             this.editor = editor;
             this.page = page;
+            this.isPaper = isPaper;
             ParseXML("sheet", this);
             body = Pane("SheetGrid.Body");
             topPane = Pane("SheetGrid.Top");
@@ -122,8 +127,16 @@ namespace ArctisAurora.Core.UI.Sheets
             freezeLines = Parts("SheetGrid.FreezeLines");
 
             MeasureHidden();
-            SetZoom(DocumentEditorControl.DocumentZoom);
+            SetZoom(isPaper ? PdfExport.zoom : DocumentEditorControl.DocumentZoom);
         }
+
+        // Whether it draws its cells alone.
+        internal bool IsBare => isPaper || editor.bare;
+
+        // How much wider than on screen borders are drawn.
+        internal float BorderScale => isPaper ? zoom : 1f;
+
+        internal bool HasGridLines => !isPaper || page.print?.hasGridLines == true;
 
         private PartsControl Parts(string part) => (PartsControl)FindByName(part);
 
@@ -151,7 +164,7 @@ namespace ArctisAurora.Core.UI.Sheets
         // Re-lays the grid at a content zoom; a bare one keeps its written size.
         internal void SetZoom(float value)
         {
-            if (value == zoom || editor.bare) return;
+            if (value == zoom || editor.bare && !isPaper) return;
             ScaleBy(value / zoom);
             zoom = value;
             InvalidateLayout();
@@ -159,8 +172,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
         #region ---- geometry ----
         // zoomed header bands and page geometry
-        public float HeaderWidth => editor.bare ? 0f : headerWidth * zoom;
-        public float HeaderHeight => editor.bare ? 0f : headerHeight * zoom;
+        public float HeaderWidth => IsBare ? 0f : headerWidth * zoom;
+        public float HeaderHeight => IsBare ? 0f : headerHeight * zoom;
         internal float ColumnLeft(int column) => page.ColumnLeft(column) * zoom;
         internal float RowTop(int row) => (hiddenRows != null ? hiddenRows.RowTop(page, row) : page.RowTop(row)) * zoom;
         private float ColumnWidth(int column) => page.ColumnWidth(column) * zoom;
@@ -297,6 +310,11 @@ namespace ArctisAurora.Core.UI.Sheets
             WriteArranged(finalRect);
             for (int i = 0; i < children.Count; i++)
                 if (children[i] is PartsControl parts) parts.Arrange(finalRect);
+            if (isPaper)
+            {
+                ArrangePaper(finalRect);
+                return;
+            }
 
             LayoutRect view = Viewport();
             Vector2 origin = Origin;
@@ -322,6 +340,59 @@ namespace ArctisAurora.Core.UI.Sheets
             if (!editor.bare) ArrangeHeaders(finalRect, view, origin, in scrolled);
             for (int i = 0; i < children.Count; i++)
                 if (children[i] is PartsControl parts && (editor.bare || parts != columnNames && parts != rowNames)) parts.Settle(finalRect);
+        }
+
+        // Lays one sheet of paper out.
+        internal void Lay(in PaperCells cells, LayoutRect sheet)
+        {
+            paper = cells;
+            SetFlag(ArrangeFlags.ArrangeDirty, true);
+            Arrange(sheet);
+        }
+
+        // A sheet of paper's cells in Body, and what it repeats in the panes round them.
+        private void ArrangePaper(LayoutRect finalRect)
+        {
+            SheetRange cells = paper.cells;
+            float left = paper.corner.X;
+            float top = paper.corner.Y;
+            SheetRange above = cells;
+            SheetRange beside = cells;
+            if (paper.rows is SheetRows rows)
+            {
+                above = cells with { top = page.NextShown(rows.first), bottom = page.PreviousShown(rows.last) };
+                top += RowTop(rows.last + 1) - RowTop(rows.first);
+            }
+            if (paper.columns is SheetRows columns)
+            {
+                beside = cells with { left = columns.first, right = columns.last };
+                left += ColumnLeft(columns.last + 1) - ColumnLeft(columns.first);
+            }
+
+            bool hasRows = paper.rows != null && above.bottom >= above.top;
+            bool hasColumns = paper.columns != null;
+            ShowPaper(body, in cells, left, top);
+            if (hasRows) ShowPaper(topPane, in above, left, paper.corner.Y);
+            else topPane.Clear(Hidden);
+            if (hasColumns) ShowPaper(leftPane, in beside, paper.corner.X, top);
+            else leftPane.Clear(Hidden);
+            if (hasRows && hasColumns) ShowPaper(cornerPane, above with { left = beside.left, right = beside.right }, paper.corner.X, paper.corner.Y);
+            else cornerPane.Clear(Hidden);
+
+            field.Arrange(Hidden);
+            growRows.Arrange(Hidden);
+            growColumns.Arrange(Hidden);
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] is PartsControl parts) parts.Settle(finalRect);
+        }
+
+        // Draws a range in a pane with its first cell at a point.
+        private void ShowPaper(SheetPaneControl pane, in SheetRange range, float x, float y)
+        {
+            float left = ColumnLeft(range.left);
+            float top = RowTop(range.top);
+            LayoutRect rect = new LayoutRect(x, y, ColumnLeft(range.right + 1) - left, RowTop(range.bottom + 1) - top);
+            pane.Show(rect, rect, new Vector2(x - left, y - top), in range);
         }
 
         // Keeps the page's frozen rows and columns, or none of either the view is too small for.
