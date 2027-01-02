@@ -1071,6 +1071,51 @@
 		</Scrollable>
 	</OutlinePanel>
 
+	<!-- the cells in one part of a sheet's view. A fill is painted with its cell's colour, over the black written here; a
+		 cell's text takes its font, and its size over the grid's TextSize -->
+	<SheetPane Alpha="0">
+		<Parts Name="SheetPane.Fills">
+			<Template><Panel ColorHex="#000000" Bind="ColorHex=color"/></Template>
+		</Parts>
+		<!-- the cells search found something in, and the one of the picked hit -->
+		<Parts Name="SheetPane.Found">
+			<Template><Panel Alpha="0.22" Role="Accent"/></Template>
+		</Parts>
+		<Parts Name="SheetPane.FoundPicked">
+			<Template><Panel Alpha="0.5" Role="Accent"/></Template>
+		</Parts>
+		<Parts Name="SheetPane.Lines">
+			<Template><Panel Role="Line"/></Template>
+		</Parts>
+		<!-- the lines the user drew round cells -->
+		<Parts Name="SheetPane.Borders">
+			<Template><Panel Role="Ink"/></Template>
+		</Parts>
+		<Parts Name="SheetPane.Cells">
+			<Template When="isBold"><Label FontStyle="Bold" Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
+			<Template><Label Margin="4,0" Role="Ink" Bind="Text=text, FontName=fontName, FontSize=fontSize"/></Template>
+		</Parts>
+		<!-- at the end of a cell that search finds by its result -->
+		<Parts Name="SheetPane.Findable">
+			<Template><Icon Width="10" Height="10" Margin="0,2,0,0" Icon="find-by-result" Role="MutedInk"/></Template>
+		</Parts>
+		<!-- at the end of a filtered column's header, lit while the column has a condition -->
+		<Parts Name="SheetPane.Funnels">
+			<Template When="isOn">
+				<Panel Width="18" Height="18" Margin="0,3,0,0" Role="Accent" CornerRole="Control"><Icon Width="11" Height="11" Icon="filter" Role="Ink"/></Panel>
+			</Template>
+			<Template>
+				<Panel Width="18" Height="18" Margin="0,3,0,0" Role="Chrome" CornerRole="Control" EdgeRole="Line" EdgeThickness="1"><Icon Width="11" Height="11" Icon="filter" Role="MutedInk"/></Panel>
+			</Template>
+		</Parts>
+
+		<!-- the selected range and the active cell -->
+		<Panel Name="SheetPane.Selection" Alpha="0.18" Role="Accent" HitTestable="false"/>
+		<Parts Name="SheetPane.Outline">
+			<Template><Panel Role="Accent"/></Template>
+		</Parts>
+	</SheetPane>
+
 	<!-- the rows are filled with LayerItem, the top layer first -->
 	<SheetLayers Width="200" Alpha="0">
 		<StackPanel Name="SheetLayers.Rows" Alpha="0" HorizontalAlignment="Stretch">

@@ -34,6 +34,7 @@
 	<Asset Type="UIDocumentAsset" Name="recovery-key" Source="XML/Documents/UI/RecoveryKey.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="font-import"  Source="XML/Documents/UI/FontImport.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="sheet-grow"       Source="XML/Documents/UI/SheetGrow.ui.axml"/>
+	<Asset Type="UIDocumentAsset" Name="sheet-filter"     Source="XML/Documents/UI/SheetFilter.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="formula"          Source="XML/Documents/UI/Formula.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-ticket"   Source="XML/Documents/UI/PlannerTicket.ui.axml"/>
 	<Asset Type="UIDocumentAsset" Name="planner-category" Source="XML/Documents/UI/PlannerCategory.ui.axml"/>

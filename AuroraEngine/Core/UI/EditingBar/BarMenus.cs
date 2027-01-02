@@ -22,6 +22,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         internal static string lastHighlight = MarkdownFormat.DefaultHighlightHex;
         internal static ListMarker lastBullet = ListMarker.Disc;
         internal static ListMarker lastNumber = ListMarker.Decimal;
+        internal static SheetLine lastLine = SheetLine.Thin;
 
         private const string DefaultColour = "#E06C75";
 
@@ -49,6 +50,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             lastHighlight = MarkdownFormat.DefaultHighlightHex;
             lastBullet = ListMarker.Disc;
             lastNumber = ListMarker.Decimal;
+            lastLine = SheetLine.Thin;
         }
 
         private static readonly (string caption, TextStyleType type)[] styleOptions =
@@ -127,6 +129,19 @@ namespace ArctisAurora.Core.UI.EditingBar
             ("Currency", "€#,##0.00")
         };
 
+        private static readonly (string caption, SheetEdges edges)[] borderOptions =
+        {
+            ("All", SheetEdges.All),
+            ("Outside", SheetEdges.Outside),
+            ("Inside", SheetEdges.Inside),
+            ("Top", SheetEdges.Top),
+            ("Bottom", SheetEdges.Bottom),
+            ("Left", SheetEdges.Left),
+            ("Right", SheetEdges.Right)
+        };
+
+        private static readonly string[] lineNames = { "Thin", "Thick" };
+
         #region ---- text ----
         internal static string StyleCaption(TextStyleType type)
         {
@@ -162,9 +177,14 @@ namespace ArctisAurora.Core.UI.EditingBar
                 entries.Add(weight);
                 entries.Add(new ContextMenuLine());
             }
-            entries.Add(new ContextMenuContent(FontList(editor), true));
+            entries.Add(new ContextMenuContent(FontList(asset => PickFont(editor, asset)), true));
             return entries;
         }
+
+        internal static List<ContextMenuEntry> FontEntries(SheetEditorControl editor) => new List<ContextMenuEntry>(1)
+        {
+            new ContextMenuContent(FontList(asset => editor.On(() => editor.SetFont(asset))), true)
+        };
 
         internal static List<ContextMenuEntry> VariantEntries(DocumentEditorControl editor)
         {
@@ -183,7 +203,7 @@ namespace ArctisAurora.Core.UI.EditingBar
         }
 
         // Imported families in their own fonts, then the installed ones in their previews.
-        internal static ScrollableControl FontList(DocumentEditorControl editor)
+        private static ScrollableControl FontList(Action<string> pick)
         {
             StackPanelControl rows = new StackPanelControl
             {
@@ -198,7 +218,7 @@ namespace ArctisAurora.Core.UI.EditingBar
             {
                 names.Add(family);
                 string picked = asset;
-                rows.AddChild(FontRow(family, asset, () => PickFont(editor, picked)));
+                rows.AddChild(FontRow(family, asset, () => pick(picked)));
             }
 
             rows.AddChild(FontHeader("More fonts"));
@@ -211,7 +231,7 @@ namespace ArctisAurora.Core.UI.EditingBar
                     string? preview = FontLibrary.PreviewOf(family.name);
                     InstalledFamily picked = family;
                     rows.AddChild(FontRow(preview ?? family.name, preview != null ? FontPreviews.AssetName : "default",
-                        () => FontLibrary.Import(picked, asset => PickFont(editor, asset))));
+                        () => FontLibrary.Import(picked, pick)));
                 }
 
             ScrollableControl list = new ScrollableControl
@@ -272,18 +292,35 @@ namespace ArctisAurora.Core.UI.EditingBar
         internal static List<ContextMenuEntry> TextSizeEntries(DocumentEditorControl editor, string current)
         {
             bool isRange = editor.SelectedRange(out DocumentAddress from, out DocumentAddress to);
+            return SizeField(current, px =>
+            {
+                if (isRange) editor.ApplyStyleTo(from, to, new StyleDelta(fontSize: px));
+                else editor.ArmStyle(new StyleDelta(fontSize: px));
+            }, () => Leave(editor));
+        }
+
+        // A field for the selected cells' size; the sheet gets the keyboard back once the key that closed it is through.
+        internal static List<ContextMenuEntry> TextSizeEntries(SheetEditorControl editor, string current) =>
+            SizeField(current, editor.SetTextSize, () =>
+            {
+                ContextMenus.Close();
+                UIEngine.SetActiveControl(null!);
+                Engine.Post(() =>
+                {
+                    if (!editor.destroyed) editor.On(static () => { });
+                });
+            });
+
+        private static List<ContextMenuEntry> SizeField(string current, Action<int> pick, Action leave)
+        {
             Control panel = Control.ParseXML("text-size");
             TextBoxControl field = (TextBoxControl)panel.FindByName("TextSize.Field");
             field.text = current;
-            field.onCancel = () => Leave(editor);
+            field.onCancel = leave;
             field.onCommit = value =>
             {
-                if (int.TryParse(value, out int px) && px >= minPx && px <= maxPx)
-                {
-                    if (isRange) editor.ApplyStyleTo(from, to, new StyleDelta(fontSize: px));
-                    else editor.ArmStyle(new StyleDelta(fontSize: px));
-                }
-                Leave(editor);
+                if (int.TryParse(value, out int px) && px >= minPx && px <= maxPx) pick(px);
+                leave();
             };
             Engine.Post(() =>
             {
@@ -788,6 +825,22 @@ namespace ArctisAurora.Core.UI.EditingBar
             Millimetres("Row height", () => editor.BandSize(false), px => editor.SetBandSize(false, px)),
             Millimetres("Column width", () => editor.BandSize(true), px => editor.SetBandSize(true, px))
         };
+
+        // Which edges of the selection get a line, then the line the next one is drawn with.
+        internal static List<ContextMenuEntry> BorderEntries(SheetEditorControl editor)
+        {
+            List<ContextMenuEntry> entries = new List<ContextMenuEntry>(11);
+            foreach ((string caption, SheetEdges edges) in borderOptions)
+            {
+                SheetEdges picked = edges;
+                entries.Add(new ContextMenuButton(caption, () => editor.On(() => editor.SetBorders(picked, lastLine))));
+            }
+            entries.Insert(3, new ContextMenuButton("None", () => editor.On(() => editor.SetBorders(SheetEdges.All, SheetLine.None))));
+            entries.Insert(4, new ContextMenuLine());
+            entries.Add(new ContextMenuLine());
+            entries.Add(new ContextMenuChoices(string.Empty, lineNames, () => (int)lastLine - 1, index => lastLine = (SheetLine)(index + 1)));
+            return entries;
+        }
 
         internal static string NumberCaption(string? number)
         {

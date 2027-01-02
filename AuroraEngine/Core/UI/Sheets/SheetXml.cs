@@ -1,11 +1,13 @@
 using ArctisAurora.Core.Filing;
 using ArctisAurora.Core.Security;
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 
 namespace ArctisAurora.Core.UI.Sheets
 {
-    // <Sheet Name Fixed><Page Name Rows Columns><Column At Width/><Row At Height/><Format At Bold Fill Number/><Layer Name Visible><Cell At>text</Cell></Layer></Page></Sheet>
+    // <Sheet Name Fixed><Page Name Rows Columns FrozenRows FrozenColumns><Column At Width/><Row At Height/><Format At Bold Fill Number/>
+    // <Filter At Hidden><Keep Column Test Value Other><Shown>text</Shown></Keep></Filter><Layer Name Visible><Cell At>text</Cell></Layer></Page></Sheet>
     public static class SheetXml
     {
         public static SheetDocument Load(string path, PasswordKey? key = null)
@@ -50,6 +52,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 page.rows = Count(element, "Rows") ?? SheetPage.defaultSize;
                 page.columns = Count(element, "Columns") ?? SheetPage.defaultSize;
             }
+            page.frozenRows = Count(element, "FrozenRows") ?? 0;
+            page.frozenColumns = Count(element, "FrozenColumns") ?? 0;
 
             foreach (XElement child in element.Elements())
             {
@@ -74,7 +78,18 @@ namespace ArctisAurora.Core.UI.Sheets
                                 (string?)child.Attribute("Bold") == "true",
                                 Fill(child),
                                 (string?)child.Attribute("Number"),
-                                (string?)child.Attribute("Findable") == "true"));
+                                (string?)child.Attribute("Findable") == "true",
+                                (string?)child.Attribute("Font"),
+                                Count(child, "Size") ?? 0,
+                                new SheetBorders(Line(child, "BorderTop"), Line(child, "BorderRight"), Line(child, "BorderBottom"), Line(child, "BorderLeft"))));
+                        else page.extra.Add(new XElement(child));
+                        break;
+                    case "Merge":
+                        if (TryRange((string?)child.Attribute("At") ?? "", out SheetRange merge) && !IsOverlapping(page, in merge)) page.merges.Add(merge);
+                        else page.extra.Add(new XElement(child));
+                        break;
+                    case "Filter":
+                        if (page.filter == null && ReadFilter(child) is SheetFilter filter) page.filter = filter;
                         else page.extra.Add(new XElement(child));
                         break;
                     case "Layer":
@@ -112,6 +127,50 @@ namespace ArctisAurora.Core.UI.Sheets
             return layer;
         }
 
+        // Null when any of it does not read, so it is kept as it came.
+        private static SheetFilter? ReadFilter(XElement element)
+        {
+            if (!TryRange((string?)element.Attribute("At") ?? "", out SheetRange range) || range.top == range.bottom) return null;
+
+            SheetCondition?[] conditions = new SheetCondition?[range.right - range.left + 1];
+            foreach (XElement child in element.Elements())
+            {
+                if (child.Name.LocalName != "Keep"
+                    || !SheetDocument.TryParseAddress((string?)child.Attribute("Column") ?? "", out _, out int column)
+                    || column < range.left || column > range.right
+                    || !Enum.TryParse((string?)child.Attribute("Test") ?? nameof(SheetTest.None), out SheetTest test)) return null;
+
+                List<string> shown = new List<string>();
+                foreach (XElement value in child.Elements("Shown")) shown.Add(value.Value);
+                conditions[column - range.left] = new SheetCondition(test, (string?)child.Attribute("Value") ?? "",
+                    (string?)child.Attribute("Other") ?? "", shown.Count > 0 ? shown.ToArray() : null);
+            }
+
+            return TryRows((string?)element.Attribute("Hidden") ?? "", in range, out List<SheetRows> hidden)
+                ? new SheetFilter(range, conditions, new SheetHiddenRows(hidden))
+                : null;
+        }
+
+        // "4:9 12" as runs of rows under a range's first, from the top down.
+        private static bool TryRows(string text, in SheetRange range, out List<SheetRows> runs)
+        {
+            string[] parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            runs = new List<SheetRows>(parts.Length);
+            int above = range.top;
+            foreach (string part in parts)
+            {
+                int colon = part.IndexOf(':');
+                string start = colon < 0 ? part : part[..colon];
+                string end = colon < 0 ? part : part[(colon + 1)..];
+                if (!int.TryParse(start, NumberStyles.None, CultureInfo.InvariantCulture, out int first)
+                    || !int.TryParse(end, NumberStyles.None, CultureInfo.InvariantCulture, out int last)
+                    || --first <= above || --last < first || last > range.bottom) return false;
+                SheetHiddenRows.Append(runs, first, last);
+                above = last;
+            }
+            return true;
+        }
+
         private static float? Number(XElement element, string attribute) =>
             float.TryParse((string?)element.Attribute(attribute), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && value > 0f
                 ? value
@@ -121,6 +180,31 @@ namespace ArctisAurora.Core.UI.Sheets
             int.TryParse((string?)element.Attribute(attribute), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
                 ? value
                 : null;
+
+        private static SheetLine Line(XElement element, string attribute) => (string?)element.Attribute(attribute) switch
+        {
+            "Thin" => SheetLine.Thin,
+            "Thick" => SheetLine.Thick,
+            _ => SheetLine.None
+        };
+
+        // "A1:B3" from its top left to its bottom right; a single cell is no range.
+        private static bool TryRange(string text, out SheetRange range)
+        {
+            range = default;
+            int colon = text.IndexOf(':');
+            if (colon < 0 || !SheetDocument.TryParseAddress(text[..colon], out int top, out int left)
+                || !SheetDocument.TryParseAddress(text[(colon + 1)..], out int bottom, out int right)) return false;
+            range = new SheetRange(top, left, bottom, right);
+            return top >= 0 && left >= 0 && bottom >= top && right >= left && !range.IsCell;
+        }
+
+        private static bool IsOverlapping(SheetPage page, in SheetRange range)
+        {
+            foreach (SheetRange merge in page.merges)
+                if (merge.DoesIntersect(in range)) return true;
+            return false;
+        }
 
         // A fill as #RRGGBB or RRGGBB; anything else is dropped.
         private static string? Fill(XElement element)
@@ -149,6 +233,9 @@ namespace ArctisAurora.Core.UI.Sheets
                     pageElement.SetAttributeValue("Columns", page.columns.ToString(CultureInfo.InvariantCulture));
                 }
 
+                if (page.frozenRows > 0) pageElement.SetAttributeValue("FrozenRows", page.frozenRows.ToString(CultureInfo.InvariantCulture));
+                if (page.frozenColumns > 0) pageElement.SetAttributeValue("FrozenColumns", page.frozenColumns.ToString(CultureInfo.InvariantCulture));
+
                 foreach (KeyValuePair<int, float> column in page.columnWidths.OrderBy(c => c.Key))
                     pageElement.Add(new XElement("Column",
                         new XAttribute("At", SheetDocument.ColumnName(column.Key)),
@@ -167,8 +254,20 @@ namespace ArctisAurora.Core.UI.Sheets
                     formatElement.SetAttributeValue("Fill", format.Value.fill);
                     formatElement.SetAttributeValue("Number", format.Value.number);
                     if (format.Value.isFindable) formatElement.SetAttributeValue("Findable", "true");
+                    formatElement.SetAttributeValue("Font", format.Value.font);
+                    if (format.Value.size > 0) formatElement.SetAttributeValue("Size", format.Value.size.ToString(CultureInfo.InvariantCulture));
+                    SheetBorders borders = format.Value.borders;
+                    if (borders.top != SheetLine.None) formatElement.SetAttributeValue("BorderTop", borders.top.ToString());
+                    if (borders.right != SheetLine.None) formatElement.SetAttributeValue("BorderRight", borders.right.ToString());
+                    if (borders.bottom != SheetLine.None) formatElement.SetAttributeValue("BorderBottom", borders.bottom.ToString());
+                    if (borders.left != SheetLine.None) formatElement.SetAttributeValue("BorderLeft", borders.left.ToString());
                     pageElement.Add(formatElement);
                 }
+
+                foreach (SheetRange merge in page.merges)
+                    pageElement.Add(new XElement("Merge", new XAttribute("At", AddressOf(in merge))));
+
+                if (page.filter != null) pageElement.Add(WriteFilter(page.filter));
 
                 foreach (SheetLayer layer in page.layers)
                 {
@@ -190,6 +289,40 @@ namespace ArctisAurora.Core.UI.Sheets
 
             root.Add(document.extra.Select(e => new XElement(e)));
             return root;
+        }
+
+        private static string AddressOf(in SheetRange range) =>
+            SheetDocument.Address(range.top, range.left) + ":" + SheetDocument.Address(range.bottom, range.right);
+
+        private static XElement WriteFilter(SheetFilter filter)
+        {
+            XElement element = new XElement("Filter", new XAttribute("At", AddressOf(in filter.range)));
+            SheetRows[] runs = filter.hidden.runs;
+            if (runs.Length > 0)
+            {
+                StringBuilder hidden = new StringBuilder();
+                for (int i = 0; i < runs.Length; i++)
+                {
+                    if (i > 0) hidden.Append(' ');
+                    hidden.Append(runs[i].first + 1);
+                    if (runs[i].last > runs[i].first) hidden.Append(':').Append(runs[i].last + 1);
+                }
+                element.SetAttributeValue("Hidden", hidden.ToString());
+            }
+
+            for (int i = 0; i < filter.conditions.Length; i++)
+            {
+                if (filter.conditions[i] is not SheetCondition condition) continue;
+
+                XElement keep = new XElement("Keep", new XAttribute("Column", SheetDocument.ColumnName(filter.range.left + i)));
+                if (condition.test != SheetTest.None) keep.SetAttributeValue("Test", condition.test.ToString());
+                if (condition.value.Length > 0) keep.SetAttributeValue("Value", condition.value);
+                if (condition.other.Length > 0) keep.SetAttributeValue("Other", condition.other);
+                if (condition.shown != null)
+                    foreach (string shown in condition.shown) keep.Add(new XElement("Shown", shown));
+                element.Add(keep);
+            }
+            return element;
         }
         #endregion
     }

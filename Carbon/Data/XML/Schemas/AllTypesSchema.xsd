@@ -52,6 +52,8 @@
       <xs:enumeration value="FrameCap" />
       <xs:enumeration value="Idle" />
       <xs:enumeration value="Threading" />
+      <xs:enumeration value="UltraAdvanced" />
+      <xs:enumeration value="Advanced" />
       <xs:enumeration value="SettingScope" />
       <xs:enumeration value="Setting" />
       <xs:enumeration value="SettingCategory" />
@@ -114,6 +116,7 @@
       <xs:enumeration value="SheetEditor" />
       <xs:enumeration value="SheetLayers" />
       <xs:enumeration value="SheetPageStrip" />
+      <xs:enumeration value="SheetPane" />
       <xs:enumeration value="SearchHits" />
       <xs:enumeration value="SearchPanel" />
       <xs:enumeration value="AppCalendar" />
@@ -147,6 +150,9 @@
       <xs:enumeration value="MenuField" />
       <xs:enumeration value="GraphEditor" />
       <xs:enumeration value="GraphView" />
+      <xs:enumeration value="FileRow" />
+      <xs:enumeration value="FolderDrop" />
+      <xs:enumeration value="FolderList" />
       <xs:enumeration value="BarTool" />
       <xs:enumeration value="SlotMenu" />
       <xs:enumeration value="BarSlot" />
