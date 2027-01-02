@@ -133,6 +133,20 @@ namespace Arctis.Imaging
             }
         }
 
+        // Inflates a bare DEFLATE stream held whole in memory; fills output exactly or throws.
+        internal static void InflateRaw(ReadOnlySpan<byte> deflate, Span<byte> output)
+        {
+            fixed (byte* data = deflate)
+            fixed (byte* start = output)
+            {
+                State st = default;
+                st.s = new Bits { data = data, length = deflate.Length, p = data, end = data + deflate.Length };
+                byte* outEnd = start + output.Length;
+                if (Fill(ref st, start, start, outEnd, true) != outEnd || !st.done || st.s.overread * 8 > st.s.count)
+                    throw new ImageFormatException("deflate stream ends early");
+            }
+        }
+
         // Opens the zlib stream in the IDAT chunks starting at firstIdat; png stays pinned until Finish.
         internal static void Begin(ref State st, byte* png, int length, int firstIdat)
         {

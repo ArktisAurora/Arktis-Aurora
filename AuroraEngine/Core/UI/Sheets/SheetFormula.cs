@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 
@@ -45,8 +46,56 @@ namespace ArctisAurora.Core.UI.Sheets
         };
 
         // A number through its cell's format; anything else as Display().
-        public string? Display(string? format) =>
-            kind == SheetValueKind.Number && format != null ? number.ToString(format, CultureInfo.InvariantCulture) : Display();
+        public string? Display(string? format)
+        {
+            if (kind != SheetValueKind.Number || format == null) return Display();
+            if (SheetDate.IsFormat(format)) return SheetDate.Display(number, format) ?? Display();
+            return number.ToString(format, CultureInfo.InvariantCulture);
+        }
+    }
+
+    // Number formats that show a number as the date and time it counts to in days: "date:" and a .NET date format,
+    // where [h], [m] and [s] are all the hours, minutes or seconds since day 0.
+    internal static class SheetDate
+    {
+        public const string prefix = "date:";
+
+        // first day a day number means the same in Excel, which counts a 29 February 1900
+        private const double FirstAgreed = 60d;
+
+        private const double DaySeconds = 86400d;
+
+        // the .NET format of each format met
+        private static readonly ConcurrentDictionary<string, string> codes = new ConcurrentDictionary<string, string>();
+
+        public static bool IsFormat(string format) => format.StartsWith(prefix, StringComparison.Ordinal);
+
+        // Null for a number that is no date, or a format that is none.
+        public static string? Display(double days, string format)
+        {
+            bool hasFractions = format.Contains('f');
+            if (!hasFractions) days = Math.Round(days * DaySeconds) / DaySeconds;
+            double day = days >= 1d && days < FirstAgreed ? days + 1d : days;
+            if (!(day >= 0d && day < 2958466d)) return null;
+
+            string code = codes.GetOrAdd(format, static format => format.Length == prefix.Length + 1 ? "%" + format[^1] : format[prefix.Length..]);
+            code = Whole(code, "[h]", days * 24d);
+            code = Whole(code, "[m]", days * 1440d);
+            code = Whole(code, "[s]", days * DaySeconds);
+            try
+            {
+                return code.Length == 0 ? null : DateTime.FromOADate(day).ToString(code, CultureInfo.InvariantCulture);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        private static string Whole(string code, string part, double count) =>
+            code.Contains(part, StringComparison.Ordinal)
+                ? code.Replace(part, "\"" + Math.Floor(count + 1e-6).ToString("0", CultureInfo.InvariantCulture) + "\"", StringComparison.Ordinal)
+                : code;
     }
 
     // A parsed "=…" cell.
@@ -89,6 +138,9 @@ namespace ArctisAurora.Core.UI.Sheets
             Node? node = parser.Formula();
             return node == null ? new SheetFormula(new Constant(SheetValue.Error(parse)), 0) : new SheetFormula(node, parser.reads);
         }
+
+        // Whether a formula parses, reads its own file alone and uses only functions and names there are.
+        public static bool CanCompute(string raw) => new Parser(raw, 1).Formula()?.CanCompute(false) == true;
 
         // The formula with each page the rename answers for (file part, or null on its own file) replaced.
         public static string RenamePage(string raw, Func<string?, string, string?> rename) =>
@@ -233,13 +285,23 @@ namespace ArctisAurora.Core.UI.Sheets
             public abstract SheetValue Evaluate(SheetCalc calc, SheetPage home);
 
             public virtual void References(SheetCalc calc, SheetPage home, HashSet<SheetCellId> into) { }
+
+            // takesRange is whether a block of cells can stand here.
+            public abstract bool CanCompute(bool takesRange);
         }
 
         private sealed class Constant : Node
         {
             private readonly SheetValue result;
+            private readonly bool isUnknown;
 
-            public Constant(SheetValue result) => this.result = result;
+            public Constant(SheetValue result, bool isUnknown = false)
+            {
+                this.result = result;
+                this.isUnknown = isUnknown;
+            }
+
+            public override bool CanCompute(bool takesRange) => !isUnknown;
 
             public override SheetValue Evaluate(SheetCalc calc, SheetPage home) => result;
         }
@@ -260,6 +322,8 @@ namespace ArctisAurora.Core.UI.Sheets
             }
 
             public bool IsRange => top != bottom || left != right;
+
+            public override bool CanCompute(bool takesRange) => file == null && (takesRange || !IsRange);
 
             public SheetPage? Target(SheetCalc calc, SheetPage home) => page == null ? home : calc.PageNamed(home, file, page);
 
@@ -291,6 +355,8 @@ namespace ArctisAurora.Core.UI.Sheets
 
             public Negate(Node operand) => this.operand = operand;
 
+            public override bool CanCompute(bool takesRange) => operand.CanCompute(false);
+
             public override SheetValue Evaluate(SheetCalc calc, SheetPage home)
             {
                 SheetValue v = operand.Evaluate(calc, home);
@@ -311,6 +377,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 this.left = left;
                 this.right = right;
             }
+
+            public override bool CanCompute(bool takesRange) => left.CanCompute(false) && right.CanCompute(false);
 
             public override SheetValue Evaluate(SheetCalc calc, SheetPage home)
             {
@@ -348,6 +416,8 @@ namespace ArctisAurora.Core.UI.Sheets
                 this.left = left;
                 this.right = right;
             }
+
+            public override bool CanCompute(bool takesRange) => left.CanCompute(false) && right.CanCompute(false);
 
             public override SheetValue Evaluate(SheetCalc calc, SheetPage home)
             {
@@ -394,6 +464,39 @@ namespace ArctisAurora.Core.UI.Sheets
             {
                 this.function = function;
                 this.arguments = arguments;
+            }
+
+            public override bool CanCompute(bool takesRange)
+            {
+                int least = 1;
+                int most = int.MaxValue;
+                bool takesRanges = true;
+                switch (function.ToUpperInvariant())
+                {
+                    case "SUM":
+                    case "MIN":
+                    case "MAX":
+                    case "AVERAGE":
+                    case "COUNT":
+                    case "AND":
+                    case "OR":
+                        break;
+                    case "ROUND":
+                    case "ROUNDUP":
+                    case "ROUNDDOWN":
+                        (most, takesRanges) = (2, false);
+                        break;
+                    case "IF":
+                        (least, most, takesRanges) = (2, 3, false);
+                        break;
+                    default:
+                        return false;
+                }
+                if (arguments.Count < least || arguments.Count > most) return false;
+
+                for (int i = 0; i < arguments.Count; i++)
+                    if (!arguments[i].CanCompute(takesRanges)) return false;
+                return true;
             }
 
             public override SheetValue Evaluate(SheetCalc calc, SheetPage home)
@@ -569,8 +672,13 @@ namespace ArctisAurora.Core.UI.Sheets
         // Lowest to highest: = <> < > <= >=, + -, * /, ^ (left to right), unary - +, then operands.
         private struct Parser
         {
+            // the longest and deepest formula read
+            private const int MostLength = 8192;
+            private const int MostNesting = 256;
+
             private readonly string s;
             private int i;
+            private int nesting;
 
             // cells named so far
             public long reads;
@@ -591,6 +699,7 @@ namespace ArctisAurora.Core.UI.Sheets
 
             public Node? Formula()
             {
+                if (s.Length > MostLength) return null;
                 Node? node = Comparison();
                 SkipSpace();
                 return i == s.Length ? node : null;
@@ -661,6 +770,15 @@ namespace ArctisAurora.Core.UI.Sheets
             }
 
             private Node? Unary()
+            {
+                if (nesting == MostNesting) return null;
+                nesting++;
+                Node? node = Signed();
+                nesting--;
+                return node;
+            }
+
+            private Node? Signed()
             {
                 char c = Peek();
                 if (c == '-' || c == '+')
@@ -844,7 +962,7 @@ namespace ArctisAurora.Core.UI.Sheets
                 bool shaped = letters > 0 && letters < word.Length;
                 for (int k = letters; shaped && k < word.Length; k++)
                     shaped = char.IsAsciiDigit(word[k]);
-                return new Constant(SheetValue.Error(shaped ? reference : name));
+                return new Constant(SheetValue.Error(shaped ? reference : name), true);
             }
 
             // A1, a $ before the letters or the digits fixing them.
